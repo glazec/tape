@@ -184,6 +184,8 @@ Any grid whose children can hold long unbreakable content needs `[&>*]:min-w-0`.
 
 Motion should explain a state change. Use short transitions for menus, disclosure, uploads, and recording state. Respect reduced motion. Avoid decorative animation in the workspace.
 
+Accordions (an inline disclosure, not a menu) change height over 260ms on a moderate ease-out curve, `cubic-bezier(0.33, 1, 0.68, 1)`, rather than snapping or moving linearly, and closing uses the same curve and duration. The rows they reveal blur in (6px) and settle down 4px from above over 200ms, 25ms apart from top to bottom, so they are sharp before the edge settles and move with it. On close, the rows blur out within about 90ms and the edge closes over them. Label swaps, such as Show and Hide, cross-fade with a slight blur instead of cutting; in the desktop app, changing text morphs. When an element such as a title changes place or level, do not animate its whole path: fade it out where it starts and in where it ends, and let the eye fill in the middle. On the web, add `tape-accordion` to the `<details>`, and `tape-accordion-rows` to the element whose children should cascade when the content sits in one wrapper. The open content clips, so menus inside an accordion must be portaled. In the desktop app, use `TapeDisclosureStyle`, `.tapeReveal`, and `.tapeRevealRow` for staggered rows.
+
 ## Components and patterns
 
 ### Navigation

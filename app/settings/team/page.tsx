@@ -403,22 +403,25 @@ export default async function TeamSettingsPage({ searchParams }: {
         </SettingsSection>
         ) : null}
         <SettingsSection id="members" title="Members">
-        <details className="group">
+        <details className="tape-accordion group">
           <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50 sm:min-h-8">
             <span className="font-medium">
               {teamMembers.length.toLocaleString()}{" "}
               {teamMembers.length === 1 ? "member" : "members"}
             </span>
-            <span className="text-muted-foreground group-open:hidden">
-              Show
-            </span>
-            <span className="hidden text-muted-foreground group-open:inline">
-              Hide
+            {/* Stacked so the label cross-fades with a blur instead of cutting. */}
+            <span aria-hidden="true" className="grid text-muted-foreground">
+              <span className="col-start-1 row-start-1 transition-[opacity,filter,translate] duration-200 ease-[cubic-bezier(0.33,1,0.68,1)] group-open:-translate-y-0.5 group-open:opacity-0 group-open:blur-[2px] motion-reduce:translate-y-0 motion-reduce:group-open:blur-none">
+                Show
+              </span>
+              <span className="col-start-1 row-start-1 translate-y-0.5 opacity-0 blur-[2px] transition-[opacity,filter,translate] duration-200 ease-[cubic-bezier(0.33,1,0.68,1)] group-open:translate-y-0 group-open:opacity-100 group-open:blur-none motion-reduce:translate-y-0 motion-reduce:blur-none">
+                Hide
+              </span>
             </span>
           </summary>
           <div className="mt-3">
             {teamMembers.length > 0 ? (
-              <ul className="divide-y">
+              <ul className="tape-accordion-rows divide-y">
                 {teamMembers.map((member) => (
                   <li
                     className="flex flex-wrap items-center justify-between gap-3 py-2.5"

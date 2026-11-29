@@ -413,7 +413,7 @@ export function MeetingFollowup({
 
   function renderConnections(items: MeetingConnection[]) {
     const linkClass = "rounded-sm underline decoration-transparent underline-offset-4 hover:decoration-current focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
-    return <ul className="space-y-4">
+    return <ul className="tape-accordion-rows space-y-4">
       {items.map((item, index) => (
         <li key={index} className="group/connection min-w-0 text-sm leading-6">
           <div className="flex items-start justify-between gap-2">
@@ -544,7 +544,7 @@ export function MeetingFollowup({
                   <h4 className="mb-1.5 text-sm font-semibold">@{connectionLabels.get(speaker)}</h4>
                   {renderConnections(items.slice(0, 3))}
                   {items.length > 3 ? (
-                    <details className="mt-2">
+                    <details className="tape-accordion mt-2">
                       <summary className="min-h-11 cursor-pointer content-center rounded-sm text-sm text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{chinese ? `再查看 ${items.length - 3} 条人脉` : `Show ${items.length - 3} more connections`}</summary>
                       <div className="mt-2">{renderConnections(items.slice(3))}</div>
                     </details>

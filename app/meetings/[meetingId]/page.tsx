@@ -411,7 +411,7 @@ export default async function MeetingPage({
                         a notification when local capture becomes available.
                       </p>
                     </div>
-                    <details className="px-1">
+                    <details className="tape-accordion px-1">
                       <summary className="cursor-pointer text-sm font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
                         Already have a recording or transcript?
                       </summary>
@@ -426,7 +426,7 @@ export default async function MeetingPage({
                       meetingId={meetingId}
                       meetingUrl={meeting.meetingUrl}
                     />
-                    <details className="px-1">
+                    <details className="tape-accordion px-1">
                       <summary className="cursor-pointer text-sm font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
                         Already have a recording or transcript?
                       </summary>

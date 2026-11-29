@@ -222,7 +222,7 @@ function DesktopDownloadLink() {
 
 function DesktopSetupSteps() {
   return (
-    <details className="group">
+    <details className="tape-accordion group">
       <summary
         className={cn(
           buttonVariants({ variant: "ghost", size: "sm" }),
@@ -275,7 +275,7 @@ function McpServerAddress() {
 
 function McpSetupSteps() {
   return (
-    <details className="group">
+    <details className="tape-accordion group">
       <summary
         className={cn(
           buttonVariants({ variant: "ghost", size: "sm" }),

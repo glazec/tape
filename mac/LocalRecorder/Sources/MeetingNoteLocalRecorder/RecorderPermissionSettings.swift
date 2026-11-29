@@ -54,6 +54,7 @@ struct PermissionList: View {
                         showAppInFinder: showAppInFinder
                     )
                 }
+                .disclosureGroupStyle(TapeDisclosureStyle(staggersRows: true))
                 .font(TapeType.sans(11.5))
                 .padding(.top, 6)
             }
@@ -72,22 +73,31 @@ struct PermissionRecovery: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Settings may show a saved approval that this running copy cannot use. Quit other copies, then restart this app to check again. Restart keeps your permissions.")
                 .foregroundStyle(TapePalette.muted)
+                .tapeRevealRow(0)
             Button("Restart to check access", action: restartApp)
+                .tapeRevealRow(1)
             Text("Still blocked? Repair only the affected permission below, then follow the prompt or enable access in System Settings. If an old entry remains enabled, remove it in Settings where available and add the app shown in Finder.")
                 .foregroundStyle(TapePalette.muted)
+                .tapeRevealRow(2)
+            // Repairs and the Finder link land together; the cascade caps at four rows.
             if checklist.microphone != .granted {
                 Button("Repair microphone…") { repairPermission(.microphone) }
+                    .tapeRevealRow(3)
             }
             if checklist.notifications != .granted {
                 Button("Repair notifications…") { repairPermission(.notifications) }
+                    .tapeRevealRow(4)
             }
             if checklist.accessibility != .granted {
                 Button("Repair Accessibility…") { repairPermission(.accessibility) }
+                    .tapeRevealRow(4)
             }
             if checklist.screenCapture != .granted {
                 Button("Repair screen and system audio…") { repairPermission(.screenCapture) }
+                    .tapeRevealRow(4)
             }
             Button("Show this app in Finder", action: showAppInFinder)
+                .tapeRevealRow(4)
         }
         .font(TapeType.sans(11.5))
         .buttonStyle(.plain)

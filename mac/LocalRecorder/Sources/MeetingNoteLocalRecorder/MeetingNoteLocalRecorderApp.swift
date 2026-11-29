@@ -91,7 +91,11 @@ private final class LocalRecorderAppDelegate: NSObject, NSApplicationDelegate {
         if recorderWindow == nil {
             let controller = NSHostingController(rootView: RecorderMenuView(model: recorderAppModel, showsWindowChrome: true))
             controller.safeAreaRegions = []
+            // PanelWindowFitter animates this window's height on the same curve as the
+            // content, so the hosting controller must not snap the frame to the content first.
+            controller.sizingOptions = []
             let window = NSWindow(contentViewController: controller)
+            window.setContentSize(controller.view.fittingSize)
             window.title = LocalRecorderAppIdentity.name
             window.styleMask = [.titled, .closable, .miniaturizable]
             RecorderWindowChrome.apply(to: window)

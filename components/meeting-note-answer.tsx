@@ -433,12 +433,12 @@ export function MeetingNoteAnswer({
         </div>
       ) : null}
       {answer && answer.sources.length > 0 ? (
-        <details className="mt-2 text-xs text-muted-foreground">
+        <details className="tape-accordion mt-2 text-xs text-muted-foreground">
           <summary className="min-h-11 w-fit cursor-pointer py-3 outline-none focus-visible:rounded focus-visible:ring-2 focus-visible:ring-ring/40">
             {answer.edited ? "Original sources" : "Sources"} ·{" "}
             {answer.sources.length}
           </summary>
-          <div className="space-y-3 pb-2">
+          <div className="tape-accordion-rows space-y-3 pb-2">
             {answer.sources.map((source, index) => (
               <div key={`${source.segmentId}:${index}`} className="space-y-1">
                 {!transcriptChanged ? (

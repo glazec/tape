@@ -23,7 +23,7 @@ export function LandingFaq() {
             {FAQ_ITEMS.map((item) => (
               <details
                 key={item.question}
-                className="group rounded-xl px-5 transition-colors open:bg-paper hover:bg-paper/70"
+                className="tape-accordion group rounded-xl px-5 transition-colors open:bg-paper hover:bg-paper/70"
               >
                 <summary className="flex cursor-pointer list-none items-center justify-between gap-6 py-5 text-[1rem] font-medium text-ink transition-colors hover:text-graphite focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand [&::-webkit-details-marker]:hidden">
                   {item.question}

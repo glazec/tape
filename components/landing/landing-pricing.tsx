@@ -798,7 +798,7 @@ export function LandingPricing({
           <details
             open={assumptionsOpen}
             onToggle={(event) => setAssumptionsOpen(event.currentTarget.open)}
-            className="group mt-10 rounded-xl bg-mist/60 px-5"
+            className="tape-accordion group mt-10 rounded-xl bg-mist/60 px-5"
           >
             <summary className="flex cursor-pointer list-none items-center justify-between gap-6 py-5 text-[1rem] font-medium text-ink transition-colors hover:text-graphite focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand [&::-webkit-details-marker]:hidden">
               <span>
@@ -812,7 +812,7 @@ export function LandingPricing({
                 className="size-4 shrink-0 text-graphite transition-transform duration-300 group-open:rotate-45"
               />
             </summary>
-            <div className="pb-10">
+            <div className="tape-accordion-rows pb-10">
               <ModeToggle mode={mode} onChange={setMode} />
               <div className="mt-8 flex flex-col gap-10">
                 {mode === "manual" ? (

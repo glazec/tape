@@ -36,7 +36,7 @@ function personMatchesText(person: Person, query: string) {
   return `${person.name} ${person.detail}`.toLowerCase().replace(/\s+/g, " ").includes(query);
 }
 function EvidenceList({ evidence }: { evidence: Evidence[] }) {
-  return <div className="space-y-4">{evidence.map(e => e.personNote ? <figure key={e.id} className="border-l-2 border-dashed border-border pl-4">
+  return <div className="tape-accordion-rows space-y-4">{evidence.map(e => e.personNote ? <figure key={e.id} className="border-l-2 border-dashed border-border pl-4">
     <blockquote className="whitespace-pre-wrap break-words text-sm leading-6">{e.text}</blockquote>
     <figcaption><a className="mt-1 inline-flex min-h-11 items-center gap-1 text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground" href={personNoteHref(e.personNote)}>
       <PersonNoteLabel date={e.date} note={e.personNote} /> <ArrowUpRight aria-hidden="true" className="size-3" />
@@ -74,7 +74,7 @@ function MatchCard({ match, onOpen, fresh, identity }: { match: Match; onOpen: (
     <h3 className="text-lg font-medium leading-7"><button type="button" className="text-left underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => onOpen(match)}>{match.title} <ArrowUpRight aria-hidden="true" className="inline size-4" /></button></h3><p className="mt-1 text-xs leading-5 text-muted-foreground">{identity ? <>{identity.detail} · {identity.sourcePersonNote ? <PersonNoteLabel date={identity.sourceDate} note={identity.sourcePersonNote} /> : <>{dateLabel(identity.sourceDate)}{identity.sourceStartMs !== undefined && ` · ${timestamp(identity.sourceStartMs)}`}</>}</> : match.detail}</p>
     <p className="mt-3 text-sm leading-6">{match.reason}</p>
     {match.caveat && <p className="mt-2 text-sm leading-6 text-muted-foreground">{match.caveat}</p>}
-    <details className="mt-4"><summary className="flex min-h-11 w-fit cursor-pointer items-center text-xs font-medium underline underline-offset-4">View evidence · {match.evidence.length} {match.evidence.length === 1 ? "passage" : "passages"}</summary><div className="mt-4"><EvidenceList evidence={match.evidence} />{match.counterEvidence.length > 0 && <div className="mt-5"><p className="mb-3 text-xs font-medium">Changed or conflicting evidence</p><EvidenceList evidence={match.counterEvidence} /></div>}</div></details>
+    <details className="tape-accordion mt-4"><summary className="flex min-h-11 w-fit cursor-pointer items-center text-xs font-medium underline underline-offset-4">View evidence · {match.evidence.length} {match.evidence.length === 1 ? "passage" : "passages"}</summary><div className="mt-4"><EvidenceList evidence={match.evidence} />{match.counterEvidence.length > 0 && <div className="mt-5"><p className="tape-accordion-row mb-3 text-xs font-medium">Changed or conflicting evidence</p><EvidenceList evidence={match.counterEvidence} /></div>}</div></details>
   </article>;
 }
 function SkeletonCard() {
@@ -411,7 +411,7 @@ export function IntelSearch({ historyCacheKey }: { historyCacheKey?: string } = 
         <div className="mb-1 flex items-center justify-between gap-3"><h2 aria-live="polite" className="text-base font-semibold">{result.matches.length ? `${result.matches.length} ${result.matches.length === 1 ? "person" : "people"} ranked` : "No people to rank"}</h2><Button variant="ghost" className="min-h-11" onClick={reset}>New search</Button></div>
         <p className="mb-6 text-xs leading-5 text-muted-foreground">{result.coverage}{result.actualUsd ? ` AI cost ${dollars(result.actualUsd)}.` : ""}</p>
         {result.historyWarning && <p role="status" className="mb-5 text-sm text-muted-foreground">{result.historyWarning}</p>}
-        {result.source.url && <details className="mb-6 text-sm"><summary className="cursor-pointer text-muted-foreground">Content read from the link</summary><a href={result.source.url} target="_blank" rel="noreferrer" className="mt-2 block break-all underline">{result.source.url}</a><p className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap leading-6">{result.source.text}</p></details>}
+        {result.source.url && <details className="tape-accordion mb-6 text-sm"><summary className="cursor-pointer text-muted-foreground">Content read from the link</summary><a href={result.source.url} target="_blank" rel="noreferrer" className="mt-2 block break-all underline">{result.source.url}</a><p className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap leading-6">{result.source.text}</p></details>}
         {!result.matches.length && <p className="text-sm leading-6 text-muted-foreground">No eligible participants were found in accessible meetings from the past three months.</p>}
         <div className="space-y-2">{result.matches.map(match => <MatchCard key={match.id} match={match} onOpen={openMatch} identity={ambiguousMatchIdentity(match)} />)}</div>
       </div>}
@@ -430,7 +430,7 @@ export function IntelSearch({ historyCacheKey }: { historyCacheKey?: string } = 
               <div className="flex items-start gap-5"><p className="flex-1 text-[15px] leading-6 group-hover:underline group-hover:underline-offset-4">{item.text}</p><ArrowUpRight aria-hidden="true" className="mt-1 size-4 shrink-0 text-muted-foreground" /></div>
               <p className="mt-2 text-xs text-muted-foreground">{item.speaker} · {item.evidence[0]?.meetingTitle}</p>
             </button>
-            <details className="mt-3"><summary className="flex min-h-11 w-fit cursor-pointer items-center text-xs text-muted-foreground underline underline-offset-4">View source</summary><div className="mt-3"><EvidenceList evidence={item.evidence} /></div></details>
+            <details className="tape-accordion mt-3"><summary className="flex min-h-11 w-fit cursor-pointer items-center text-xs text-muted-foreground underline underline-offset-4">View source</summary><div className="mt-3"><EvidenceList evidence={item.evidence} /></div></details>
           </div>)}{!filteredIntel.length && <div className="py-10 text-sm leading-6 text-muted-foreground">{text ? "No intel matches this text. Submit it to find interested people." : catalog.pending ? "Intel will appear as your meetings are processed. You can already search with a person, content, or a link." : "Intel will appear here when meeting transcripts are ready."}</div>}
           {filteredIntel.length > 30 && <p className="py-3 text-xs text-muted-foreground">Showing 30 of {filteredIntel.length}. Type above to narrow the list.</p>}</div>
           : <div className="space-y-1">{filteredPeople.slice(0,30).map(([key, group]) => {
