@@ -35,6 +35,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ meeti
   if (!meeting.segments.some(segment => segment.id === changes.speakerSegmentId)) {
     return Response.json({ error: "Choose a speaker from this meeting." }, { status: 400 });
   }
+  if (changes.progress === undefined && entry.connection.progress) changes.progress = entry.connection.progress;
   const typedContext = changes.context;
   const keptTranslatedContext = Object.values(saved.data.translations ?? {}).some(copy => copy?.connections?.[index]?.context === typedContext);
   if (keptTranslatedContext) changes.context = entry.connection.context;

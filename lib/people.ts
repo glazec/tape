@@ -71,6 +71,15 @@ export type PersonConnection = {
   segmentId: string;
 };
 
+export type PersonTrustGuidance = {
+  observation: string;
+  suggestion: string;
+  meetingId: string;
+  meetingTitle: string;
+  meetingAt: string;
+  segmentId: string;
+};
+
 export type PersonColleague = { name: string; meetings: number; durationMs: number; lastAt: string };
 
 export type PersonPageData = {
@@ -80,6 +89,7 @@ export type PersonPageData = {
   todos: PersonFollowupItem[];
   dynamics: PersonFollowupItem[];
   connections: PersonConnection[];
+  trustGuidance?: PersonTrustGuidance[];
   colleagues: PersonColleague[];
   truncated: boolean;
   /** How the viewer appears in colleague lists, for "With me" and to do credit. */
@@ -191,6 +201,7 @@ export async function getPersonPage(workspace: WorkspaceContext, personId: strin
   const todos: PersonFollowupItem[] = [];
   const dynamics: PersonFollowupItem[] = [];
   const connections: PersonConnection[] = [];
+  const trustGuidance: PersonTrustGuidance[] = [];
   for (const row of visible) {
     const meeting = meetingList.find(item => item.id === row.id)!;
     if (!meeting.spoke) continue;
@@ -198,6 +209,7 @@ export async function getPersonPage(workspace: WorkspaceContext, personId: strin
     todos.push(...found.todos);
     dynamics.push(...found.dynamics);
     connections.push(...found.connections);
+    trustGuidance.push(...found.trustGuidance);
   }
   const [states, [viewer]] = await Promise.all([
     getTodoStates(todos.map(todo => todo.meetingId)),
@@ -211,7 +223,7 @@ export async function getPersonPage(workspace: WorkspaceContext, personId: strin
       person,
       canMerge,
       meetings: meetingList,
-      todos, dynamics, connections,
+      todos, dynamics, connections, trustGuidance,
       colleagues: summarizeColleagues(meetingList),
       truncated,
       viewerName: viewer?.name ?? "You",
@@ -268,7 +280,7 @@ type PersonSegment = { id: string; meetingId: string; names: string[] };
  * Alex apart. A connection is theirs when its speaker segment is theirs.
  */
 export function collectPersonFollowup(input: {
-  meeting: Pick<PersonMeeting, "id" | "title" | "at">;
+  meeting: Pick<PersonMeeting, "id" | "title" | "at"> & { canOpen?: boolean };
   aiFollowup: unknown;
   segmentsById: Map<string, PersonSegment>;
   personNames: Set<string | null>;
@@ -278,7 +290,8 @@ export function collectPersonFollowup(input: {
   const dynamics: PersonFollowupItem[] = [];
   const connections: PersonConnection[] = [];
   const saved = storedFollowupSchema.safeParse(input.aiFollowup);
-  if (!saved.success) return { todos, dynamics, connections };
+  const trustGuidance: PersonTrustGuidance[] = [];
+  if (!saved.success) return { todos, dynamics, connections, trustGuidance };
   const { meeting, segmentsById, personNames } = input;
   // Match on the source language; a translation may also translate names.
   const source = saved.data.result;
@@ -315,7 +328,17 @@ export function collectPersonFollowup(input: {
       segmentId: connection.speakerSegmentId,
     });
   }
-  return { todos, dynamics, connections };
+  const readableTrust = meeting.canOpen ? source.trust ?? [] : [];
+  for (const [index, item] of readableTrust.entries()) {
+    const { segmentId } = item.evidence[0];
+    const segment = segmentsById.get(segmentId);
+    if (segment?.meetingId !== meeting.id) continue;
+    const savedName = personNameKey(speakerNames[segmentId]);
+    if (savedName && !personNames.has(savedName) && !segment.names.some(name => personNameKey(name) === savedName)) continue;
+    const shown = textOf(translated?.trust, readableTrust, index);
+    trustGuidance.push({ ...base, segmentId, observation: shown.observation, suggestion: shown.suggestion });
+  }
+  return { todos, dynamics, connections, trustGuidance };
 }
 
 export type MergeCandidate = { id: string; name: string; emails: string[]; meetingCount: number; likely: boolean };

@@ -111,7 +111,7 @@ describe("potential connections", () => {
 describe("connection corrections", () => {
   const original = parseMeetingFollowup(JSON.stringify(result), source).connections![0];
   const changes = { kind: original.kind, name: "Corrected contact", company: "Corrected company", title: "Partner",
-    relationship: original.relationship, context: "Corrected description", speakerSegmentId: "b", mutual: true };
+    progress: "todo" as const, relationship: original.relationship, context: "Corrected description", speakerSegmentId: "b", mutual: true };
   it("preserves human identity and attribution corrections on reload and speaker rename without changing evidence", () => {
     const meeting = saved();
     const corrected = { ...meeting, aiFollowup: { ...meeting.aiFollowup, connectionEdits: [{ original, changes }] } };

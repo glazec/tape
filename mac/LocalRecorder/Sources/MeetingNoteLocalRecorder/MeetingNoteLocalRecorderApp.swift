@@ -90,7 +90,11 @@ private final class LocalRecorderAppDelegate: NSObject, NSApplicationDelegate {
         if recorderWindow == nil {
             let controller = NSHostingController(rootView: RecorderMenuView(model: recorderAppModel, showsWindowChrome: true))
             controller.safeAreaRegions = []
+            // PanelWindowFitter animates this window's height on the same curve as the
+            // content, so the hosting controller must not snap the frame to the content first.
+            controller.sizingOptions = []
             let window = NSWindow(contentViewController: controller)
+            window.setContentSize(controller.view.fittingSize)
             window.title = LocalRecorderAppIdentity.name
             window.styleMask = [.titled, .closable, .miniaturizable]
             RecorderWindowChrome.apply(to: window)
@@ -224,11 +228,18 @@ struct MeetingNoteLocalRecorderApp: App {
     }
 }
 
+// Audio samples update meter views without invalidating the recorder panel.
+@MainActor
+final class RecorderMeterLevels: ObservableObject {
+    @Published var microphone: Float = 0
+    @Published var systemAudio: Float = 0
+}
+
 @MainActor
 final class RecorderAppModel: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
     private static let audioLevelSampleCount = 36
 
-    @Published var audioLevels = Array(repeating: Float(0), count: audioLevelSampleCount)
+    var audioLevels = Array(repeating: Float(0), count: audioLevelSampleCount)
     @Published var activeRecordingTitle: String?
     @Published var permissionChecklist = PermissionChecklist(
         microphone: .unknown,
@@ -255,8 +266,7 @@ final class RecorderAppModel: NSObject, ObservableObject, UNUserNotificationCent
     @Published var isRestarting = false
     @Published var availableMicrophones: [AudioInputDevice] = []
     @Published var selectedMicrophoneUID: String?
-    @Published var microphoneLevel: Float = 0
-    @Published var systemAudioLevel: Float = 0
+    let meterLevels = RecorderMeterLevels()
     @Published var isFinishingRecording = false {
         didSet {
             if isFinishingRecording, isRecording, recordingStoppedAt == nil { recordingStoppedAt = Date() }
@@ -1228,16 +1238,16 @@ final class RecorderAppModel: NSObject, ObservableObject, UNUserNotificationCent
         let scaled = max(0, min(1, level * 16))
         switch source {
         case .microphone:
-            microphoneLevel = scaled
+            meterLevels.microphone = scaled
         case .computerAudio:
-            systemAudioLevel = scaled
+            meterLevels.systemAudio = scaled
         }
 
         guard isRecording else {
             return
         }
 
-        audioLevels.append(max(microphoneLevel, systemAudioLevel))
+        audioLevels.append(max(meterLevels.microphone, meterLevels.systemAudio))
         if audioLevels.count > Self.audioLevelSampleCount {
             audioLevels.removeFirst(audioLevels.count - Self.audioLevelSampleCount)
         }
@@ -1342,8 +1352,8 @@ final class RecorderAppModel: NSObject, ObservableObject, UNUserNotificationCent
         isTestingLevels = false
         Task {
             await session.stop()
-            microphoneLevel = 0
-            systemAudioLevel = 0
+            meterLevels.microphone = 0
+            meterLevels.systemAudio = 0
             if canMonitor, !isRecording {
                 statusText = "Watching your calendar"
             }
@@ -1451,8 +1461,8 @@ final class RecorderAppModel: NSObject, ObservableObject, UNUserNotificationCent
 
     func resetAudioLevels() {
         audioLevels = Array(repeating: 0, count: Self.audioLevelSampleCount)
-        microphoneLevel = 0
-        systemAudioLevel = 0
+        meterLevels.microphone = 0
+        meterLevels.systemAudio = 0
     }
 
     func restartApp() {

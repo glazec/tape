@@ -267,7 +267,7 @@ body {
 @keyframes tape-pop-in {
   from {
     opacity: 0;
-    transform: scale(0.85);
+    transform: scale(0.94);
   }
 }
 
@@ -338,12 +338,12 @@ html {
    <main>, even mid animation, would capture the fixed audio player bar.
    Refreshes keep the same element mounted, so live updates never replay. */
 .tape-page-enter {
-  animation: tape-fade 220ms var(--tape-ease-out) backwards;
+  animation: tape-fade 140ms var(--tape-ease-out) backwards;
 }
 
-/* The persistent player rises in once, after the page has settled. */
+/* The persistent player rises in once when its audio becomes available. */
 [data-persistent-player] {
-  animation: tape-rise 320ms var(--tape-ease-out) 120ms backwards;
+  animation: tape-rise 220ms var(--tape-ease-out) backwards;
 }
 
 /* Rows answer a tap on touch screens, where there is no hover tone. */
@@ -357,15 +357,158 @@ details[open] > .tape-popover {
   animation: tape-pop 160ms var(--tape-ease-out) backwards;
 }
 
-/* Library rows arrive in a short cascade, capped so long lists never wait. */
-.tape-row-enter {
-  animation: tape-rise 320ms var(--tape-ease-out) backwards;
-  animation-delay: calc(min(var(--tape-row-index, 0), 10) * 22ms);
+/* Accordions (opt in with .tape-accordion on an inline <details>, never on a
+   menu popover). Tuned against the reference motion study:
+   - Height opens and closes on the same moderate ease-out, 260ms, so the
+     edge leaves fast and settles softly instead of snapping or moving
+     linearly. Closing is not shortened.
+   - Revealed rows blur in and settle down 4px from above, 25ms apart, top to
+     bottom, and are sharp before the edge settles: they ride its momentum.
+   - On close the rows blur out in 90ms, then the edge closes over them.
+   Rows are the direct children of the <details>, the items of a direct list,
+   or the children of a .tape-accordion-rows wrapper anywhere inside it (use
+   it when content sits in one wrapper, or the block moves as one piece).
+   .tape-accordion-row marks one more nested element as a row, such as a
+   heading between two rows wrappers.
+   A label that changes place or level is not animated along its path: it
+   fades out at its start and in at its end, and the eye fills in the middle.
+   Browsers without interpolate-size keep the row motion and snap the height.
+   The content box clips while open too, so menus inside must be portaled. */
+:root {
+  --tape-ease-accordion: cubic-bezier(0.33, 1, 0.68, 1);
 }
 
-/* Panel switches (notes and transcript) crossfade instead of cutting. */
-.tape-panel-enter {
-  animation: tape-fade 200ms var(--tape-ease-out) backwards;
+@keyframes tape-accordion-item-in {
+  from {
+    opacity: 0;
+    filter: blur(6px);
+    transform: translateY(-4px);
+  }
+}
+
+.tape-accordion {
+  interpolate-size: allow-keywords;
+}
+
+@supports selector(::details-content) {
+  .tape-accordion::details-content {
+    block-size: 0;
+    /* Contain child margins, or they snap away after the closing animation. */
+    display: flow-root;
+    overflow: clip;
+    /* Room for focus rings on the edge rows. */
+    overflow-clip-margin: 4px;
+    transition:
+      block-size 260ms var(--tape-ease-accordion),
+      content-visibility 260ms allow-discrete;
+  }
+
+  .tape-accordion[open]::details-content {
+    block-size: auto;
+  }
+}
+
+/* Each row restarts its own index so a list never inherits its parent's delay. */
+.tape-accordion > :not(summary, ol, ul, .tape-accordion-rows, :has(.tape-accordion-rows)),
+.tape-accordion > :is(ol, ul) > *,
+.tape-accordion .tape-accordion-rows > *,
+.tape-accordion .tape-accordion-row {
+  --tape-accordion-index: 0;
+}
+
+.tape-accordion:not([open]) > :not(summary, ol, ul, .tape-accordion-rows, :has(.tape-accordion-rows)),
+.tape-accordion:not([open]) > :is(ol, ul) > *,
+.tape-accordion:not([open]) .tape-accordion-rows > *,
+.tape-accordion:not([open]) .tape-accordion-row {
+  opacity: 0;
+  filter: blur(4px);
+  transition:
+    opacity 90ms var(--tape-ease-accordion),
+    filter 90ms var(--tape-ease-accordion);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .tape-accordion[open] > :not(summary, ol, ul, .tape-accordion-rows, :has(.tape-accordion-rows)),
+  .tape-accordion[open] > :is(ol, ul) > *,
+  .tape-accordion[open] .tape-accordion-rows > *,
+.tape-accordion[open] .tape-accordion-row {
+    animation: tape-accordion-item-in 200ms var(--tape-ease-accordion) backwards;
+    animation-delay: calc(min(var(--tape-accordion-index), 4) * 25ms);
+  }
+
+  /* Child 1 of the <details> is its summary, so direct rows count from 2. */
+  .tape-accordion > :nth-child(3):not(ol, ul, .tape-accordion-rows, :has(.tape-accordion-rows)),
+  .tape-accordion > :is(ol, ul) > :nth-child(2),
+  .tape-accordion .tape-accordion-rows > :nth-child(2) {
+    --tape-accordion-index: 1;
+  }
+  .tape-accordion > :nth-child(4):not(ol, ul, .tape-accordion-rows, :has(.tape-accordion-rows)),
+  .tape-accordion > :is(ol, ul) > :nth-child(3),
+  .tape-accordion .tape-accordion-rows > :nth-child(3) {
+    --tape-accordion-index: 2;
+  }
+  .tape-accordion > :nth-child(5):not(ol, ul, .tape-accordion-rows, :has(.tape-accordion-rows)),
+  .tape-accordion > :is(ol, ul) > :nth-child(4),
+  .tape-accordion .tape-accordion-rows > :nth-child(4) {
+    --tape-accordion-index: 3;
+  }
+  .tape-accordion > :nth-child(n + 6):not(ol, ul, .tape-accordion-rows, :has(.tape-accordion-rows)),
+  .tape-accordion > :is(ol, ul) > :nth-child(n + 5),
+  .tape-accordion .tape-accordion-rows > :nth-child(n + 5) {
+    --tape-accordion-index: 4;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tape-accordion::details-content {
+    transition: none;
+  }
+
+  .tape-accordion:not([open]) > :not(summary, ol, ul, .tape-accordion-rows, :has(.tape-accordion-rows)),
+  .tape-accordion:not([open]) > :is(ol, ul) > *,
+  .tape-accordion:not([open]) .tape-accordion-rows > *,
+.tape-accordion:not([open]) .tape-accordion-row {
+    filter: none;
+  }
+
+  .tape-accordion[open] > :not(summary, ol, ul, .tape-accordion-rows, :has(.tape-accordion-rows)),
+  .tape-accordion[open] > :is(ol, ul) > *,
+  .tape-accordion[open] .tape-accordion-rows > *,
+.tape-accordion[open] .tape-accordion-row {
+    animation: tape-fade 120ms var(--tape-ease-out) backwards;
+  }
+}
+
+/* Base UI keeps the popup mounted during exit, so a reopen can reverse it. */
+.tape-popup-motion {
+  transition: opacity 150ms var(--tape-ease-out), scale 150ms var(--tape-ease-out);
+}
+
+.tape-popup-motion[data-starting-style],
+.tape-popup-motion[data-ending-style] {
+  opacity: 0;
+}
+
+.tape-popup-motion[data-ending-style] {
+  transition-duration: 110ms;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .tape-popup-motion:not([data-align-trigger="true"]):is([data-starting-style], [data-ending-style]) {
+    scale: 0.97;
+  }
+}
+
+/* Library rows arrive in a short cascade, capped so long lists never wait. */
+.tape-row-enter {
+  animation: tape-rise 170ms var(--tape-ease-out) backwards;
+  animation-delay: calc(min(var(--tape-row-index, 0), 4) * 18ms);
+}
+
+/* Fade incoming content without fading a player that is already visible. */
+.tape-panel-enter:not(:has([data-persistent-player])),
+.tape-panel-enter:has([data-persistent-player]) [data-transcript-content] {
+  animation: tape-fade 120ms var(--tape-ease-out) backwards;
 }
 
 .tape-toast {
@@ -373,7 +516,7 @@ details[open] > .tape-popover {
 }
 
 .tape-toast[data-phase="leaving"] {
-  animation: tape-toast-out 180ms ease-in forwards;
+  animation: tape-toast-out 180ms var(--tape-ease-out) forwards;
 }
 
 /* Confirmation ticks pop in, so "Copied" reads as a result of the click
@@ -384,7 +527,11 @@ details[open] > .tape-popover {
 
 /* Keep connection notices clear of the audio scrubber on meeting pages. */
 body:has([data-persistent-player]) .tape-toast-anchor {
-  bottom: calc(5.5rem + env(safe-area-inset-bottom));
+  bottom: calc(11rem + env(safe-area-inset-bottom));
+
+  @media (width >= 40rem) {
+    bottom: calc(5.5rem + env(safe-area-inset-bottom));
+  }
 }
 
 /* Live states: recording pulses outward, work in progress breathes. */
@@ -412,7 +559,8 @@ body:has([data-persistent-player]) .tape-toast-anchor {
 @media (prefers-reduced-motion: reduce) {
   .tape-page-enter,
   .tape-row-enter,
-  .tape-panel-enter,
+  .tape-panel-enter:not(:has([data-persistent-player])),
+  .tape-panel-enter:has([data-persistent-player]) [data-transcript-content],
   .tape-toast,
   .tape-toast[data-phase="leaving"],
   [data-persistent-player],
@@ -432,4 +580,9 @@ body:has([data-persistent-player]) .tape-toast-anchor {
   .tape-shimmer {
     animation: none;
   }
+}
+
+/* Keep fast searches from flashing a loading layer over the results. */
+.tape-search-pending {
+  animation: tape-fade 120ms var(--tape-ease-out) 160ms backwards;
 }

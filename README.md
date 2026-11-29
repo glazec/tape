@@ -90,7 +90,7 @@ The dashboard combines weekly activity, calendar capture status, and a searchabl
 
 ### Review the complete record
 
-Every meeting includes My notes, a private writing area for each signed in reader. Notes save automatically during a meeting and remain editable afterward. They are separate from generated summaries and shared transcripts. Notes support Markdown with a formatted Preview. Pasting formatted text or tables preserves their structure as Markdown; spreadsheet rows copied as tab separated text also become tables.
+Every meeting includes My notes, a private writing area for each signed in reader. Notes save automatically during a meeting and remain editable afterward. They are separate from generated summaries and shared transcripts. Notes support Markdown with a formatted Preview. Pasting formatted text or tables preserves their structure as Markdown; spreadsheet rows copied as tab separated text also become tables. Paste a PNG, JPEG, or WebP directly into My notes. Drag its right edge to resize it or select it to enlarge it. Tape attempts to compress images larger than 4 MB before upload.
 
 Questions ending in `?` or `？` receive an answer beneath them after a short pause, using only the available meeting transcript. Factual answers include supporting transcript sources. You can revise the question, use the regenerate icon beside the source label, or type directly in the answer. Answer edits save automatically; manually edited answers are protected from automatic replacement.
 
@@ -137,6 +137,10 @@ When a linked meeting starts without its bot recording, an actionable notificati
 Personal notes support `@now` followed by Space, an Add timestamp action, and explicit times such as `[12:34]`. Moments retain private capture anchors and link to the matching transcript when recording timing is available. Single recording imports offer local playback, a timestamp jump, editable date and timezone clues, and an explicit choice of an empty calendar meeting or a new meeting. Successful imports open the destination meeting.
 
 Completed meetings support Replace audio in the meeting actions menu. Uploading the corrected recording keeps the same meeting and queues a replacement transcript.
+
+### Keep notes about people
+
+On a Person page, add a shared note about a topic the person follows or something worth remembering. Colleagues with Person page access can read and add notes. Authors can edit or delete their own entries. Intel can suggest that person for a relevant new idea and link back to the dated note, even without a recent meeting.
 
 ### Add a meeting
 

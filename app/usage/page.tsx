@@ -288,11 +288,11 @@ export default async function UsagePage({ searchParams }: UsagePageProps) {
           </CardContent>
         </Card>
 
-        <details className="rounded-lg border bg-card px-4 py-3 text-sm">
+        <details className="tape-accordion rounded-lg border bg-card px-4 py-3 text-sm">
           <summary className="cursor-pointer font-medium">
             Cost basis and history
           </summary>
-          <div className="mt-3 max-w-2xl space-y-3 text-sm leading-6 text-muted-foreground">
+          <div className="tape-accordion-rows mt-3 max-w-2xl space-y-3 text-sm leading-6 text-muted-foreground">
             <p>
               OpenRouter reports the exact amount charged for each model
               response. Recall and ElevenLabs totals use published usage rates,

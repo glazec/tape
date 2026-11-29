@@ -124,8 +124,11 @@ ${repairPermissionEnum}
   static let audioLevelSampleCount = 36
   var isRecording = false
   var isTestingLevels = false
-  var microphoneLevel: Float = 0
-  var systemAudioLevel: Float = 0
+  struct MeterLevels {
+    var microphone: Float = 0
+    var systemAudio: Float = 0
+  }
+  var meterLevels = MeterLevels()
   var audioLevels = Array(repeating: Float(0), count: audioLevelSampleCount)
   var endPromptPolicy = SilenceTracker()
   func showSilencePrompt() {}
@@ -183,6 +186,7 @@ ${method("observeAudioLevel(source:", "func toggleLevelTest()")}
     } else if CommandLine.arguments.contains("levels") {
       probe.isRecording = true
       probe.observeAudioLevel(source: .computerAudio, level: 0.04)
+      precondition(probe.meterLevels.systemAudio > 0 && probe.meterLevels.microphone == 0)
       precondition(probe.audioLevels.last! > 0, "Mac sound must animate the waveform without microphone callbacks")
       probe.observeAudioLevel(source: .microphone, level: 0)
       precondition(probe.audioLevels.last! > 0, "Silent microphone must not erase active Mac sound")
@@ -192,7 +196,7 @@ ${method("observeAudioLevel(source:", "func toggleLevelTest()")}
       probe.isRecording = false
       probe.isTestingLevels = true
       probe.observeAudioLevel(source: .microphone, level: 1)
-      precondition(probe.microphoneLevel == 1 && probe.audioLevels.last == 0)
+      precondition(probe.meterLevels.microphone == 1 && probe.audioLevels.last == 0)
       print("levels passed")
     } else if CommandLine.arguments.contains("restart") {
       probe.restartApp()

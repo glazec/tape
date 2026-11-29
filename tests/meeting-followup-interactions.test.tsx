@@ -64,6 +64,18 @@ afterEach(() => {
 });
 
 describe("meeting followup interaction", () => {
+  it("shows an ongoing topic with its participant, factual update and source", () => {
+    render(<MeetingFollowup {...props} initialResult={{ ...result, ongoingProjects: [{
+      topic: "Fundraising",
+      update: "The company is raising a round.",
+      evidence: [{ segmentId: "two", quote: "We are raising." }],
+    }] }} />);
+    expect(screen.getByRole("heading", { name: "Ongoing Project" })).toBeTruthy();
+    expect(screen.getByText("Kezhen Chen · Fundraising")).toBeTruthy();
+    expect(screen.getByText("The company is raising a round.")).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "View source at 3:06" })).toHaveLength(2);
+  });
+
   it("uses the shared item key and saved status on the meeting page", async () => {
     const key = "a".repeat(32);
     const fetch = vi.fn(async () => Response.json({ status: "cancelled" }));
@@ -96,6 +108,26 @@ describe("meeting followup interaction", () => {
     render(<MeetingFollowup {...props} initialConnections={[connection, { ...connection, name: "Contact", speakerSegmentId: "two", mutual: true }]} organizationDomains={["internal.test"]} participants={[{ name: "Momir Amidzic", email: "momir@internal.test" }, { name: "Kezhen Chen", email: "kezhen@external.test" }]} />);
     expect(screen.getAllByRole("heading", { level: 4 }).map(element => element.textContent)).toEqual(["@Kezhen Chen", "@Momir Amidzic"]);
     expect(screen.getByText("Mutual connection")).toBeTruthy();
+  });
+
+  it("shows every marked introduction before unmarked leads and edits the original index", async () => {
+    const leads: MeetingConnection[] = [
+      { ...connection, name: "Untracked" },
+      ...(["todo", "done", "fail", "todo"] as const).map((progress, i) => ({
+        ...connection, name: `Marked ${i}`, progress, speakerSegmentId: i === 0 ? "two" : "one",
+      })),
+    ];
+    const fetcher = vi.fn().mockResolvedValue(Response.json({ connections: leads, revision: "b".repeat(64) }));
+    vi.stubGlobal("fetch", fetcher);
+    render(<MeetingFollowup {...props} initialConnections={leads} initialConnectionsRevision={"a".repeat(64)} />);
+    const names = screen.getAllByRole("link").map(link => link.textContent).filter(name => name?.startsWith("Marked") || name === "Untracked");
+    expect(names.at(-1)).toBe("Untracked");
+    expect(names).toHaveLength(5);
+    fireEvent.click(screen.getByRole("button", { name: "Edit connection: Marked 0" }));
+    fireEvent.change(screen.getByLabelText("Introduction progress"), { target: { value: "none" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toMatchObject({ index: 1, changes: { progress: "none" } });
   });
 
   it("saves a correction and moves the connection to the chosen speaker", async () => {

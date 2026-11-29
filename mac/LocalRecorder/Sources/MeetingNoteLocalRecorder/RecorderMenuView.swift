@@ -118,6 +118,7 @@ enum RecorderWindowChrome {
 }
 
 struct RecorderMenuView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var model: RecorderAppModel
     @FocusState private var isTitleFocused: Bool
     @State private var panelWindow = PanelWindowFitter()
@@ -167,24 +168,23 @@ struct RecorderMenuView: View {
 
             if model.isAdvancedExpanded && !showsMeetingPicker && !model.isChoosingWindow {
                 RecorderSettingsView(model: model, isSignedIn: isSignedIn)
-                    .transition(.opacity)
+                    .transition(.tapeRevealContainer(reduceMotion: reduceMotion))
             }
         }
         // Page swaps fade on the same curve PanelWindowFitter uses for the panel edge,
         // so the content and the window move together instead of the content snapping
         // and the edge catching up. Every path that opens or closes them is covered.
-        .animation(PanelWindowFitter.animation, value: showsMeetingPicker)
-        .animation(PanelWindowFitter.animation, value: model.isChoosingWindow)
-        .animation(PanelWindowFitter.animation, value: model.isAdvancedExpanded)
+        .animation(reduceMotion ? nil : PanelWindowFitter.animation, value: showsMeetingPicker)
+        .animation(reduceMotion ? nil : PanelWindowFitter.animation, value: model.isChoosingWindow)
+        .animation(reduceMotion ? nil : PanelWindowFitter.animation, value: model.isAdvancedExpanded)
         .frame(width: 340)
         .fixedSize(horizontal: false, vertical: true)
         .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
-            if !showsWindowChrome { panelWindow.fit(contentHeight: height) }
+            panelWindow.fit(contentHeight: height)
         }
-        // While the panel and the content resize together, keep the content against the
-        // top edge so sections open downward instead of the whole panel shifting. The
-        // setup window sizes itself to the content, so it keeps the fixed height.
-        .frame(maxHeight: showsWindowChrome ? nil : .infinity, alignment: .top)
+        // While the window and the content resize together, keep the content against the
+        // top edge so sections open downward instead of the whole window shifting.
+        .frame(maxHeight: .infinity, alignment: .top)
         .background(HostingWindowReader { panelWindow.window = $0 })
         .background(TapePalette.paper.ignoresSafeArea())
         .foregroundStyle(TapePalette.ink)
@@ -222,19 +222,20 @@ struct RecorderMenuView: View {
                     .focused($isTitleFocused)
                     .padding(.top, 10)
 
-                if model.isFinishingRecording {
-                    SavingProgressView(
-                        step: model.statusText,
-                        stoppedAt: model.recordingStoppedAt ?? Date()
-                    )
-                    .padding(.top, 14)
-                } else {
-                    RecordingLevelsView(
-                        microphoneLevel: model.microphoneLevel,
-                        systemAudioLevel: model.systemAudioLevel
-                    )
-                    .padding(.top, 14)
+                VStack(alignment: .leading, spacing: 0) {
+                    if model.isFinishingRecording {
+                        SavingProgressView(
+                            step: model.statusText,
+                            stoppedAt: model.recordingStoppedAt ?? Date()
+                        )
+                        .transition(Self.pageTransition)
+                    } else {
+                        RecordingLevelsView(levels: model.meterLevels)
+                            .transition(Self.pageTransition)
+                    }
                 }
+                .padding(.top, 14)
+                .animation(reduceMotion ? nil : PanelWindowFitter.animation, value: model.isFinishingRecording)
             } else if showsDestinationChip {
                 // Ready to record: the destination is the headline, so the title above
                 // Record is always the meeting it saves to. A calendar event that is not
@@ -308,6 +309,7 @@ struct RecorderMenuView: View {
                             showAppInFinder: model.showAppInFinder
                         )
                     }
+                    .disclosureGroupStyle(TapeDisclosureStyle(staggersRows: true))
                     .font(TapeType.sans(11.5))
                     .padding(.top, 6)
                     .disabled(model.isRequestingPermissions || model.isRestarting)
@@ -787,26 +789,35 @@ final class PanelWindowFitter {
         didSet { if let pendingHeight { fit(contentHeight: pendingHeight) } }
     }
     private var pendingHeight: CGFloat?
-    static let duration: TimeInterval = 0.15
-    static let animation = Animation.easeOut(duration: duration)
+    /// Height changes use a strong ease-out rather than a near-linear curve: the edge
+    /// leaves quickly and settles softly. Content transitions and the window frame
+    /// share these exact numbers so they move as one.
+    static let duration: TimeInterval = 0.26
+    static let curve = (c0x: 0.33, c0y: 1.0, c1x: 0.68, c1y: 1.0)
+    static let animation = Animation.timingCurve(curve.c0x, curve.c0y, curve.c1x, curve.c1y, duration: duration)
 
     func fit(contentHeight: CGFloat) {
         guard let window else { pendingHeight = contentHeight; return }
         pendingHeight = nil
-        let chrome = window.frame.height - window.contentLayoutRect.height
+        // Measure against the content view: with a full-size content view the content
+        // also fills the area under the titlebar, which contentLayoutRect excludes.
+        let chrome = window.frame.height - (window.contentView?.frame.height ?? window.contentLayoutRect.height)
         let height = (contentHeight + chrome).rounded()
         guard abs(window.frame.height - height) > 0.5 else { return }
         var frame = window.frame
         frame.origin.y += frame.height - height
         frame.size.height = height
-        guard window.isVisible else {
+        guard window.isVisible, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
             window.setFrame(frame, display: true)
             return
         }
         // Match TapeDisclosureStyle's timing so the panel edge moves with the content.
         NSAnimationContext.runAnimationGroup { context in
             context.duration = Self.duration
-            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            context.timingFunction = CAMediaTimingFunction(
+                controlPoints: Float(Self.curve.c0x), Float(Self.curve.c0y),
+                Float(Self.curve.c1x), Float(Self.curve.c1y)
+            )
             window.animator().setFrame(frame, display: true)
         }
     }
@@ -847,10 +858,24 @@ private struct RecorderSummaryState {
 
 /// The system disclosure only toggles from its small arrow; here the whole label row does.
 struct TapeDisclosureStyle: DisclosureGroupStyle {
+    /// True when the content marks its rows with `tapeRevealRow`, so they cascade in
+    /// on their own and the content block itself does not animate.
+    var staggersRows = false
+
     func makeBody(configuration: Configuration) -> some View {
+        TapeDisclosure(configuration: configuration, staggersRows: staggersRows)
+    }
+}
+
+private struct TapeDisclosure: View {
+    let configuration: DisclosureGroupStyleConfiguration
+    let staggersRows: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Button {
-                withAnimation(.easeOut(duration: 0.15)) {
+                withAnimation(reduceMotion ? nil : PanelWindowFitter.animation) {
                     configuration.isExpanded.toggle()
                 }
             } label: {
@@ -871,9 +896,97 @@ struct TapeDisclosureStyle: DisclosureGroupStyle {
 
             if configuration.isExpanded {
                 configuration.content
-                    .transition(.opacity)
+                    .transition(
+                        staggersRows
+                            ? .tapeRevealContainer(reduceMotion: reduceMotion)
+                            : .tapeReveal(reduceMotion: reduceMotion)
+                    )
             }
         }
+    }
+}
+
+extension AnyTransition {
+    /// Accordion content rides the expanding edge: it blurs in and settles down a few
+    /// points from above, finishing before the edge does, so it reads as part of the
+    /// same motion as the growing panel. Closing blurs it out quickly while the edge
+    /// closes over it on the same curve.
+    static func tapeReveal(reduceMotion: Bool) -> AnyTransition {
+        guard !reduceMotion else { return .opacity }
+        return .asymmetric(
+            insertion: AnyTransition.modifier(
+                active: TapeRevealModifier(progress: 0),
+                identity: TapeRevealModifier(progress: 1)
+            ).animation(TapeReveal.rowAnimation),
+            removal: tapeConceal
+        )
+    }
+
+    /// For a container whose rows reveal themselves with `tapeRevealRow`: the container
+    /// itself does not animate in, so rows are not faded or blurred twice.
+    static func tapeRevealContainer(reduceMotion: Bool) -> AnyTransition {
+        guard !reduceMotion else { return .opacity }
+        return .asymmetric(insertion: .identity, removal: tapeConceal)
+    }
+
+    private static var tapeConceal: AnyTransition {
+        AnyTransition.modifier(
+            active: TapeConcealModifier(progress: 0),
+            identity: TapeConcealModifier(progress: 1)
+        ).animation(.timingCurve(0.33, 1, 0.68, 1, duration: 0.09))
+    }
+}
+
+enum TapeReveal {
+    /// Rows settle in 0.2s, inside the edge's 0.26s, so they are sharp before it stops.
+    static let rowAnimation = Animation.timingCurve(0.33, 1, 0.68, 1, duration: 0.2)
+    static let rowStagger: TimeInterval = 0.025
+    /// Text that changes in place morphs on the same curve, slightly longer than a row.
+    static let textAnimation = Animation.timingCurve(0.33, 1, 0.68, 1, duration: 0.3)
+}
+
+private struct TapeConcealModifier: ViewModifier {
+    var progress: Double
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(progress)
+            .blur(radius: (1 - progress) * 4)
+    }
+}
+
+/// Reveals one row of an opening section, top to bottom, 25ms after the row above.
+private struct TapeRevealRow: ViewModifier {
+    let index: Int
+    @State private var shown = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .modifier(TapeRevealModifier(progress: shown || reduceMotion ? 1 : 0))
+            .onAppear {
+                guard !reduceMotion else { return }
+                withAnimation(TapeReveal.rowAnimation.delay(Double(min(index, 4)) * TapeReveal.rowStagger)) {
+                    shown = true
+                }
+            }
+    }
+}
+
+extension View {
+    func tapeRevealRow(_ index: Int) -> some View {
+        modifier(TapeRevealRow(index: index))
+    }
+}
+
+private struct TapeRevealModifier: ViewModifier {
+    var progress: Double
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(progress)
+            .blur(radius: (1 - progress) * 6)
+            .offset(y: (1 - progress) * -4)
     }
 }
 
@@ -888,6 +1001,7 @@ struct RecorderActionButtonStyle: ButtonStyle {
     var kind: Kind
     var height: CGFloat = 30
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
         let isQuiet = kind != .primary
@@ -911,6 +1025,8 @@ struct RecorderActionButtonStyle: ButtonStyle {
             Capsule().inset(by: 0.5).stroke(isQuiet ? TapePalette.border : Color.clear, lineWidth: 1)
         )
         .opacity(configuration.isPressed ? 0.8 : (isEnabled ? 1 : 0.55))
+        .scaleEffect(configuration.isPressed && !reduceMotion ? 0.98 : 1)
+        .animation(configuration.isPressed || reduceMotion ? nil : .easeOut(duration: 0.14), value: configuration.isPressed)
         .contentShape(Capsule())
     }
 }
@@ -968,6 +1084,8 @@ struct DestinationCard: View {
     var action: () -> Void
     @State private var isHovering = false
 
+    private var isHighlighted: Bool { isInteractive && (isHovering || isPickerOpen) }
+
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 4) {
@@ -981,7 +1099,7 @@ struct DestinationCard: View {
                         .tracking(-0.2)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
-                        .contentTransition(.opacity)
+                        .contentTransition(.interpolate)
                     Spacer(minLength: 0)
                     if isInteractive {
                         Image(systemName: "chevron.up.chevron.down")
@@ -1007,7 +1125,11 @@ struct DestinationCard: View {
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(isInteractive && (isHovering || isPickerOpen) ? TapePalette.mist : TapePalette.surface, in: RoundedRectangle(cornerRadius: 8))
+            .background {
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(isHighlighted ? TapePalette.mist : TapePalette.surface)
+                    .animation(.easeOut(duration: 0.12), value: isHighlighted)
+            }
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(TapePalette.border, lineWidth: 1))
             .contentShape(RoundedRectangle(cornerRadius: 8))
         }
@@ -1016,7 +1138,7 @@ struct DestinationCard: View {
         .allowsHitTesting(isInteractive)
         .accessibilityRemoveTraits(isInteractive ? [] : .isButton)
         .onHover { isHovering = $0 }
-        .animation(.easeOut(duration: 0.15), value: title)
+        .animation(TapeReveal.textAnimation, value: title)
         .help(help)
         .accessibilityLabel("\(caption) \(title)")
         .accessibilityHint(isInteractive ? help : "")
@@ -1057,14 +1179,13 @@ struct RecordingDestinationCard: View {
 /// Live proof that capture is working: one meter per source, so a silent microphone
 /// or missing system audio is visible at a glance.
 struct RecordingLevelsView: View {
-    var microphoneLevel: Float
-    var systemAudioLevel: Float
+    @ObservedObject var levels: RecorderMeterLevels
     @State private var lastHeard = Date()
 
     var body: some View {
         HStack(spacing: 14) {
-            SourceLevel(title: "Mic", level: microphoneLevel)
-            SourceLevel(title: "Mac sound", level: systemAudioLevel)
+            SourceLevel(title: "Mic", level: levels.microphone)
+            SourceLevel(title: "Mac sound", level: levels.systemAudio)
             Spacer(minLength: 0)
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 if context.date.timeIntervalSince(lastHeard) > 10 {
@@ -1077,7 +1198,7 @@ struct RecordingLevelsView: View {
                 }
             }
         }
-        .onChange(of: max(microphoneLevel, systemAudioLevel)) { _, level in
+        .onChange(of: max(levels.microphone, levels.systemAudio)) { _, level in
             if level > 0.02 { lastHeard = Date() }
         }
     }
@@ -1086,6 +1207,7 @@ struct RecordingLevelsView: View {
 /// Shown in place of the live meters after Stop: capture is over, so the row
 /// reports which save step is running and how long it has taken.
 struct SavingProgressView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var step: String
     var stoppedAt: Date
 
@@ -1098,11 +1220,19 @@ struct SavingProgressView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
+                if reduceMotion {
+                    Image(systemName: "hourglass")
+                        .foregroundStyle(TapePalette.muted)
+                        .accessibilityHidden(true)
+                } else {
+                    ProgressView().controlSize(.small)
+                }
                 Text(step.isEmpty ? "Saving recording" : step)
                     .font(TapeType.sans(12, .medium))
                     .foregroundStyle(TapePalette.ink)
                     .lineLimit(1)
+                    .contentTransition(.interpolate)
+                    .animation(TapeReveal.textAnimation, value: step)
                 Spacer(minLength: 8)
                 TimelineView(.periodic(from: stoppedAt, by: 1)) { context in
                     Text(savingText(context.date))
@@ -1116,6 +1246,7 @@ struct SavingProgressView: View {
             ProgressView(value: stepNumber.map { Double($0 - 1) + 0.5 } ?? 1, total: Double(Self.steps.count + 1))
                 .progressViewStyle(.linear)
                 .tint(TapePalette.ink.opacity(0.65))
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: stepNumber)
             Text("Upload starts as soon as the file is saved. Keep Tape open.")
                 .font(TapeType.sans(11))
                 .foregroundStyle(TapePalette.muted)
@@ -1152,6 +1283,7 @@ struct SourceLevel: View {
 }
 
 struct AudioLevelBar: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var level: Float
     var inkOpacity: Double
     var height: CGFloat = 4
@@ -1166,11 +1298,12 @@ struct AudioLevelBar: View {
             }
         }
         .frame(height: height)
-        .animation(.linear(duration: 0.1), value: level)
+        .animation(reduceMotion ? nil : .linear(duration: 0.1), value: level)
     }
 }
 
 struct StatusDot: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Snapshot rendering turns this off so captures show the dot at rest.
     @MainActor static var pulsesWhileLive = true
 
@@ -1184,7 +1317,7 @@ struct StatusDot: View {
                 Image(systemName: "circle.fill")
                     .font(TapeType.sans(6))
                     .foregroundStyle(tone)
-                    .symbolEffect(.pulse, options: .repeating, isActive: isLive && Self.pulsesWhileLive)
+                    .symbolEffect(.pulse, options: .repeating, isActive: isLive && Self.pulsesWhileLive && !reduceMotion)
             } else {
                 Circle()
                     .strokeBorder(TapePalette.ash, lineWidth: 1)
@@ -1199,6 +1332,7 @@ struct StatusDot: View {
 // MARK: Settings
 
 struct RecorderSettingsView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var model: RecorderAppModel
     var isSignedIn: Bool
     @State private var showsAudioCheck = false
@@ -1227,26 +1361,34 @@ struct RecorderSettingsView: View {
                     permissionList
                 }
             }
+            .tapeRevealRow(0)
 
             if model.hasAudioCapturePermissions {
                 DisclosureGroup("Audio check", isExpanded: $showsAudioCheck) {
                     audioCheck.padding(.top, 8)
                 }
+                .tapeRevealRow(1)
             }
 
             DisclosureGroup("Background meeting capture", isExpanded: $showsMeetingCapture) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Set up before joining a call. macOS may ask for app control, and your browser or Zoom may restart once. Browser tabs are restored. Your workspace must also support background capture.")
                         .fixedSize(horizontal: false, vertical: true)
+                        .tapeRevealRow(0)
                     Button("Enable Google Meet recording") { model.configureMeetingCapture(forZoom: false) }
+                        .tapeRevealRow(1)
                     Button("Enable Zoom recording") { model.configureMeetingCapture(forZoom: true) }
+                        .tapeRevealRow(2)
                     if let status = model.meetingCaptureSetupStatus {
                         Text(status).fixedSize(horizontal: false, vertical: true)
+                            .tapeRevealRow(3)
                     }
                 }
                 .disabled(model.isRecording || model.isStartingRecording || model.isFinishingRecording || model.isConfiguringMeetingCapture)
                 .padding(.top, 8)
             }
+            .disclosureGroupStyle(TapeDisclosureStyle(staggersRows: true))
+            .tapeRevealRow(2)
 
             if isSignedIn, let account = model.account {
                 section("Account") {
@@ -1258,6 +1400,7 @@ struct RecorderSettingsView: View {
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                 }
+                .tapeRevealRow(3)
             }
 
 #if DEBUG
@@ -1268,6 +1411,7 @@ struct RecorderSettingsView: View {
                         .controlSize(.small)
                         .padding(.top, 8)
                 }
+                .tapeRevealRow(4)
             }
 #endif
 
@@ -1284,6 +1428,7 @@ struct RecorderSettingsView: View {
                 Spacer()
                 textButton("Quit", isDestructive: true, action: model.exitApp)
             }
+            .tapeRevealRow(5)
         }
         .font(TapeType.sans(12))
         .tint(TapePalette.graphite)
@@ -1291,7 +1436,6 @@ struct RecorderSettingsView: View {
         .padding(.horizontal, 20)
         .padding(.bottom, 16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .transition(.opacity)
     }
 
     private var permissionList: some View {
@@ -1331,8 +1475,7 @@ struct RecorderSettingsView: View {
                 }
             }
 
-            AudioLevelMeterRow(title: "Microphone", level: model.microphoneLevel)
-            AudioLevelMeterRow(title: "Mac sound", level: model.systemAudioLevel)
+            AudioCheckMeters(levels: model.meterLevels)
 
             Text(
                 model.isTestingLevels
@@ -1356,10 +1499,24 @@ struct RecorderSettingsView: View {
     }
 
     private func textButton(_ title: String, isDestructive: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(title, role: isDestructive ? .destructive : nil, action: action)
+        Button(role: isDestructive ? .destructive : nil, action: action) {
+            Text(title).contentTransition(.interpolate)
+        }
             .buttonStyle(.plain)
+            .animation(TapeReveal.textAnimation, value: title)
             .font(TapeType.sans(12, .medium))
             .foregroundStyle(isDestructive ? TapePalette.coralInk : TapePalette.graphite)
+    }
+}
+
+private struct AudioCheckMeters: View {
+    @ObservedObject var levels: RecorderMeterLevels
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            AudioLevelMeterRow(title: "Microphone", level: levels.microphone)
+            AudioLevelMeterRow(title: "Mac sound", level: levels.systemAudio)
+        }
     }
 }
 
@@ -1384,6 +1541,7 @@ struct AudioLevelMeterRow: View {
 
 /// The outcome of one stopped recording, with the action that recovers it.
 struct RecordingReceiptCard: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     enum Phase { case working, done, failed }
     var title: String
     var status: String
@@ -1409,7 +1567,13 @@ struct RecordingReceiptCard: View {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 switch phase {
                 case .working:
-                    ProgressView().controlSize(.mini)
+                    if reduceMotion {
+                        Image(systemName: "hourglass")
+                            .foregroundStyle(TapePalette.muted)
+                            .accessibilityHidden(true)
+                    } else {
+                        ProgressView().controlSize(.mini)
+                    }
                 case .done:
                     Image(systemName: "checkmark")
                         .font(TapeType.sans(11, .semibold))
@@ -1418,6 +1582,8 @@ struct RecordingReceiptCard: View {
                     EmptyView()
                 }
                 Text(status)
+                    .contentTransition(.interpolate)
+                    .animation(TapeReveal.textAnimation, value: status)
                     .font(TapeType.sans(12))
                     .foregroundStyle(phase == .failed ? TapePalette.coralInk : TapePalette.muted)
                     .fixedSize(horizontal: false, vertical: true)

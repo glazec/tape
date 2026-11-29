@@ -13,13 +13,17 @@ import { Button } from "@/components/ui/button";
 import type { MeetingFollowup as Followup } from "@/lib/meeting-followup";
 import { buildMeetingResearchPrompt } from "@/lib/meeting-research-prompt";
 import { speakerEditDelayRemaining } from "@/lib/followup-speaker-delay";
-import { connectionRelationshipLabels, isOrganizationSpeaker, SPEAKER_LABELS_CHANGED, type ConnectionChanges, type MeetingConnection, type SpeakerLabelsChanged } from "@/lib/meeting-connections";
+import { introProgressLabels, connectionRelationshipLabels, isOrganizationSpeaker, SPEAKER_LABELS_CHANGED, type ConnectionChanges, type MeetingConnection, type SpeakerLabelsChanged } from "@/lib/meeting-connections";
 
 const EMPTY_CONNECTIONS: MeetingConnection[] = [];
 const EMPTY_IDS: string[] = [];
 const SUBHEAD = `mb-2 ${appLabelClassName}`;
 const BACKGROUND_POLL_MS = 15_000;
 const BACKGROUND_WAIT_MS = 3 * 60_000;
+
+function hasIntroProgress(connection: MeetingConnection) {
+  return (connection.progress ?? "none") !== "none";
+}
 
 export function MeetingFollowup({
   needsTranslation = false,
@@ -85,10 +89,15 @@ export function MeetingFollowup({
   const [error, setError] = useState("");
   const [announcement, setAnnouncement] = useState("");
   const [toast, setToast] = useState<{ message: string; error: boolean } | null>(null);
+  const [toastLeaving, setToastLeaving] = useState(false);
   useEffect(() => {
     if (!toast) return;
-    const timer = setTimeout(() => setToast(null), 4000);
-    return () => clearTimeout(timer);
+    const leaveTimer = setTimeout(() => setToastLeaving(true), 4000);
+    const removeTimer = setTimeout(() => setToast(null), 4180);
+    return () => {
+      clearTimeout(leaveTimer);
+      clearTimeout(removeTimer);
+    };
   }, [toast]);
   useEffect(() => {
     const applySnapshot = () => {
@@ -276,8 +285,10 @@ export function MeetingFollowup({
         url: `${window.location.origin}/meetings/${encodeURIComponent(meetingId)}`,
         segments,
       }));
+      setToastLeaving(false);
       setToast({ message: t("Research prompt copied", "研究问题和会议背景已复制"), error: false });
     } catch {
+      setToastLeaving(false);
       setToast({ message: t("Could not copy. Please try again.", "复制失败，请重试。"), error: true });
     }
   }
@@ -381,7 +392,7 @@ export function MeetingFollowup({
     const segment = segments.find(segment => segment.id === connection.speakerSegmentId);
     if (!segment) continue;
     const speaker = (segment.id in speakerOverrides ? speakerOverrides[segment.id] : segment.speaker) || t("Unknown speaker", "未知发言人");
-    const key = groupKey(segment);
+    const key = JSON.stringify([groupKey(segment), hasIntroProgress(connection)]);
     connectionLabels.set(key, speaker);
     const group = connectionGroups.get(key) ?? [];
     group.push(connection);
@@ -389,6 +400,8 @@ export function MeetingFollowup({
   }
 
   const orderedGroups = [...connectionGroups].sort(([, first], [, second]) => {
+    const progressOrder = Number(hasIntroProgress(second[0])) - Number(hasIntroProgress(first[0]));
+    if (progressOrder) return progressOrder;
     const internal = (items: MeetingConnection[]) => items.every(item => {
       const label = item.speakerSegmentId in speakerOverrides ? speakerOverrides[item.speakerSegmentId] : segments.find(segment => segment.id === item.speakerSegmentId)?.speaker ?? null;
       const known = speakerIdentities[item.speakerSegmentId];
@@ -406,7 +419,7 @@ export function MeetingFollowup({
 
   function renderConnections(items: MeetingConnection[]) {
     const linkClass = "rounded-sm underline decoration-transparent underline-offset-4 hover:decoration-current focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
-    return <ul className="space-y-4">
+    return <ul className="tape-accordion-rows space-y-4">
       {items.map((item, index) => (
         <li key={index} className="group/connection min-w-0 text-sm leading-6">
           <div className="flex items-start justify-between gap-2">
@@ -416,6 +429,7 @@ export function MeetingFollowup({
               </a>
               {item.company && item.company !== item.name ? <><span className="text-muted-foreground"> · </span><a href={`#${item.evidence[0].segmentId}`} className={`text-muted-foreground ${linkClass}`}>{item.company}</a></> : null}
               {item.title ? <span className="text-muted-foreground"> · {item.title}</span> : null}
+              {item.progress && item.progress !== "none" ? <span className="ml-2 rounded-full bg-muted px-2 py-0.5 text-xs font-medium">{chinese ? { todo: "待引荐", done: "已引荐", fail: "引荐失败" }[item.progress] : introProgressLabels[item.progress]}</span> : null}
               {item.mutual ? <span className="ml-2 rounded-full bg-muted px-2 py-0.5 text-xs font-medium">{t("Mutual connection", "共同人脉")}</span> : null}
             </p>
             {canGenerate && connectionsRevision ? <Button type="button" variant="ghost" size="icon-xs" className="-my-0.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/connection:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100" disabled={busy} aria-label={chinese ? `编辑人脉：${item.name ?? item.company ?? "未命名"}` : `Edit connection: ${item.name ?? item.company ?? "Unnamed " + item.kind}`} onClick={() => { editingRef.current = connections.indexOf(item); setEditingConnection(editingRef.current); }}><Pencil aria-hidden="true" className="size-3" /></Button> : null}
@@ -478,6 +492,26 @@ export function MeetingFollowup({
                   </p>
                 )}
               </div>
+              {result.ongoingProjects?.length ? (
+                <div>
+                  <h3 className={SUBHEAD}>{t("Ongoing Project", "进行中的项目与关注")}</h3>
+                  <ul role="list" className="max-w-[60ch] space-y-3 text-sm leading-6">
+                    {result.ongoingProjects.map((item, index) => {
+                      const segmentId = item.evidence[0].segmentId;
+                      const speaker = segmentId in speakerOverrides
+                        ? speakerOverrides[segmentId]
+                        : segments.find(segment => segment.id === segmentId)?.speaker;
+                      return (
+                        <li className="break-words" key={index}>
+                          <p className="font-semibold">{speaker ? `${speaker} · ${item.topic}` : item.topic}</p>
+                          <p className="text-muted-foreground">{item.update}</p>
+                          <div className="flex text-xs text-muted-foreground">{renderEvidence(item.evidence, true)}</div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              ) : null}
               {result.research?.length ? (
                 <div>
                   <h3 className={SUBHEAD}>{t("Potential research", "待研究问题")}</h3>
@@ -535,9 +569,9 @@ export function MeetingFollowup({
               {orderedGroups.map(([speaker, items]) => (
                 <section key={speaker} aria-label={chinese ? `${connectionLabels.get(speaker)} 提到的人脉` : `Connections mentioned by ${connectionLabels.get(speaker)}`}>
                   <h4 className="mb-1.5 text-sm font-semibold">@{connectionLabels.get(speaker)}</h4>
-                  {renderConnections(items.slice(0, 3))}
-                  {items.length > 3 ? (
-                    <details className="mt-2">
+                  {renderConnections(hasIntroProgress(items[0]) ? items : items.slice(0, 3))}
+                  {items.length > 3 && !hasIntroProgress(items[0]) ? (
+                    <details className="tape-accordion mt-2">
                       <summary className="min-h-11 cursor-pointer content-center rounded-sm text-sm text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{chinese ? `再查看 ${items.length - 3} 条人脉` : `Show ${items.length - 3} more connections`}</summary>
                       <div className="mt-2">{renderConnections(items.slice(3))}</div>
                     </details>
@@ -560,10 +594,13 @@ export function MeetingFollowup({
       <div
         role={toast?.error ? "alert" : "status"}
         aria-atomic="true"
-        className="pointer-events-none fixed bottom-6 left-1/2 z-50 w-max max-w-[calc(100vw-2rem)] -translate-x-1/2"
+        className="tape-toast-anchor pointer-events-none fixed bottom-[calc(1.5rem+env(safe-area-inset-bottom))] left-1/2 z-50 w-max max-w-[calc(100vw-2rem)] -translate-x-1/2"
       >
         {toast ? (
-          <div className="flex items-center gap-2 rounded-lg border bg-popover px-4 py-3 text-sm text-popover-foreground shadow-md">
+          <div
+            className="tape-toast flex items-center gap-2 rounded-lg border bg-popover px-4 py-3 text-sm text-popover-foreground shadow-md"
+            data-phase={toastLeaving ? "leaving" : undefined}
+          >
             {!toast.error ? <Check aria-hidden="true" className="size-4 shrink-0" /> : null}
             {toast.message}
           </div>

@@ -400,8 +400,9 @@ describe("database migrations", () => {
     });
 
     for (const table of tenantTables) {
-      const policySql =
-        ["workspace_people", "person_emails", "meeting_speakers", "meeting_speaker_changes"].includes(table) ? readFileSync("db/migrations/0070_speaker_person_identity.sql", "utf8") : ["person_names", "person_profiles", "person_merges", "followup_todo_states"].includes(table) ? readFileSync("db/migrations/0071_person_pages.sql", "utf8") : table === "intel_searches" ? readFileSync("db/migrations/0066_intel_search.sql", "utf8") : table === "meeting_parts" ? readFileSync("db/migrations/0060_meeting_continuity.sql", "utf8") : table === "meeting_notes"
+      const policySql = table === "person_notes"
+        ? readFileSync("db/migrations/0078_person_notes.sql", "utf8")
+        : ["workspace_people", "person_emails", "meeting_speakers", "meeting_speaker_changes"].includes(table) ? readFileSync("db/migrations/0070_speaker_person_identity.sql", "utf8") : ["person_names", "person_profiles", "person_merges", "followup_todo_states"].includes(table) ? readFileSync("db/migrations/0071_person_pages.sql", "utf8") : table === "intel_searches" ? readFileSync("db/migrations/0066_intel_search.sql", "utf8") : table === "meeting_parts" ? readFileSync("db/migrations/0060_meeting_continuity.sql", "utf8") : table === "meeting_notes"
           ? readFileSync("db/migrations/0051_meeting_notes.sql", "utf8")
           : sql;
       expect(
@@ -685,5 +686,22 @@ describe("database migrations", () => {
     expect(sql).toContain(
       "grant execute on function app_private.record_mcp_onboarding_use(uuid) to tape_mcp",
     );
+  });
+
+  it("materializes readable meetings once for speaker RLS policies", () => {
+    const sql = readFileSync(
+      "db/migrations/0077_mcp_read_performance.sql",
+      "utf8",
+    ).replace(/\s+/g, " ");
+
+    for (const [policy, table] of [
+      ["speaker_read", "meeting_speakers"],
+      ["speaker_changes_read", "meeting_speaker_changes"],
+    ]) {
+      expect(sql).toContain(`drop policy if exists ${policy} on public.${table};`);
+      expect(sql).toContain(
+        `create policy ${policy} on public.${table} for select to tape_authenticated, tape_mcp using (meeting_id in (select readable.meeting_id from app_private.readable_meeting_ids() as readable));`,
+      );
+    }
   });
 });

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
 
 import {
+  getTrustEligibleSegments,
   parseMeetingFollowup,
   type FollowupSource,
 } from "@/lib/meeting-followup";
@@ -38,6 +39,28 @@ const result = {
   ],
   dynamics: [], research: [],
 };
+
+it("limits trust guidance to named attendees in meetings of up to five people", () => {
+  const segment = (speaker: string, participantEmail: string | null = null) => ({
+    id: speaker, speaker, sourceSpeaker: speaker, personId: null, participantEmail,
+  });
+  const owner = { name: "Yiping Lu", email: "yiping@example.com" };
+  const five = [
+    segment("yiping", owner.email), segment("Ayman", "ayman@example.com"), segment("Maya"), segment("Speaker 4"), segment("IOSG Ventures"),
+  ];
+  expect([...getTrustEligibleSegments(five, owner)]).toEqual(["Ayman", "Maya"]);
+  expect(getTrustEligibleSegments([...five, segment("Priya")], owner).size).toBe(0);
+});
+
+it("rejects trust guidance anchored to an ineligible speaker", () => {
+  const trust = { observation: "Follows up in writing.", suggestion: "Send a short agenda.", evidence: [{ segmentId: "one" }] };
+  const content = JSON.stringify({ ...result, trust: [trust] });
+  expect(() => parseMeetingFollowup(content, source, { validateTrustEligibility: true })).toThrow("eligible attendee");
+  expect(parseMeetingFollowup(content, source, { validateTrustEligibility: true, lenient: true }).trust).toEqual([]);
+  expect(parseMeetingFollowup(content, {
+    ...source, segments: [{ ...source.segments[0], trustEligible: true }],
+  }, { validateTrustEligibility: true }).trust).toEqual([trust]);
+});
 
 describe("compact followup grounding", () => {
   const research = {
@@ -285,11 +308,11 @@ describe("compact followup grounding", () => {
     ).toBeNull();
   });
 
-  it("uses version 6 for new followups while preserving version 5 saved results", () => {
-    expect(FOLLOWUP_PROMPT_VERSION).toBe(6);
+  it("uses version 8 for new followups while preserving version 7 saved results", () => {
+    expect(FOLLOWUP_PROMPT_VERSION).toBe(8);
     for (const savedResult of [result, { ...result, connections: [] }]) {
       const sourceHash = createHash("sha256")
-        .update(JSON.stringify(["untitled", 5, { startedAt: source.startedAt, segments: source.segments }]))
+        .update(JSON.stringify(["untitled", 7, { startedAt: source.startedAt, segments: source.segments }]))
         .digest("hex");
       expect(getCurrentMeetingFollowup({
         ...source, status: "ready", transcriptJobStatus: "completed",

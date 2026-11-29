@@ -86,8 +86,18 @@ describe("collectPersonFollowup", () => {
     expect(found.connections.map(item => [item.name, item.relationship])).toEqual([["Priya", "Knows"]]);
   });
 
+  it("shows trust guidance only on the anchored person's page and only for a readable meeting", () => {
+    const guidance = { observation: "Uses written agendas.", suggestion: "Share the topic ahead.", evidence: [{ segmentId: "s1" }] };
+    const aiFollowup = followup({ trust: [guidance, { ...guidance, evidence: [{ segmentId: "s2" }, { segmentId: "s1" }] }] });
+    const input = { meeting, aiFollowup, segmentsById, personNames, language: "en" };
+    expect(collectPersonFollowup({ ...input, meeting: { ...meeting, canOpen: false } }).trustGuidance).toEqual([]);
+    expect(collectPersonFollowup({ ...input, meeting: { ...meeting, canOpen: true } }).trustGuidance).toMatchObject([
+      { observation: guidance.observation, suggestion: guidance.suggestion, meetingId: meeting.id, segmentId: "s1" },
+    ]);
+  });
+
   it("ignores unreadable followups", () => {
-    expect(collectPersonFollowup({ meeting, aiFollowup: { nope: true }, segmentsById, personNames, language: "en" })).toEqual({ todos: [], dynamics: [], connections: [] });
+    expect(collectPersonFollowup({ meeting, aiFollowup: { nope: true }, segmentsById, personNames, language: "en" })).toEqual({ todos: [], dynamics: [], connections: [], trustGuidance: [] });
   });
 });
 

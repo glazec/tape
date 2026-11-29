@@ -98,7 +98,7 @@ export function buildRecentPeopleBatches(corpus: IntelMeeting[], catalog: IntelC
   const candidates = catalog.people.filter(p => p.kind === "participant" && !selectedPeople.some(s => s.id === p.id)
     && !(sourceAnchor && p.segmentIds.includes(sourceAnchor)));
   const context = corpus.map(m => {
-    const followup = getCurrentMeetingFollowup(m);
+    const followup = m.personNote ? null : getCurrentMeetingFollowup(m);
     const notes = m.notes ?? null;
     // Notes may omit requests or later reversals. Preserve the transcript so
     // every candidate can be evaluated against the actual conversation.
@@ -140,7 +140,7 @@ export function buildRecentPeopleBatches(corpus: IntelMeeting[], catalog: IntelC
     }
     const build = (kept: Set<string>) => assemble([person],
       context.flatMap(m => required.has(m.id) ? [m] : kept.has(m.id) ? [focused.get(m.id)!] : []));
-    const newestFirst = [...focused.values()].sort((a, b) => Date.parse(b.date) - Date.parse(a.date));
+    const newestFirst = [...focused.values()].sort((a, b) => Number(Boolean(b.segments[0]?.personNote)) - Number(Boolean(a.segments[0]?.personNote)) || Date.parse(b.date) - Date.parse(a.date));
     const kept = new Set<string>();
     for (const m of newestFirst) {
       kept.add(m.id);

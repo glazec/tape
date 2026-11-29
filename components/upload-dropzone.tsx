@@ -387,11 +387,11 @@ export function UploadDropzone({ teamId }: { teamId?: string }) {
             onChange={setSelection}
           />
         ) : (
-          <details className="group rounded-lg border bg-muted/20">
+          <details className="tape-accordion group rounded-lg border bg-muted/20">
             <summary className="flex min-h-11 cursor-pointer list-none items-center px-3 text-sm font-medium text-muted-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
               Optional meeting time
             </summary>
-            <div className="flex flex-col gap-2 border-t p-3">
+            <div className="tape-accordion-rows flex flex-col gap-2 border-t p-3">
               <Label htmlFor="meeting-start-time">When did it start?</Label>
               <Input
                 id="meeting-start-time"

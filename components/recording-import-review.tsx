@@ -244,7 +244,7 @@ export function RecordingImportReview({
                   : "Enter a recording time to find nearby calendar meetings. You can create a new meeting without it.")}
         </p>
         {creationTime ? (
-          <details className="text-xs text-muted-foreground">
+          <details className="tape-accordion text-xs text-muted-foreground">
             <summary className="min-h-8 cursor-pointer py-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring">
               {dateResult.iso &&
               Math.abs(Date.parse(creationTime) - Date.parse(dateResult.iso)) >

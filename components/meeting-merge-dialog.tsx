@@ -285,7 +285,7 @@ export function MeetingMergeDialog({
               shown. Original recordings are kept.
             </p>
             {merged.length ? (
-              <details className="border-t pt-3">
+              <details className="tape-accordion border-t pt-3">
                 <summary className="cursor-pointer text-sm font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
                   Merged recordings ({merged.length})
                 </summary>
