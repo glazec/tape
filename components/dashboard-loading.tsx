@@ -64,30 +64,30 @@ export function DashboardCalendarSkeleton() {
   );
 }
 
+// Mirrors DashboardMeetingLibrarySection + MeetingList so the swap to real
+// content does not shift the layout: same section gap, control heights, day
+// headings, time column, row padding and status column.
 export function MeetingLibrarySkeleton() {
   return (
     <section
       aria-busy="true"
       aria-label="Loading meetings"
-      className="flex flex-col pt-4"
+      className="flex flex-col gap-4 pt-2"
       role="status"
     >
-      <Skeleton className="h-6 w-24" />
-      <div aria-hidden="true" className="grid gap-2 pt-4 pb-3 md:grid-cols-[minmax(12rem,1fr)_11rem_auto]">
-        <Skeleton className="h-9 w-full" />
-        <Skeleton className="h-9 w-full" />
-        <Skeleton className="h-9 w-20" />
+      {/* Stands in for the visually hidden "Meetings" heading row. */}
+      <div aria-hidden="true" />
+      <div
+        aria-hidden="true"
+        className="grid gap-2 pb-3 md:grid-cols-[minmax(12rem,1fr)_11rem_auto] md:items-center"
+      >
+        <Skeleton className="h-11 w-full sm:h-9" />
+        <Skeleton className="h-11 w-full sm:h-9" />
+        <Skeleton className="h-11 w-32 sm:h-9" />
       </div>
-      <div aria-hidden="true" className="divide-y divide-border/50">
-        {Array.from({ length: 6 }, (_, index) => (
-          <div className="flex items-center gap-4 py-3.5 pl-8" key={index}>
-            <div className="min-w-0 flex-1">
-              <Skeleton className="h-4 w-2/5" />
-              <Skeleton className="mt-2 h-3 w-1/4" />
-            </div>
-            <Skeleton className="hidden h-4 w-28 md:block" />
-            <Skeleton className="h-4 w-16" />
-          </div>
+      <div aria-hidden="true">
+        {[1, 2, 1, 2].map((rowCount, groupIndex) => (
+          <MeetingDayGroupSkeleton key={groupIndex} rowCount={rowCount} />
         ))}
       </div>
       <span className="sr-only">Loading meetings</span>
@@ -98,20 +98,48 @@ export function MeetingLibrarySkeleton() {
 export function MeetingLibraryRowsScaffold({ rowCount }: { rowCount: number }) {
   return (
     <div aria-label="Loading meeting details" aria-busy="true" role="status">
-      <div aria-hidden="true" className="pt-8 pb-2">
-        <Skeleton className="h-4 w-20" />
-      </div>
       <div aria-hidden="true">
-        {Array.from({ length: rowCount }, (_, index) => (
-          <div key={index} className="grid grid-cols-[minmax(0,1fr)_7rem] px-2 py-3 md:grid-cols-[7rem_minmax(0,1fr)_7rem] md:pl-0">
-            <Skeleton className="mt-0.5 hidden h-4 w-16 md:block" />
-            <div className="px-2">
-              <Skeleton className="h-5 w-40 max-w-full" />
-              <Skeleton className="mt-1 h-3 w-28 max-w-full" />
-            </div>
-            <Skeleton className="ml-auto mr-2 h-5 w-16" />
-          </div>
-        ))}
+        <MeetingDayGroupSkeleton rowCount={rowCount} />
+      </div>
+    </div>
+  );
+}
+
+function MeetingDayGroupSkeleton({ rowCount }: { rowCount: number }) {
+  return (
+    <>
+      {/* Day heading: TableCell pt-8 pb-2 pl-0 around an 11px/1.4 AppLabel. */}
+      <div className="flex h-[0.9625rem] items-center pt-8 pb-2 box-content">
+        <Skeleton className="h-3 w-24" />
+      </div>
+      {Array.from({ length: rowCount }, (_, index) => (
+        <MeetingRowSkeleton key={index} />
+      ))}
+    </>
+  );
+}
+
+function MeetingRowSkeleton() {
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)_7rem] md:grid-cols-[7rem_minmax(0,1fr)_7rem]">
+      {/* Time: w-28, pl-0 pr-2 pt-3.5, text-sm. */}
+      <div className="hidden pt-3.5 pr-2 md:block">
+        <div className="flex h-5 items-center">
+          <Skeleton className="h-4 w-16" />
+        </div>
+      </div>
+      {/* Title (text-sm font-medium) + meta (mt-0.5 text-xs), px-2 py-3. */}
+      <div className="min-w-0 px-2 py-3">
+        <div className="flex h-5 items-center">
+          <Skeleton className="h-4 w-56 max-w-full" />
+        </div>
+        <div className="mt-0.5 flex h-4 items-center">
+          <Skeleton className="h-3 w-28 max-w-full" />
+        </div>
+      </div>
+      {/* Status badge: w-28, pl-2 pr-4 pt-3, h-5 pill. */}
+      <div className="pt-3 pr-4 pl-2">
+        <Skeleton className="ml-auto h-5 w-20 rounded-full" />
       </div>
     </div>
   );
