@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { connectionRelationshipLabels, type ConnectionChanges, type MeetingConnection } from "@/lib/meeting-connections";
+import { introProgressLabels, connectionRelationshipLabels, type ConnectionChanges, type MeetingConnection } from "@/lib/meeting-connections";
 
 export function ConnectionEditor({ connection, speakers, onSave, onReload, onClose }: {
   connection: MeetingConnection;
@@ -14,7 +14,7 @@ export function ConnectionEditor({ connection, speakers, onSave, onReload, onClo
 }) {
   const [draft, setDraft] = useState<ConnectionChanges>({
     kind: connection.kind, name: connection.name, company: connection.company, title: connection.title,
-    context: connection.context, relationship: connection.relationship,
+    progress: connection.progress ?? "none", context: connection.context, relationship: connection.relationship,
     speakerSegmentId: connection.speakerSegmentId, mutual: connection.mutual ?? false,
   });
   const [saving, setSaving] = useState(false);
@@ -51,6 +51,11 @@ export function ConnectionEditor({ connection, speakers, onSave, onReload, onClo
               </select>
             </label>
           </div>
+          <label className="block text-sm font-medium">Introduction progress
+            <select className={fieldClass} value={draft.progress} onChange={event => setDraft({ ...draft, progress: event.target.value as ConnectionChanges["progress"] })}>
+              {Object.entries(introProgressLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+          </label>
           <label className="block text-sm font-medium">Relationship
             <select className={fieldClass} value={draft.relationship} onChange={event => setDraft({ ...draft, relationship: event.target.value as ConnectionChanges["relationship"] })}>
               {Object.entries(connectionRelationshipLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
@@ -74,6 +79,7 @@ export function ConnectionEditor({ connection, speakers, onSave, onReload, onClo
         {latest ? <div className="rounded-md border p-3 text-sm" role="status">
           <p className="font-medium">Latest saved version</p>
           <p className="mt-1 break-words">{[latest.name, latest.company, latest.title].filter(Boolean).join(" · ") || "Unnamed connection"}</p>
+          <p>Introduction progress · {introProgressLabels[latest.progress ?? "none"]}</p>
           <p>{connectionRelationshipLabels[latest.relationship]}{latest.mutual ? " · Mutual connection" : ""}</p>
           <p>{speakers.find(speaker => speaker.id === latest.speakerSegmentId)?.name}</p>
           <p className="mt-1 break-words">{latest.context}</p>

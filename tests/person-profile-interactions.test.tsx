@@ -3,6 +3,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
+import { PersonPageView } from "@/components/person-page-view";
 import { PersonProfile } from "@/components/person-profile";
 
 afterEach(() => {
@@ -69,4 +70,24 @@ it("shows one current project with cited history and reports remaining meetings 
     .toContain("/meetings/later?view=transcript#beta");
   fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
   expect(await screen.findByText("2 more meetings to review. Use Refresh to continue.")).toBeTruthy();
+});
+
+
+it("shows dated trust guidance and its transcript source on the person page", () => {
+  const data = {
+    person: { id: "person-id", name: "Ayman", names: [], emails: [], isTeammate: true },
+    canMerge: false, meetings: [], todos: [], dynamics: [], connections: [],
+    colleagues: [], truncated: false, viewerName: "Yiping",
+  };
+  const view = render(<PersonPageView data={data} profile={null} />);
+  expect(screen.queryByRole("heading", { name: "How to Build Trust" })).toBeNull();
+
+  view.rerender(<PersonPageView profile={null} data={{ ...data, trustGuidance: [{
+    observation: "Ayman recalled rushing through a pitch.",
+    suggestion: "Send context ahead and leave room to reschedule.",
+    meetingId: "meeting-one", meetingTitle: "Catch up", meetingAt: "2026-11-20T12:00:00.000Z", segmentId: "turn-one",
+  }] }} />);
+  expect(screen.getByRole("heading", { name: "How to Build Trust" })).toBeTruthy();
+  expect(screen.getByText("Send context ahead and leave room to reschedule.")).toBeTruthy();
+  expect(screen.getByRole("link", { name: /Catch up/ }).getAttribute("href")).toBe("/meetings/meeting-one?view=transcript#turn-one");
 });

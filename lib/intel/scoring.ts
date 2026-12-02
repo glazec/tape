@@ -34,7 +34,7 @@ export async function scoreIntelBatch(batch: Batch, scope: { meetingId: string; 
   function passages(people: Person[]) {
     const own = batch.meetings.flatMap(m => m.segments.filter(s => people.some(p =>
       p.meetingIds.includes(m.id) && p.segmentIds.includes(s.id))).map(s => ({ s, m })))
-      .sort((a, b) => Date.parse(b.m.date) - Date.parse(a.m.date) || b.s.startMs - a.s.startMs);
+      .sort((a, b) => Number(Boolean(b.s.personNote)) - Number(Boolean(a.s.personNote)) || Date.parse(b.m.date) - Date.parse(a.m.date) || b.s.startMs - a.s.startMs);
     // Filler such as "好。" or "Sounds good." is offered only when a person said
     // nothing more substantive, so it cannot be cited as evidence of interest.
     const meaningful = own.filter(x => x.s.personNote || isSubstantive(x.s.text));

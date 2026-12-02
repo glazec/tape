@@ -1,12 +1,15 @@
+import { generatedConnectionSchema } from "@/lib/meeting-connections";
 import { z } from "zod";
 import { NOTE_ANSWER_EXAMPLES } from "@/lib/meeting-note-answer-examples";
 
 import {
   FOLLOWUP_PROMPT,
-  FOLLOWUP_SOURCE_LIMIT,
+  FOLLOWUP_TRUST_PROMPT,
+  followupTrustSchema,
   type FollowupSource,
   type MeetingFollowup,
   meetingFollowupSchema,
+  ongoingProjectsSchema,
   parseMeetingFollowup,
 } from "@/lib/meeting-followup";
 
@@ -81,6 +84,7 @@ class OpenRouterHttpError extends Error {
   constructor(
     readonly status: number,
     statusText: string,
+    readonly inputTooLarge = false,
   ) {
     super(
       `OpenRouter chat completion failed with ${status}${statusText ? ` ${statusText}` : ""}`,
@@ -135,59 +139,55 @@ export async function generateMeetingFollowup(
   meetingId?: string,
   recentCompanies: string[] = [],
 ) {
-  if (JSON.stringify(source).length <= FOLLOWUP_SOURCE_LIMIT) {
-    return generateFollowupPart(source, source, meetingId, recentCompanies);
+  const transcript = { title: source.title, startedAt: source.startedAt,
+    segments: source.segments.map(({ speaker, startMs, text, trustEligible }, i) => ({ id: `s${i + 1}`, speaker, startMs, text, ...(trustEligible ? { trustEligible } : {}) })),
+  };
+  const result = await generateFollowupSections(transcript, meetingId, recentCompanies);
+  // All anchors have been validated against the compact transcript. Restore
+  // original segment IDs before returning citations to any caller.
+  const originalId = (id: string) => source.segments[Number(id.slice(1)) - 1].id;
+  for (const item of [...result.todos, ...result.dynamics, ...result.research, ...(result.trust ?? []), ...(result.ongoingProjects ?? []), ...(result.connections ?? [])]) {
+    for (const ref of item.evidence) ref.segmentId = originalId(ref.segmentId);
   }
+  for (const lead of result.connections ?? []) lead.speakerSegmentId = originalId(lead.speakerSegmentId);
+  return result;
+}
 
-  const processed: FollowupSource = { ...source, segments: [] };
+async function generateFollowupSections(source: FollowupSource, meetingId: string | undefined, recentCompanies: string[]) {
+  const pending = [source.segments];
+  let processed: FollowupSource["segments"] = [];
   let previous: MeetingFollowup | undefined;
-  for (const part of followupParts(source)) {
-    for (const segment of part.segments) {
-      const last = processed.segments.at(-1);
-      if (last?.id === segment.id) last.text += segment.text;
-      else processed.segments.push({ ...segment });
+  while (pending.length) {
+    const segments = pending.pop()!;
+    const visible = [...processed, ...segments];
+    const boundary = processed.length;
+    if (boundary && segments[0]?.id === processed[boundary - 1].id) {
+      visible.splice(boundary - 1, 2, { ...segments[0], text: processed[boundary - 1].text + segments[0].text });
     }
-    previous = await generateFollowupPart(part, processed, meetingId, recentCompanies, previous);
+    try {
+      previous = await generateFollowupPart({ ...source, segments }, { ...source, segments: visible }, meetingId, recentCompanies, previous);
+      processed = visible;
+    } catch (error) {
+      if (!(error instanceof OpenRouterHttpError && error.inputTooLarge)) throw error;
+      // Only subdivide a request the provider rejected. Keep prior successful
+      // sections and their evidence intact when a continuation is too large.
+      if (segments.length > 1) {
+        const middle = Math.ceil(segments.length / 2);
+        pending.push(segments.slice(middle), segments.slice(0, middle));
+      } else {
+        const segment = segments[0];
+        if (!segment) throw error;
+        let middle = Math.ceil(segment.text.length / 2);
+        const space = segment.text.lastIndexOf(" ", middle);
+        if (space > middle / 2) middle = space + 1;
+        if (/[\uDC00-\uDFFF]/.test(segment.text.charAt(middle))) middle--;
+        if (!middle || middle === segment.text.length) throw error;
+        pending.push([{ ...segment, text: segment.text.slice(middle) }], [{ ...segment, text: segment.text.slice(0, middle) }]);
+      }
+    }
   }
   if (!previous) throw new Error("Missing followup transcript");
   return previous;
-}
-
-function* followupParts(source: FollowupSource): Generator<FollowupSource> {
-  const header = { title: source.title, startedAt: source.startedAt, segments: [] };
-  // Reserve space for the previous structured result on continuation requests.
-  const budget = Math.floor(FOLLOWUP_SOURCE_LIMIT / 2) - JSON.stringify(header).length;
-  let segments: FollowupSource["segments"] = [];
-  let used = 0;
-  function* pieces(segment: FollowupSource["segments"][number]): Generator<FollowupSource["segments"][number]> {
-    if (JSON.stringify(segment).length + 1 <= budget) {
-      yield segment;
-      return;
-    }
-    if (segment.text.length < 2) throw new Error("Followup segment metadata exceeds the input budget");
-    let middle = Math.ceil(segment.text.length / 2);
-    const space = segment.text.lastIndexOf(" ", middle);
-    if (space > middle / 2) middle = space + 1;
-    if (/[\uDC00-\uDFFF]/.test(segment.text.charAt(middle))) middle--;
-    if (middle === 0 || middle === segment.text.length) {
-      throw new Error("Followup segment metadata exceeds the input budget");
-    }
-    yield* pieces({ ...segment, text: segment.text.slice(0, middle) });
-    yield* pieces({ ...segment, text: segment.text.slice(middle) });
-  }
-  for (const { id, speaker, startMs, text } of source.segments) {
-    for (const segment of pieces({ id, speaker, startMs, text })) {
-      const size = JSON.stringify(segment).length + 1;
-      if (used + size > budget || segments.at(-1)?.id === segment.id) {
-        yield { ...header, segments };
-        segments = [];
-        used = 0;
-      }
-      segments.push(segment);
-      used += size;
-    }
-  }
-  if (segments.length) yield { ...header, segments };
 }
 
 // In long discussions the combined extraction can overlook an entire topic
@@ -277,16 +277,20 @@ async function generateFollowupPart(
     transcript, source, previousFollowup?.research, meetingId,
   );
   function parseResult(content: string, lenient = false) {
-    const result = parseMeetingFollowup(content, source, { researchPassages, lenient });
+    const result = parseMeetingFollowup(content, source, { researchPassages, lenient, validateTrustEligibility: true });
     return independentResearch === undefined ? result : { ...result, research: independentResearch };
   }
-  const schema = z.toJSONSchema(meetingFollowupSchema.required({ connections: true }));
-  // Google's structured output rejects this large nested array bound. Keep
-  // the 80 item limit in the prompt and local validator, not provider grammar.
-  const connectionSchema = schema.properties?.connections;
-  if (connectionSchema && typeof connectionSchema === "object") {
-    delete connectionSchema.maxItems;
-  }
+  // Progress belongs to user edits. The 80 lead cap is enforced locally because
+  // the gateway rejects that nested array bound in provider grammar.
+  const includeTrust = source.segments.some(segment => segment.trustEligible);
+  const coreSchema = meetingFollowupSchema.omit({ trust: true }).extend({ connections: z.array(generatedConnectionSchema), ongoingProjects: ongoingProjectsSchema });
+  const schema = z.toJSONSchema(includeTrust ? coreSchema.extend({ trust: followupTrustSchema }) : coreSchema);
+  // Repeat a short index of original turns at the end of long prompts. A
+  // referral often names the beneficiary, contact and firm in different turns.
+  const introReview = transcript.segments.filter(({ text }, index, segments) =>
+    /\b(introduc(?:e|tion)|refer(?:ral)?|program|runs (?:a|the)|founder of|partner (?:at|there)|name of the founder)\b|引荐|转介|介绍给/iu.test(text) ||
+    (text.length > 25 && segments.slice(index + 1, index + 8).some(turn => /\bintroduce you to\b|介绍给|引荐/iu.test(turn.text)))
+  ).slice(0, 80).map(({ id, speaker, text }) => ({ id, speaker, text: text.slice(0, 300) }));
   let validationError = "";
   let previousContent = "";
   for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -294,19 +298,21 @@ async function generateFollowupPart(
       attempts: 1,
       model: FOLLOWUP_MODEL,
       skipGateway: true,
+      requireFullInput: true,
       reasoningEffort: "low",
       messages: [
         {
           role: "system",
           content:
             FOLLOWUP_PROMPT +
+            (includeTrust ? `\n${FOLLOWUP_TRUST_PROMPT}` : "") +
             (independentResearch !== undefined ? "\nResearch has already been extracted independently. Return an empty research array in this pass." : "") +
-            (previousFollowup ? "\nUpdate the previous followup with this next chronological transcript section. Return one complete meeting followup. Carry forward every distinct open research question with its citations. Add new topics and later qualifications, merge repeated requests and remove questions the later discussion resolves. Keep the strongest todos and dynamics." : "") +
+            (previousFollowup ? "\nUpdate the previous followup with this next chronological transcript section. Return one complete meeting followup. Carry forward every distinct open research question with its citations. Add new topics and later qualifications, merge repeated requests and remove questions the later discussion resolves. Keep earlier supported connections and their original speaker anchors. Keep ongoing projects unless later statements update or resolve them. Keep the strongest todos and dynamics." : "") +
             (validationError
               ? `\nCorrect the previous validation failure: ${validationError}`
               : ""),
         },
-        { role: "user", content: JSON.stringify({ transcript: annotatedTranscript, recentCompanyHints: recentCompanies, previousFollowup }) },
+        { role: "user", content: JSON.stringify({ transcript: annotatedTranscript, recentCompanyHints: recentCompanies, previousFollowup, ...(introReview.length ? { introReview } : {}) }) },
         ...(previousContent ? [
           { role: "assistant" as const, content: previousContent },
           { role: "user" as const, content: `Correct the validation errors throughout this result: ${validationError}. Preserve all supported entries and return the complete corrected JSON.` },
@@ -860,6 +866,7 @@ function buildTranslationBatches(
 export async function createOpenRouterChatCompletion(input: {
   attempts?: number;
   skipGateway?: boolean;
+  requireFullInput?: boolean;
   validateGatewayContent?: (content: string) => void;
   timeoutMs?: number;
   model?: string;
@@ -917,6 +924,7 @@ export async function createOpenRouterChatCompletion(input: {
           body: JSON.stringify({
             model,
             messages: input.messages,
+            ...(input.requireFullInput ? { transforms: [] } : {}),
             ...(model === FOLLOWUP_MODEL ? {} : { temperature: input.temperature }),
             max_tokens: input.maxTokens,
             reasoning: { effort: input.reasoningEffort ?? (model === FOLLOWUP_MODEL || model.startsWith("z-ai/glm-5.3") ? "low" : "none") },
@@ -928,7 +936,14 @@ export async function createOpenRouterChatCompletion(input: {
       );
 
       if (!response.ok) {
-        throw new OpenRouterHttpError(response.status, response.statusText);
+        let inputTooLarge = response.status === 413;
+        if (input.requireFullInput && (response.status === 400 || response.status === 422)) {
+          const body = await response.json().catch(() => null);
+          const message = body?.error?.message ?? "";
+          inputTooLarge = body?.error?.code === "context_length_exceeded" ||
+            /maximum context length|context[_ ]length exceeded|exceeds? (?:the )?(?:model.s )?context (?:window|length)|too many input tokens|prompt is too long/i.test(message);
+        }
+        throw new OpenRouterHttpError(response.status, response.statusText, inputTooLarge);
       }
 
       const parsed = await parseOpenRouterResponse(

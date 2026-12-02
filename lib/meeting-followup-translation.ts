@@ -24,6 +24,12 @@ export async function translateFollowupCopy(result: MeetingFollowup, language: T
   for (const item of copy.research) {
     for (const key of ["question", "context", "evidenceToCollect"] as const) add(item[key], text => { item[key] = text; });
   }
+  for (const item of copy.ongoingProjects ?? []) {
+    for (const key of ["topic", "update"] as const) add(item[key], text => { item[key] = text; });
+  }
+  for (const item of copy.trust ?? []) {
+    for (const key of ["observation", "suggestion"] as const) add(item[key], text => { item[key] = text; });
+  }
   for (const item of copy.connections ?? []) add(item.context, text => { item.context = text; });
   const translated = await translateTranscriptSegments(fields.map(({ id, text }) => ({ id, text })), { targetLanguage: language, meetingId });
   const byId = new Map(translated.map(item => [item.id, item.text]));

@@ -90,7 +90,7 @@ import {
 } from "@/lib/speaker-alias-normalization";
 import { attachSpeakerIdentities } from "@/lib/speaker-identity";
 import { listMeetingSpeakerAliases } from "@/lib/speaker-aliases";
-import type { FollowupSource } from "@/lib/meeting-followup";
+import { getTrustEligibleSegments, type FollowupSource } from "@/lib/meeting-followup";
 import {
   getOrCreateWorkspaceForSessionUser,
   type WorkspaceContext,
@@ -1845,6 +1845,14 @@ export async function getMeetingFollowupSourceForWorkspace(
     .select({
       id: meetings.id,
       teamId: meetings.teamId,
+      ownerName: users.name,
+      ownerEmail: users.email,
+      recordedParticipantCount: sql<number>`(
+        select count(distinct coalesce(nullif(lower(btrim(${meetingParticipantTimeline.email})), ''),
+          nullif(lower(btrim(${meetingParticipantTimeline.name})), '')))
+        from ${meetingParticipantTimeline}
+        where ${meetingParticipantTimeline.meetingId} = ${meetings.id}
+      )`.mapWith(Number),
       title: meetings.title,
       status: meetings.status,
       startedAt: meetings.startedAt,
@@ -1868,6 +1876,7 @@ export async function getMeetingFollowupSourceForWorkspace(
     })
     .from(meetings)
     .leftJoin(calendarEvents, eq(calendarEvents.id, meetings.calendarEventId))
+    .leftJoin(users, eq(users.id, meetings.ownerUserId))
     .where(
       and(
         eq(meetings.id, parsedMeetingId.data),
@@ -1908,11 +1917,15 @@ export async function getMeetingFollowupSourceForWorkspace(
 
   const canManage = Boolean(meeting.canManage);
   const [identitySegments, speakerAliases] = await Promise.all([
-    attachSpeakerIdentities(meeting.id, rawSegments, { includeEmails: false, workspace }),
+    attachSpeakerIdentities(meeting.id, rawSegments, { includeEmails: canManage, workspace }),
     canManage && rawSegments.some((segment) => !segment.meetingSpeakerId)
       ? listMeetingSpeakerAliases(meeting.teamId, meeting.id)
       : [],
   ]);
+  const trustEligible = getTrustEligibleSegments(identitySegments, {
+    name: meeting.ownerName,
+    email: meeting.ownerEmail,
+  }, meeting.recordedParticipantCount);
   const sourceSegments = identitySegments.map(
     ({
       id,
@@ -1930,6 +1943,7 @@ export async function getMeetingFollowupSourceForWorkspace(
       meetingSpeakerId: meetingSpeakerId ?? null,
       personId,
       speakerRevision,
+      ...(trustEligible.has(id) ? { trustEligible: true } : {}),
       startMs,
       text,
     }),

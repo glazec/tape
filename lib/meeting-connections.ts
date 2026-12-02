@@ -15,7 +15,12 @@ export const connectionRelationshipLabels = {
   mentioned: "Mentioned only",
 } as const;
 
-export const meetingConnectionSchema = z.strictObject({
+export const introProgressSchema = z.enum(["none", "todo", "done", "fail"]);
+export const introProgressLabels = {
+  none: "None", todo: "Todo (asking for intro)", done: "Done (introduced)", fail: "Fail",
+} as const;
+
+export const generatedConnectionSchema = z.strictObject({
   kind: z.enum(["person", "team", "project", "organization"]),
   name: z.string().trim().min(1).max(200).nullable(),
   company: z.string().trim().min(1).max(200).nullable(),
@@ -28,6 +33,7 @@ export const meetingConnectionSchema = z.strictObject({
     segmentId: z.string().min(1),
   })).min(1).max(4),
 });
+export const meetingConnectionSchema = generatedConnectionSchema.extend({ progress: introProgressSchema.optional() });
 export const meetingConnectionsSchema = z.array(meetingConnectionSchema).max(80);
 
 export type MeetingConnection = z.infer<typeof meetingConnectionsSchema>[number];
@@ -37,7 +43,7 @@ export function parseMeetingConnections(
   source: FollowupSource,
   { lenient = false, validateSpeakerLabels = true }: { lenient?: boolean; validateSpeakerLabels?: boolean } = {},
 ): MeetingConnection[] {
-  const connections = meetingConnectionsSchema.parse(input);
+  const connections = z.array(generatedConnectionSchema).max(80).parse(input);
   const segments = new Map(source.segments.map(segment => [segment.id, segment]));
   const speakers = new Set(source.segments.flatMap(segment => segment.speaker ? [segment.speaker] : []));
   return connections.filter(connection => {

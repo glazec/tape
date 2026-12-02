@@ -22,7 +22,7 @@ import { summarizeRelationship } from "@/lib/person-relationship";
  * meetings, to dos and profile. Data loading lives in app/people/[personId].
  */
 export function PersonPageView({ data, profile, notes = [], timeline, now = new Date() }: { data: PersonPageData; profile: StoredPersonProfile | null; notes?: PersonNote[]; timeline?: PersonTimelineTopic[]; now?: Date }) {
-  const { person, meetings, todos, dynamics, connections, colleagues } = data;
+  const { person, meetings, todos, dynamics, connections, colleagues, trustGuidance = [] } = data;
   const relationship = summarizeRelationship(meetings, now);
   const next = meetings.filter(meeting => new Date(meeting.at).getTime() > now.getTime()).at(-1);
   const domain = workDomain(person.emails);
@@ -72,6 +72,23 @@ export function PersonPageView({ data, profile, notes = [], timeline, now = new 
         <section aria-labelledby="person-followup-heading">
           {todos.length ? <PersonTodos items={todos} /> : <h2 className="text-base font-semibold" id="person-followup-heading">To do</h2>}
           {dynamics.length ? <Dynamics items={dynamics} /> : null}
+        </section>
+      ) : null}
+
+      {trustGuidance.length ? (
+        <section aria-labelledby="person-trust-heading">
+          <h2 className="text-base font-semibold" id="person-trust-heading">How to Build Trust</h2>
+          <ul className="mt-4 space-y-5">
+            {trustGuidance.map(({ observation, suggestion, meetingId, meetingTitle, meetingAt, segmentId }) => (
+              <li className="space-y-1 text-sm leading-6" key={`${meetingId}:${segmentId}:${observation}`}>
+                <p>{observation}</p>
+                <p className="text-muted-foreground">{suggestion}</p>
+                <Link className="text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground" href={`/meetings/${meetingId}?view=transcript#${segmentId}`}>
+                  {meetingTitle} · <LocalDateTime dateOnly value={meetingAt} />
+                </Link>
+              </li>
+            ))}
+          </ul>
         </section>
       ) : null}
 
