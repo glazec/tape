@@ -138,7 +138,11 @@ export async function canEditMeetingRelations(
 
 export async function loadReadableMeetingRelationNodes(
   workspace: WorkspaceContext,
+  seedMeetingId?: string,
 ): Promise<MeetingRelationNode[]> {
+  const teamId = seedMeetingId
+    ? sql<string>`(select team_id from meetings where id = ${seedMeetingId}::uuid)`
+    : workspace.teamId;
   const rows = await db
     .select({
       id: meetings.id,
@@ -169,7 +173,7 @@ export async function loadReadableMeetingRelationNodes(
     .leftJoin(calendarEvents, eq(calendarEvents.id, meetings.calendarEventId))
     .where(
       and(
-        eq(meetings.teamId, workspace.teamId),
+        eq(meetings.teamId, teamId),
         getReadableMeetingsCondition(workspace),
         ne(meetings.status, "cancelled"),
       ),

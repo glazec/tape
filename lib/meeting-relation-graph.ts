@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import {
   getMeetingAudienceKey,
   getMeetingSimilarityKeys,
@@ -53,7 +55,8 @@ export function getMeetingAutoRelationKeys(
 
   const audienceKey = getMeetingAudienceKey(meeting.externalParticipantKeys);
   for (const similarityKey of getMeetingSimilarityKeys(meeting, options)) {
-    keys.push(`auto:${JSON.stringify([audienceKey, similarityKey])}`);
+    const digest = createHash("sha256").update(JSON.stringify([audienceKey, similarityKey])).digest("hex");
+    keys.push(`auto:${digest}`);
   }
 
   return keys;

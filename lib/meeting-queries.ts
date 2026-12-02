@@ -1994,7 +1994,7 @@ export async function listMeetingDetailRelatedMeetingsForWorkspace(
   }
 
   const [meetingItems, relationOverrides] = await Promise.all([
-    loadReadableMeetingRelationNodes(workspace),
+    loadReadableMeetingRelationNodes(workspace, parsedMeetingId.data),
     loadTeamMeetingRelationOverridesSafe(workspace.teamId),
   ]);
   const itemById = new Map(meetingItems.map((meeting) => [meeting.id, meeting]));
