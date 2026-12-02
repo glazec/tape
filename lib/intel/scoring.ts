@@ -12,11 +12,11 @@ export const INTEL_SCORING_MODEL = "typesafe/jev-1.14";
 export const MAX_EVIDENCE_OPTIONS = 60;
 
 type Batch = ReturnType<typeof buildRecentPeopleBatches>[number];
-const scale = ["Do not share: no useful connection, explicit disinterest, fulfilled need, or incompatible constraints", "Low sharing value: only broad topical overlap", "Potential sharing value: relevant current work but no specific need", "Useful to share: clear current relevant request or complementary offer", "Strong reason to share now: direct specific fit to a current unfulfilled need"];
+const scale = ["Do not share: no useful connection, explicit disinterest, fulfilled need, or incompatible constraints", "Low sharing value: broad topical overlap or general curiosity", "Potential sharing value: relevant current work but no concrete use for this input", "Useful to share: a relevant request, complementary offer, or a concrete application to the target's current product, operations, sales, or business decisions", "Strong reason to share now: direct specific fit to a current unfulfilled need or active decision"];
 const categories = {
   expressed_interest: "The target explicitly expressed a current relevant interest or unfulfilled need, with no later withdrawal or refusal.",
   related_focus: "The target discussed relevant work or focus, without an explicit request.",
-  possible_synergy: "Evidence supports complementary needs or offers; the connection is an inference.",
+  possible_synergy: "Evidence supports a concrete application to the target's current work or responsibilities; the connection is an inference.",
 };
 const scoreAnswer = z.object({ type: z.literal("score"), score: z.number().min(0).max(4) });
 const choiceAnswer = z.object({ type: z.literal("choice"), choice: z.string() });
@@ -57,9 +57,9 @@ export async function scoreIntelBatch(batch: Batch, scope: { meetingId: string; 
     if (!Object.keys(options[i]).length || (batch.input.kind === "person" && !Object.keys(sourcePassages).length))
       throw new Error("Missing attributed scoring evidence");
     const target = `${instructions} Evaluate only state.people[${i}], identity ${p.id}. Passage options are keyed by source id; read the text of each passage in state.meetings.`;
-    questions[`p${i}_score`] = { type: "score", instructions: `${target} How useful would it be to share this input with this person now? Score current sharing value, not topic similarity or past interest. Explicit refusal or a fulfilled need belongs at level 0. Use the same ordered scale for every candidate. This is relevance, not probability of interest.`, criteria: scale };
+    questions[`p${i}_score`] = { type: "score", instructions: `${target} If the latest attributable evidence explicitly cancels, refuses, or fulfills the earlier need for this input, assign level 0 even if an older passage shows interest. Otherwise, score how useful it would be to share this input now. Compare its specific capabilities or business approach with the target's documented product, responsibilities, or decisions. A concrete transferable use can be useful without a request. A generic introduction, shared industry, or curiosity without such a use is weak. Use the same ordered relevance scale for every candidate.`, criteria: scale };
     questions[`p${i}_relevance`] = { type: "choice", instructions: `${target} Which relationship best describes the evidence? Use related_focus for weak or absent connections; never invent expressed interest.`, criteria: categories };
-    questions[`p${i}_evidence`] = { type: "choice", instructions: `${target} Select the most relevant passage spoken by or recorded in a person note about this target. If there is no supported connection, select background evidence without implying interest.`, criteria: options[i] };
+    questions[`p${i}_evidence`] = { type: "choice", instructions: `${target} Select the target's statement or person note that best establishes the specific responsibility, work, or need that makes the input useful. Prefer that over generic interest or an unrelated request. If there is no supported connection, select background evidence without implying interest.`, criteria: options[i] };
     questions[`p${i}_counter`] = { type: "choice", instructions: `${target} Select the strongest passage that contradicts a connection to the input, or none if no explicit counter evidence exists.`, criteria: { none: "No explicit counter evidence", ...options[i] } };
     if (batch.input.kind === "person") questions[`p${i}_source`] = { type: "choice", instructions: `${target} Select the selected input person's passage most relevant to this comparison.`, criteria: sourcePassages };
   });

@@ -32,7 +32,8 @@ async function searchStage<T>(stage: string, perform: () => Promise<T>) {
 // full name, or an unlinked speaker with exactly their given name when that name
 // is also their email's local part (yiping@ for "Yiping"). Other same-name
 // identities stay separate as before.
-export type IntelViewer = { email?: string | null; name?: string | null };
+type IntelContact = { email?: string | null; name?: string | null };
+export type IntelViewer = IntelContact & { colleagues?: IntelContact[]; organizationDomains?: string[] };
 function viewerIdentities(corpus: IntelMeeting[], viewer?: IntelViewer | null) {
   const ids = new Set<string>();
   const email = viewer?.email?.trim().toLowerCase();
@@ -48,6 +49,27 @@ function viewerIdentities(corpus: IntelMeeting[], viewer?: IntelViewer | null) {
     if (linked || named || meeting.viewerIsNoteSubject) ids.add(segmentPersonId(meeting.id, segment));
   }
   return ids;
+}
+
+function colleagueIdentities(corpus: IntelMeeting[], colleagues: IntelContact[], domains: string[]) {
+  const normalize = (value?: string | null) => value?.trim().replace(/\s+/g, " ").toLowerCase() ?? "";
+  const emails = new Set(colleagues.map(member => normalize(member.email)).filter(Boolean));
+  const names = new Set(colleagues.map(member => normalize(member.name)).filter(Boolean));
+  const firstNames = new Map<string, number>();
+  for (const name of names) {
+    const first = name.split(" ")[0];
+    firstNames.set(first, (firstNames.get(first) ?? 0) + 1);
+  }
+  const organizationLabels = new Set(domains.flatMap(domain => {
+    const org = normalize(domain).split(".")[0];
+    return org ? [org, normalize(domain), `${org} workspace`, `${org} ventures`] : [];
+  }));
+  return new Set(corpus.flatMap(meeting => meeting.segments.flatMap(segment => {
+    const label = normalize(segment.speaker);
+    const email = normalize(segment.participantEmail) || (label.includes("@") ? label : "");
+    const internal = email ? emails.has(email) : names.has(label) || firstNames.get(label) === 1 || organizationLabels.has(label);
+    return internal ? [segmentPersonId(meeting.id, segment)] : [];
+  })));
 }
 
 export async function prepareIntelSearch(input: SearchInput, corpus: IntelMeeting[], linkSource?: { text: string; url: string }, viewer?: IntelViewer | null) {
@@ -68,13 +90,15 @@ export async function prepareIntelSearch(input: SearchInput, corpus: IntelMeetin
   const context = corpus.filter(m => recent.includes(m) || required.includes(m.id));
   const selected = new Set(input.kind === "person" ? input.ids : []);
   const self = viewerIdentities(corpus, viewer);
+  const colleagues = colleagueIdentities(corpus, viewer?.colleagues ?? [], viewer?.organizationDomains ?? []);
   // Only people who said something substantive can show interest; recording bots
   // are not people. Neither is offered to the model.
   const substantive = new Set(recent.flatMap(m => m.segments.filter(s => s.personNote || isSubstantive(s.text)).map(s => s.id)));
-  let bots = 0, brief = 0;
+  let bots = 0, brief = 0, internal = 0;
   const eligible = (p: (typeof recentCatalog.people)[number]) => {
     if (selected.has(p.id)) return true;
     if (self.has(p.id)) return false;
+    if (colleagues.has(p.id)) { internal++; return false; }
     if (isRecordingBot(p.name)) { bots++; return false; }
     if (p.kind === "participant" && !p.segmentIds.some(id => substantive.has(id))) { brief++; return false; }
     return true;
@@ -91,6 +115,7 @@ export async function prepareIntelSearch(input: SearchInput, corpus: IntelMeetin
     report.skipped.length ? `${people(report.skipped.length)} could not be ranked because a single recent meeting was too long.` : "",
     brief ? `${people(brief)} with only brief replies such as "OK" were not ranked.` : "",
     bots ? `${bots} recording ${bots === 1 ? "bot was" : "bots were"} excluded.` : "",
+    internal ? `${people(internal)} identified as workspace colleagues were excluded.` : "",
   ].filter(Boolean).join(" ");
   const coverage = `Ranked ${count} participant identities from ${recent.filter(m => !m.personNote).length} accessible meetings in the past three months${recent.some(m => m.personNote) ? " and shared person notes" : ""}. Full meeting notes and transcript background; no keyword filtering or acceptance cutoff. Unconfirmed same-name identities remain separate.${limits ? ` ${limits}` : ""}`;
   return { catalog, coverage, batches, source };

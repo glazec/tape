@@ -33,6 +33,18 @@ it("keeps the full recent history for a confirmed identity without duplicating i
  expect(plan.batches.flatMap(b => b.people)).toHaveLength(1);
  expect(plan.batches[0].meetings.map(m => m.id)).toEqual(["first", "middle", "last"]);
 });
+it("excludes roster colleagues by name, email, and matching short name", async () => {
+ const corpus = [meeting("full", undefined, "Jocy Lin"), meeting("short", undefined, "Jocy"),
+  meeting("email", undefined, "jocy@example.test"), meeting("guest", undefined, "Jocy Lin"),
+  meeting("unrelated", undefined, "Jocy Park"), meeting("company", undefined, "Example Ventures"),
+  meeting("short-without-handle", undefined, "Mario"), meeting("ambiguous", undefined, "David")];
+ corpus[3].segments[0].participantEmail = "jocy@external.test";
+ const plan = await prepareIntelSearch({kind:"content", text:"GPU infrastructure"}, corpus, undefined,
+  { organizationDomains: ["example.test"], colleagues: [{ name:"Jocy Lin", email:"jocy@example.test" },
+    { name:"Mario Chow", email:"mariochow@example.test" }, { name:"David Lin" }, { name:"David Jones" }] });
+ expect(plan.batches.flatMap(b => b.people).map(p => p.sourceMeetingId)).toEqual(["guest", "unrelated", "ambiguous"]);
+ expect(plan.coverage).toContain("5 people identified as workspace colleagues were excluded");
+});
 it("ranks all candidates numerically, retains zero scores and never invokes the acceptance verifier", async () => {
  const corpus = Array.from({length:25}, (_, i) => meeting(`p${i}`));
  mocks.loadIntelMeetings.mockResolvedValue(corpus);

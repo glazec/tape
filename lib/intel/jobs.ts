@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { and, desc, eq, gt, isNotNull, sql } from "drizzle-orm";
+import { and, desc, eq, gt, isNotNull, ne, sql } from "drizzle-orm";
 import { db } from "@/db/client";
-import { intelSearches as jobs, providerUsageEvents, users } from "@/db/schema";
+import { allowedDomains, intelSearches as jobs, providerUsageEvents, teamMemberships, users } from "@/db/schema";
 import { inngest } from "@/inngest/client";
 import { ProviderCreditExhaustedError } from "@/lib/provider-credit";
 import type { WorkspaceContext } from "@/lib/workspace";
@@ -65,8 +65,14 @@ function takePlan(w: WorkspaceContext, id: string) {
 }
 
 async function intelViewer(w: WorkspaceContext) {
-  const [row] = await db.select({ email: users.email, name: users.name }).from(users).where(eq(users.id, w.userId)).limit(1);
-  return row ?? null;
+  const [viewer, colleagues, domains] = await Promise.all([
+    db.select({ email: users.email, name: users.name }).from(users).where(eq(users.id, w.userId)).limit(1),
+    db.select({ email: users.email, name: users.name }).from(teamMemberships)
+      .innerJoin(users, eq(users.id, teamMemberships.userId))
+      .where(and(eq(teamMemberships.teamId, w.teamId), ne(teamMemberships.role, "external"))),
+    db.select({ domain: allowedDomains.domain }).from(allowedDomains).where(eq(allowedDomains.teamId, w.teamId)),
+  ]);
+  return { ...viewer[0], colleagues, organizationDomains: domains.map(row => row.domain) };
 }
 
 export async function previewIntelSearch(w: WorkspaceContext, input: SearchInput) {
@@ -120,7 +126,7 @@ export async function executeIntelSearch(w: WorkspaceContext, id: string) {
   try {
     const corpus = await loadIntelMeetings(w);
     const preview = row.result as Preview | null;
-    const plan = await prepareIntelSearch(input, corpus, preview?.linkSource);
+    const plan = await prepareIntelSearch(input, corpus, preview?.linkSource, await intelViewer(w));
     const estimate = preview?.estimate ?? estimateSearchCost(plan.batches);
     if (!preview?.estimate) await db.update(jobs).set({ result: { estimate } }).where(scope);
     const { catalog, ...result } = await searchIntel(w, input, corpus, async (completed, total) => {
