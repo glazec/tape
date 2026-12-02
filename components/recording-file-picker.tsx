@@ -21,6 +21,9 @@ export function RecordingFilePicker({
   label,
   name,
   onSelect,
+  selectionClassName,
+  selectionLabel = "Choose a different file",
+  selectionVariant = "link",
 }: {
   accept: string;
   disabled: boolean;
@@ -30,6 +33,9 @@ export function RecordingFilePicker({
   label: string;
   name: string;
   onSelect: (files: File[]) => void;
+  selectionClassName?: string;
+  selectionLabel?: string;
+  selectionVariant?: "link" | "outline" | "ghost";
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [opening, setOpening] = useState(false);
@@ -88,16 +94,21 @@ export function RecordingFilePicker({
         aria-invalid={invalid}
         className={cn(
           "min-h-11 gap-2 px-4",
-          hasSelection ? "self-end px-0" : "sm:self-start",
+          hasSelection
+            ? selectionVariant === "link"
+              ? "self-end px-0"
+              : "min-h-8 h-8 px-2.5 text-xs"
+            : "sm:self-start",
+          hasSelection && selectionClassName,
         )}
         disabled={disabled || opening}
         id={`${id}-browse`}
         onClick={browse}
         type="button"
-        variant={hasSelection ? "link" : "outline"}
+        variant={hasSelection ? selectionVariant : "outline"}
       >
         {hasSelection ? null : <FolderOpen aria-hidden="true" />}
-        {hasSelection ? "Choose a different file" : "Browse recording files"}
+        {hasSelection ? selectionLabel : "Browse recording files"}
       </Button>
       {useBrowserPicker ? (
         <p className="text-xs text-muted-foreground" role="status">

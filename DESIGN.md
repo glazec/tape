@@ -248,6 +248,8 @@ Question answers belong directly beneath their questions, marked From transcript
 
 Lead with the editable title and compact, human readable metadata, with Share, Export, Copy, and the overflow menu on the title row. The page is one centered reading column. Private notes and the AI followup come before the transcript, because they are the summary layer; the transcript follows. The AI followup generates on its own when a transcript finishes, so the page opens on it; Regenerate stays available, and Generate appears only when automatic generation has not produced one. Related meetings sit behind a compact chip under the metadata rather than in a side column, and sharing opens in a dialog from the Share button.
 
+Related meetings allow eligible workspace participants to remove a suggestion, link one meeting, or connect a series that includes future occurrences. Access is managed in the Share dialog. After selecting an audio or transcript file for recovery, lead with the filename and keep Change file secondary. Multiple recordings display their playback order.
+
 Show available participant names below the meeting metadata, including scheduled meetings without a recording or transcript. Omit the participant row when no names or emails are available to the viewer.
 
 Empty lists and empty results use `EmptyState` (`components/empty-state.tsx`): an optional `AppLabel`, one plain sentence, an optional supporting line, and at most one action, an ink pill when there is a useful next step.

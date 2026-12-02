@@ -1356,3 +1356,99 @@ export const intelSearches = pgTable("intel_searches", {
   error: text("error"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, table => [index("intel_searches_owner_index").on(table.teamId, table.userId, table.createdAt)]);
+
+export const meetingRelationLinks = pgTable(
+  "meeting_relation_links",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    teamId: uuid("team_id")
+      .notNull()
+      .references(() => teams.id, { onDelete: "cascade" }),
+    meetingAId: uuid("meeting_a_id")
+      .notNull()
+      .references(() => meetings.id, { onDelete: "cascade" }),
+    meetingBId: uuid("meeting_b_id")
+      .notNull()
+      .references(() => meetings.id, { onDelete: "cascade" }),
+    createdByUserId: uuid("created_by_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("meeting_relation_links_team_pair_unique").on(
+      table.teamId,
+      table.meetingAId,
+      table.meetingBId,
+    ),
+    index("meeting_relation_links_team_a_index").on(
+      table.teamId,
+      table.meetingAId,
+    ),
+    index("meeting_relation_links_team_b_index").on(
+      table.teamId,
+      table.meetingBId,
+    ),
+    check(
+      "meeting_relation_links_ordered_pair_check",
+      sql`${table.meetingAId} < ${table.meetingBId}`,
+    ),
+  ],
+);
+
+export const meetingRelationExclusions = pgTable(
+  "meeting_relation_exclusions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    teamId: uuid("team_id")
+      .notNull()
+      .references(() => teams.id, { onDelete: "cascade" }),
+    meetingId: uuid("meeting_id")
+      .notNull()
+      .references(() => meetings.id, { onDelete: "cascade" }),
+    excludedKey: text("excluded_key").notNull(),
+    createdByUserId: uuid("created_by_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("meeting_relation_exclusions_team_meeting_key_unique").on(
+      table.teamId,
+      table.meetingId,
+      table.excludedKey,
+    ),
+    index("meeting_relation_exclusions_team_meeting_index").on(
+      table.teamId,
+      table.meetingId,
+    ),
+  ],
+);
+
+export const meetingSeriesBridges = pgTable(
+  "meeting_series_bridges",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    teamId: uuid("team_id")
+      .notNull()
+      .references(() => teams.id, { onDelete: "cascade" }),
+    leftKey: text("left_key").notNull(),
+    rightKey: text("right_key").notNull(),
+    createdByUserId: uuid("created_by_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("meeting_series_bridges_team_pair_unique").on(
+      table.teamId,
+      table.leftKey,
+      table.rightKey,
+    ),
+    index("meeting_series_bridges_team_index").on(table.teamId),
+    check(
+      "meeting_series_bridges_ordered_pair_check",
+      sql`${table.leftKey} < ${table.rightKey}`,
+    ),
+  ],
+);

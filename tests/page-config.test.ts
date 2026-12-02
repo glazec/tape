@@ -39,6 +39,10 @@ vi.mock("@/lib/meeting-queries", () => ({
   listWorkspaceShareRecipients: vi.fn(),
 }));
 
+vi.mock("@/lib/meeting-relations", () => ({
+  canEditMeetingRelations: vi.fn(),
+}));
+
 vi.mock("@/lib/meeting-library-views", () => ({
   getDefaultMeetingLibraryView: vi.fn(),
 }));

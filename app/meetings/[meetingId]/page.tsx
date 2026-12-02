@@ -44,6 +44,7 @@ import { getTranscriptViewerRenderKey } from "@/lib/meeting-transcript-render-ke
 import {
   listMeetingDetailRelatedMeetingsForWorkspace,
 } from "@/lib/meeting-queries";
+import { canEditMeetingRelations } from "@/lib/meeting-relations";
 import { moveRecordingTimestampToAppendedTimeline } from "@/lib/meeting-recording-timeline";
 import { getOrganizationBotSettings } from "@/lib/organization-workspaces";
 import { getTeamConfiguration } from "@/lib/team-configuration";
@@ -83,6 +84,7 @@ export default async function MeetingPage({
   const canManage = meeting.canManage;
   const invitees = [...new Map(parts.flatMap(part => part.speakerSuggestions)
     .map(person => [person.email.trim().toLowerCase(), person])).values()];
+  const canEditRelations = await canEditMeetingRelations(workspace, meetingId);
   const followupSource = getFollowupSource(followupMeeting);
   const followupResult = getCurrentMeetingFollowup(followupMeeting);
   const followupSourceHash = getFollowupSourceHash(followupMeeting);
@@ -360,7 +362,7 @@ export default async function MeetingPage({
               Ask an admin to top up transcription credits.
             </p>
           ) : null}
-          {participants.length > 0 || relatedMeetings.length > 0 ? (
+          {participants.length > 0 || relatedMeetings.length > 0 || canEditRelations ? (
             <div className="order-3 mt-1 flex basis-full flex-wrap items-baseline gap-x-3 gap-y-1">
               {participants.length > 0 ? (
                 <ParticipantList
@@ -369,13 +371,17 @@ export default async function MeetingPage({
                   participants={participants}
                 />
               ) : null}
-              {participants.length > 0 && relatedMeetings.length > 0 ? (
+              {participants.length > 0 && (relatedMeetings.length > 0 || canEditRelations) ? (
                 <span aria-hidden="true" className="text-muted-foreground/50">
                   ·
                 </span>
               ) : null}
-              {relatedMeetings.length > 0 ? (
-                <RelatedMeetingsCard meetings={relatedMeetings} />
+              {relatedMeetings.length > 0 || canEditRelations ? (
+                <RelatedMeetingsCard
+                  canEdit={canEditRelations}
+                  meetingId={meetingId}
+                  meetings={relatedMeetings}
+                />
               ) : null}
             </div>
           ) : null}

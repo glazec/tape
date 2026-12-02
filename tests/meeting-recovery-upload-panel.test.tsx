@@ -339,6 +339,52 @@ describe("MeetingRecoveryUploadPanel", () => {
     );
     expect(refresh).toHaveBeenCalled();
   });
+
+  it("promotes selected audio files and allows removing individual files", () => {
+    render(<MeetingRecoveryUploadPanel meetingId="meeting_123" />);
+    fireEvent.click(screen.getByRole("button", { name: "Audio recording" }));
+
+    const first = new File([new Uint8Array(2048)], "北极光.m4a", {
+      type: "audio/mp4",
+    });
+    const second = new File([new Uint8Array(4096)], "followup.mp3", {
+      type: "audio/mpeg",
+    });
+    chooseFiles("meeting-recovery-audio", [first, second]);
+
+    expect(
+      screen.queryByText(/Drag and drop audio files here/),
+    ).toBeNull();
+    expect(
+      screen.getByText("Selected recordings (2) · plays in order"),
+    ).toBeTruthy();
+    expect(screen.getByText("北极光.m4a")).toBeTruthy();
+    expect(screen.getByText("2 KB · M4A")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Change files" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove followup.mp3" }));
+    expect(screen.queryByText("followup.mp3")).toBeNull();
+    expect(screen.getByText("Selected recording")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Change file" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove 北极光.m4a" }));
+    expect(screen.queryByText("北极光.m4a")).toBeNull();
+    expect(screen.getByText(/Drag and drop audio files here/)).toBeTruthy();
+  });
+
+  it("promotes a selected transcript file and allows clearing it", () => {
+    render(<MeetingRecoveryUploadPanel meetingId="meeting_123" />);
+    fireEvent.click(screen.getByRole("button", { name: "Transcript" }));
+
+    chooseFile("transcript-file", new File(["hello"], "notes.txt"));
+    expect(screen.queryByText(/Drag and drop a transcript file here/)).toBeNull();
+    expect(screen.getByText("notes.txt")).toBeTruthy();
+    expect(screen.getByText("5 B · TXT")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove notes.txt" }));
+    expect(screen.queryByText("notes.txt")).toBeNull();
+    expect(screen.getByText(/Drag and drop a transcript file here/)).toBeTruthy();
+  });
 });
 
 function chooseFile(inputId: string, file: File) {

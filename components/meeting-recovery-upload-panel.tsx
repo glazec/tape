@@ -10,7 +10,14 @@ import {
   useState,
 } from "react";
 import { useRouter } from "next/navigation";
-import { AlertCircle, CheckCircle2, FileText, UploadCloud } from "lucide-react";
+import {
+  AlertCircle,
+  CheckCircle2,
+  FileAudio,
+  FileText,
+  UploadCloud,
+  X,
+} from "lucide-react";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { RecordingFilePicker } from "@/components/recording-file-picker";
@@ -99,6 +106,18 @@ export function MeetingRecoveryUploadPanel({
     setAudioFiles(files);
     audioDurationPromisesRef.current = files.map((file) =>
       readMediaFileDurationMs(file),
+    );
+    resetMessage();
+  }
+
+  function removeAudioFile(indexToRemove: number) {
+    if (isBusy || state === "complete") return;
+
+    setAudioFiles((current) =>
+      current.filter((_, index) => index !== indexToRemove),
+    );
+    audioDurationPromisesRef.current = audioDurationPromisesRef.current.filter(
+      (_, index) => index !== indexToRemove,
     );
     resetMessage();
   }
@@ -437,43 +456,113 @@ export function MeetingRecoveryUploadPanel({
             id={audioFormId}
             onSubmit={handleAudioSubmit}
           >
-            <div {...dropAreaProps}>
-              <p
-                className={
-                  isDragging ? "text-sm" : "hidden text-sm [@media(hover:hover)]:block"
-                }
-                aria-live="polite"
-              >
-                {isDragging
-                  ? "Drop audio files here"
-                  : "Drag and drop audio files here, or choose files below."}
-              </p>
-              <RecordingFilePicker
-                accept={audioUploadMediaAccept}
-                disabled={isBusy || state === "complete"}
-                hasSelection={audioFiles.length > 0}
-                id={audioInputId}
-                label="Audio files"
-                name="meeting-recovery-audio"
-                onSelect={selectAudioFiles}
-              />
-              <p className="text-xs text-muted-foreground">
-                MP3, M4A, or WebM · 1 GB maximum per file · files play in the
-                order shown
-              </p>
-            </div>
-            {audioFiles.length > 0 ? (
-              <ol className="list-decimal space-y-1 rounded-lg bg-background px-3 py-2 pl-8 text-xs text-muted-foreground">
-                {audioFiles.map((file, index) => (
-                  <li
-                    className="break-all"
-                    key={`${file.name}:${file.size}:${index}`}
+            <div
+              {...dropAreaProps}
+              className={cn(
+                "flex flex-col rounded-xl bg-background transition-colors",
+                audioFiles.length > 0 && !isDragging
+                  ? "gap-3 border border-border p-4 shadow-xs"
+                  : "gap-2 border-2 border-dashed p-4",
+                isDragging
+                  ? "border-foreground/40 bg-muted/30"
+                  : audioFiles.length === 0 && "border-border",
+              )}
+            >
+              {audioFiles.length > 0 && !isDragging ? (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs font-medium text-muted-foreground">
+                      {audioFiles.length > 1
+                        ? `Selected recordings (${audioFiles.length}) · plays in order`
+                        : "Selected recording"}
+                    </p>
+                    <RecordingFilePicker
+                      accept={audioUploadMediaAccept}
+                      disabled={isBusy || state === "complete"}
+                      hasSelection
+                      id={audioInputId}
+                      label="Audio files"
+                      name="meeting-recovery-audio"
+                      onSelect={selectAudioFiles}
+                      selectionClassName="text-muted-foreground hover:text-foreground"
+                      selectionLabel={
+                        audioFiles.length > 1 ? "Change files" : "Change file"
+                      }
+                      selectionVariant="ghost"
+                    />
+                  </div>
+                  <ol className="space-y-2">
+                    {audioFiles.map((file, index) => (
+                      <li
+                        className="flex items-center gap-3 rounded-lg border border-border/70 bg-muted/40 px-3 py-2.5"
+                        key={`${file.name}:${file.size}:${index}`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="flex size-8 shrink-0 items-center justify-center rounded-md bg-background text-xs font-semibold tabular-nums text-foreground shadow-2xs"
+                        >
+                          {audioFiles.length > 1 ? (
+                            index + 1
+                          ) : (
+                            <FileAudio className="size-4" />
+                          )}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="break-all text-sm font-medium leading-5 text-foreground">
+                            {file.name}
+                          </p>
+                          <p className="text-xs text-muted-foreground">
+                            {formatFileSize(file.size)}
+                            {getFileExtensionLabel(file.name)
+                              ? ` · ${getFileExtensionLabel(file.name)}`
+                              : ""}
+                          </p>
+                        </div>
+                        <Button
+                          aria-label={`Remove ${file.name}`}
+                          className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
+                          disabled={isBusy || state === "complete"}
+                          onClick={() => removeAudioFile(index)}
+                          size="icon-xs"
+                          type="button"
+                          variant="ghost"
+                        >
+                          <X className="size-3.5" />
+                        </Button>
+                      </li>
+                    ))}
+                  </ol>
+                </>
+              ) : (
+                <>
+                  <p
+                    className={
+                      isDragging
+                        ? "text-sm font-medium text-foreground"
+                        : "hidden text-sm [@media(hover:hover)]:block"
+                    }
+                    aria-live="polite"
                   >
-                    {file.name}
-                  </li>
-                ))}
-              </ol>
-            ) : null}
+                    {isDragging
+                      ? "Drop audio files here"
+                      : "Drag and drop audio files here, or choose files below."}
+                  </p>
+                  <RecordingFilePicker
+                    accept={audioUploadMediaAccept}
+                    disabled={isBusy || state === "complete"}
+                    hasSelection={false}
+                    id={audioInputId}
+                    label="Audio files"
+                    name="meeting-recovery-audio"
+                    onSelect={selectAudioFiles}
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    MP3, M4A, or WebM · 1 GB maximum per file · files play in
+                    the order shown
+                  </p>
+                </>
+              )}
+            </div>
             <Button type="submit" disabled={isBusy} size="sm" variant="ink">
               <UploadCloud data-icon="inline-start" />
               {audioUploading
@@ -509,29 +598,88 @@ export function MeetingRecoveryUploadPanel({
             <div className="flex justify-center" aria-hidden="true">
               <span className="text-xs text-muted-foreground">or</span>
             </div>
-            <div {...dropAreaProps}>
+            <div
+              {...dropAreaProps}
+              className={cn(
+                "flex flex-col rounded-xl bg-background transition-colors",
+                transcriptFile && !isDragging
+                  ? "gap-3 border border-border p-4 shadow-xs"
+                  : "gap-2 border-2 border-dashed p-3",
+                isDragging
+                  ? "border-foreground/40 bg-muted/30"
+                  : !transcriptFile && "border-border",
+              )}
+            >
               <Label htmlFor={transcriptInputId}>Transcript file</Label>
-              <p className="text-sm" aria-live="polite">
-                {isDragging
-                  ? "Drop transcript file here"
-                  : "Drag and drop a transcript file here, or choose a file below."}
-              </p>
+              {transcriptFile && !isDragging ? (
+                <div className="flex items-center gap-3 rounded-lg border border-border/70 bg-muted/40 px-3 py-2.5">
+                  <span
+                    aria-hidden="true"
+                    className="flex size-8 shrink-0 items-center justify-center rounded-md bg-background text-foreground shadow-2xs"
+                  >
+                    <FileText className="size-4" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="break-all text-sm font-medium leading-5 text-foreground">
+                      {transcriptFile.name}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      {formatFileSize(transcriptFile.size)}
+                      {getFileExtensionLabel(transcriptFile.name)
+                        ? ` · ${getFileExtensionLabel(transcriptFile.name)}`
+                        : ""}
+                    </p>
+                  </div>
+                  <Button
+                    aria-label={`Remove ${transcriptFile.name}`}
+                    className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
+                    disabled={isBusy}
+                    onClick={() => {
+                      if (transcriptFileInputRef.current) {
+                        transcriptFileInputRef.current.value = "";
+                      }
+                      selectTranscriptFile(null);
+                    }}
+                    size="icon-xs"
+                    type="button"
+                    variant="ghost"
+                  >
+                    <X className="size-3.5" />
+                  </Button>
+                </div>
+              ) : (
+                <p className="text-sm" aria-live="polite">
+                  {isDragging
+                    ? "Drop transcript file here"
+                    : "Drag and drop a transcript file here, or choose a file below."}
+                </p>
+              )}
               <Input
                 accept={transcriptUploadAccept}
-                className="bg-background"
+                className={cn("bg-background", transcriptFile && "sr-only")}
                 disabled={isBusy}
                 id={transcriptInputId}
                 name="transcript-file"
                 onChange={handleTranscriptFileChange}
                 ref={transcriptFileInputRef}
+                tabIndex={transcriptFile ? -1 : undefined}
                 type="file"
               />
               {transcriptFile ? (
-                <p className="break-all text-sm">{transcriptFile.name}</p>
-              ) : null}
-              <p className="text-xs text-muted-foreground">
-                {transcriptUploadFormatsLabel}
-              </p>
+                <Button
+                  className="self-start h-8 px-2.5 text-xs text-muted-foreground hover:text-foreground"
+                  disabled={isBusy}
+                  onClick={() => transcriptFileInputRef.current?.click()}
+                  type="button"
+                  variant="ghost"
+                >
+                  Change file
+                </Button>
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  {transcriptUploadFormatsLabel}
+                </p>
+              )}
             </div>
             <Button type="submit" disabled={isBusy} size="sm" variant="ink">
               <FileText data-icon="inline-start" />
@@ -686,6 +834,24 @@ async function uploadDirectly(
 
 async function readRecoveryQueuedResponse(response: Response) {
   return (await response.json().catch(() => ({}))) as RecoveryQueuedResponse;
+}
+
+function formatFileSize(bytes: number) {
+  if (bytes >= 1024 * 1024 * 1024) {
+    return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+  }
+  if (bytes >= 1024 * 1024) {
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+  if (bytes >= 1024) {
+    return `${Math.round(bytes / 1024)} KB`;
+  }
+  return `${bytes} B`;
+}
+
+function getFileExtensionLabel(fileName: string) {
+  const match = fileName.match(/\.([a-z0-9]{1,8})$/i);
+  return match ? match[1].toUpperCase() : null;
 }
 
 class SignInRequiredError extends Error {}

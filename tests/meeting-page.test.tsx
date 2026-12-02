@@ -39,6 +39,9 @@ vi.mock("@/lib/meeting-queries", () => ({
   getMeetingTranscriptForWorkspace: mocks.getMeeting,
   listMeetingDetailRelatedMeetingsForWorkspace: mocks.listRelated,
 }));
+vi.mock("@/lib/meeting-relations", () => ({
+  canEditMeetingRelations: vi.fn().mockResolvedValue(false),
+}));
 vi.mock("@/lib/share-recipient-suggestions", () => ({
   listShareRecipientSuggestions: mocks.listRecipients,
 }));

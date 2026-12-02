@@ -99,8 +99,16 @@ import {
   buildSmartMeetingTitle,
   getExternalParticipantKeys,
   getMeetingAudienceKey,
-  groupRelatedMeetings,
 } from "@/lib/meeting-intelligence";
+import {
+  EMPTY_MEETING_RELATION_OVERRIDES,
+  getMeetingIdsExcludedFromTitleFolding,
+  getRelatedMeetingIds,
+  resolveRelatedMeetingGroups,
+  type MeetingRelationOverrides,
+} from "@/lib/meeting-relation-graph";
+import { loadReadableMeetingRelationNodes, loadTeamMeetingRelationOverrides } from "@/lib/meeting-relations";
+import { getCalendarSeriesKey } from "@/lib/meeting-sharing";
 import {
   getMeetingAccessScope,
   getPersonalReadableMeetingsCondition,
@@ -255,6 +263,7 @@ export type MeetingLibraryPageOptions = {
   historyMonths?: number;
   query?: string;
   relatedHistoryMonths?: number;
+  relationOverrides?: MeetingRelationOverrides;
   searchScope?: MeetingLibrarySearchScope;
   sort?: MeetingLibrarySort;
   status?: MeetingLibraryStatusFilter;
@@ -346,6 +355,8 @@ export async function prepareMeetingLibraryPage(
       canManage: getMeetingManagerCondition(workspace),
       title: meetings.title,
       calendarTitle: calendarEvents.title,
+      connectionId: calendarEvents.connectionId,
+      externalEventId: calendarEvents.externalEventId,
       platform: meetings.platform,
       ...meetingStatusFields(),
       speakerLabelCounts: filterBySpeakerLabels ? librarySpeakerCounts : sql<null>`null`,
@@ -424,6 +435,10 @@ export async function prepareMeetingLibraryPage(
         meeting.calendarAttendeeEmails,
         workspace.domain,
       ),
+      calendarSeriesKey: getCalendarSeriesKey(
+        meeting.connectionId,
+        meeting.externalEventId,
+      ),
     };
   });
   const sort = parseMeetingLibrarySort(options.sort);
@@ -460,7 +475,15 @@ export async function prepareMeetingLibraryPage(
         }),
       )
     : baseItems;
-  const page = buildMeetingLibraryPage(itemsForPaging, options);
+  const relationOverrides =
+    options.relationOverrides ??
+    (baseItems.length > 0
+      ? await loadTeamMeetingRelationOverridesSafe(workspace.teamId)
+      : EMPTY_MEETING_RELATION_OVERRIDES);
+  const page = buildMeetingLibraryPage(itemsForPaging, {
+    ...options,
+    relationOverrides,
+  });
   return { page, loadDetails };
 
   async function loadDetails(): Promise<MeetingLibraryPage> {
@@ -512,9 +535,14 @@ export async function prepareMeetingLibraryPage(
 }
 
 export function buildMeetingLibraryPage(
-  meetingsForLibrary: (MeetingListItem & { externalParticipantKeys?: string[] })[],
+  meetingsForLibrary: (MeetingListItem & {
+    externalParticipantKeys?: string[];
+    calendarSeriesKey?: string | null;
+  })[],
   options: MeetingLibraryPageOptions = {},
 ): MeetingLibraryPage {
+  const relationOverrides =
+    options.relationOverrides ?? EMPTY_MEETING_RELATION_OVERRIDES;
   const now = options.now ?? new Date();
   const nowTime = now.getTime();
   const sort = parseMeetingLibrarySort(options.sort);
@@ -556,11 +584,11 @@ export function buildMeetingLibraryPage(
   );
   const relatedMeetingsByRoot = getRelatedMeetingsByRoot(
     relatedMeetingsForLibrary,
-    { includeTitleKeys: sort === "smart", nowTime },
+    { includeTitleKeys: sort === "smart", nowTime, relationOverrides },
   );
   const allRelatedMeetingsByRoot = getRelatedMeetingsByRoot(
     eligibleMeetingsForLibrary,
-    { includeTitleKeys: sort === "smart", nowTime },
+    { includeTitleKeys: sort === "smart", nowTime, relationOverrides },
   );
   const hasMoreRelatedMeetingByRoot = new Map(
     Array.from(allRelatedMeetingsByRoot, ([meetingId, relatedMeetings]) => [
@@ -607,6 +635,7 @@ export function buildMeetingLibraryPage(
           getMeetingAudienceKey(meeting.externalParticipantKeys),
         ])),
         nowTime,
+        getMeetingIdsExcludedFromTitleFolding(relationOverrides),
       )
         .map((meeting) =>
           preferReadyMeetingInGroup(meeting, historyCutoff, relatedHistoryCutoff),
@@ -637,13 +666,24 @@ export function buildMeetingLibraryPage(
 }
 
 function getRelatedMeetingsByRoot(
-  meetingsForLibrary: MeetingListItem[],
-  options: { includeTitleKeys: boolean; nowTime: number },
+  meetingsForLibrary: (MeetingListItem & {
+    externalParticipantKeys?: string[];
+    calendarSeriesKey?: string | null;
+  })[],
+  options: {
+    includeTitleKeys: boolean;
+    nowTime: number;
+    relationOverrides: MeetingRelationOverrides;
+  },
 ) {
   const unresolved = meetingsForLibrary.filter(meeting => isUnresolvedMeeting(meeting, options.nowTime));
   const grouped = [
     ...unresolved.map(meeting => ({ ...meeting, relatedMeetings: [] })),
-    ...groupRelatedMeetings(meetingsForLibrary.filter(meeting => !isUnresolvedMeeting(meeting, options.nowTime)), options),
+    ...resolveRelatedMeetingGroups(
+      meetingsForLibrary.filter(meeting => !isUnresolvedMeeting(meeting, options.nowTime)),
+      options.relationOverrides,
+      options,
+    ),
   ];
   const itemById = new Map(
     meetingsForLibrary.map((meeting) => [meeting.id, meeting]),
@@ -665,12 +705,16 @@ function foldSimilarMeetings(
   meetingsForLibrary: MeetingListItem[],
   audienceByMeetingId: Map<string, string>,
   nowTime: number,
+  excludedMeetingIds: Set<string> = new Set(),
 ) {
   const roots: MeetingListItem[] = [];
   const rootByTitle = new Map<string, MeetingListItem>();
 
   for (const meeting of meetingsForLibrary) {
-    if (isUnresolvedMeeting(meeting, nowTime)) {
+    if (
+      isUnresolvedMeeting(meeting, nowTime) ||
+      excludedMeetingIds.has(meeting.id)
+    ) {
       roots.push(meeting);
       continue;
     }
@@ -1935,49 +1979,15 @@ export async function listMeetingDetailRelatedMeetingsForWorkspace(
     return [];
   }
 
-  const rows = await db
-    .select({
-      id: meetings.id,
-      title: meetings.title,
-      startedAt: meetings.startedAt,
-      createdAt: meetings.createdAt,
-      recordedStartedAt: latestRecordingStartedAtSubquery(meetings.id),
-      calendarAttendeeEmails: getMeetingAttendeeEmailsSnapshot(),
-    })
-    .from(meetings)
-    .leftJoin(calendarEvents, eq(calendarEvents.id, meetings.calendarEventId))
-    .where(
-      and(
-        getReadableMeetingsCondition(workspace),
-        ne(meetings.status, "cancelled"),
-      ),
-    )
-    .orderBy(desc(meetings.startedAt), desc(meetings.createdAt));
-  const meetingItems = rows.map((meeting) => ({
-    id: meeting.id,
-    title: getMeetingDisplayTitle({
-      title: meeting.title,
-      attendeeEmails: meeting.calendarAttendeeEmails,
-      workspaceDomain: workspace.domain,
-      workspaceName: workspace.teamName,
-    }),
-    startedAt: (
-      meeting.recordedStartedAt ??
-      meeting.startedAt ??
-      meeting.createdAt
-    ).toISOString(),
-    externalParticipantKeys: getExternalParticipantKeys(
-      meeting.calendarAttendeeEmails,
-      workspace.domain,
-    ),
-  }));
-  const itemById = new Map(
-    meetingItems.map((meeting) => [meeting.id, meeting]),
-  );
-  const relatedMeetingIds = getRelatedMeetingIdsForDetail(
-    meetingItems,
-    parsedMeetingId.data,
-  );
+  const [meetingItems, relationOverrides] = await Promise.all([
+    loadReadableMeetingRelationNodes(workspace),
+    loadTeamMeetingRelationOverridesSafe(workspace.teamId),
+  ]);
+  const itemById = new Map(meetingItems.map((meeting) => [meeting.id, meeting]));
+  const groups = resolveRelatedMeetingGroups(meetingItems, relationOverrides, {
+    includeTitleKeys: true,
+  });
+  const relatedMeetingIds = getRelatedMeetingIds(groups, relationOverrides, parsedMeetingId.data);
 
   if (relatedMeetingIds.length === 0) {
     return [];
@@ -2037,31 +2047,14 @@ export async function listMeetingDetailRelatedMeetingsForWorkspace(
   });
 }
 
-function getRelatedMeetingIdsForDetail(
-  meetingsForGrouping: Array<{
-    externalParticipantKeys: string[];
-    id: string;
-    startedAt: string;
-    title: string;
-  }>,
-  meetingId: string,
-) {
-  const relatedGroup = groupRelatedMeetings(meetingsForGrouping, {
-    includeTitleKeys: true,
-  }).find(
-    (group) =>
-      group.id === meetingId ||
-      group.relatedMeetings.some((meeting) => meeting.id === meetingId),
-  );
-
-  if (!relatedGroup) {
-    return [];
+async function loadTeamMeetingRelationOverridesSafe(
+  teamId: string,
+): Promise<MeetingRelationOverrides> {
+  try {
+    return await loadTeamMeetingRelationOverrides(teamId);
+  } catch {
+    return EMPTY_MEETING_RELATION_OVERRIDES;
   }
-
-  return [
-    relatedGroup.id,
-    ...relatedGroup.relatedMeetings.map((meeting) => meeting.id),
-  ].filter((relatedMeetingId) => relatedMeetingId !== meetingId);
 }
 
 function normalizeMeetingTranscriptEntities(rows: MeetingTranscriptEntity[]) {

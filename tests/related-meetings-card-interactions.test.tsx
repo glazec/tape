@@ -1,9 +1,13 @@
 // @vitest-environment happy-dom
 
 import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { RelatedMeetingsCard } from "@/components/related-meetings-card";
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh: vi.fn() }),
+}));
 
 describe("RelatedMeetingsCard interactions", () => {
   it("shows and hides the transcript preview on hover and focus", () => {

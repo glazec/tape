@@ -400,7 +400,9 @@ describe("database migrations", () => {
     });
 
     for (const table of tenantTables) {
-      const policySql = table === "person_timeline_evidence"
+      const policySql = ["meeting_relation_links", "meeting_relation_exclusions", "meeting_series_bridges"].includes(table)
+        ? readFileSync("db/migrations/0080_meeting_relations.sql", "utf8")
+        : table === "person_timeline_evidence"
         ? readFileSync("db/migrations/0079_person_timeline_evidence.sql", "utf8")
         : table === "person_notes"
         ? readFileSync("db/migrations/0078_person_notes.sql", "utf8")
