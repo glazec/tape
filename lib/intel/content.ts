@@ -37,8 +37,26 @@ async function jsonRequest(url: string, init: RequestInit) {
   return JSON.parse(text + decoder.decode()) as unknown;
 }
 export async function resolveIntelContent(text: string): Promise<{ text: string; url?: string }> {
-  const url = parseContentUrl(text);
+  const link = text.match(/https?:\/\/[^\s<>"“”，。！？；]+/i)?.[0];
+  let address = link;
+  let linkInText = link;
+  if (link && link !== text.trim()) {
+    address = link.replace(/[.,!?;:]+$/, "");
+    const extraClosers = (address.match(/\)/g)?.length ?? 0) - (address.match(/\(/g)?.length ?? 0);
+    const trailingClosers = address.match(/\)+$/)?.[0].length ?? 0;
+    const trim = Math.min(extraClosers, trailingClosers);
+    if (trim > 0) {
+      address = address.slice(0, -trim);
+      if (text.includes(`(${link}`)) linkInText = `(${link}`;
+    }
+  }
+  const url = parseContentUrl(address ?? text);
   if (!url) return { text };
+  const commentary = linkInText ? text.replace(linkInText, "").trim() : "";
+  const withPage = (page: string) => ({
+    text: commentary ? `User commentary:\n${commentary}\n\nLinked content:\n${page}` : page,
+    url: url.href,
+  });
   const tweetId = xPostId(url);
   if (["x.com", "www.x.com", "twitter.com", "www.twitter.com", "mobile.twitter.com"].includes(url.hostname) && !tweetId) {
     throw new IntelInputError("Paste a specific X post link, or paste its text.");
@@ -51,7 +69,7 @@ export async function resolveIntelContent(text: string): Promise<{ text: string;
         .find(r => tweetId ? xPostId(new URL(r.url)) === tweetId : new URL(r.url).href.replace(/\/$/, "") === url.href.replace(/\/$/, ""));
       if (result && result.text.length > 20000) throw new IntelInputError("This link is too long to read in full. Paste an excerpt of up to 20,000 characters to search that excerpt.");
       if (result && result.text.trim().length >= 80 && !/sign in to x|javascript is not available|something went wrong|access denied|just a moment/i.test(result.text.slice(0, 500))) {
-        return { text: result.text, url: url.href };
+        return withPage(result.text);
       }
     } catch (error) { if (error instanceof IntelInputError) throw error; /* A failed extraction can use the X fallback below. */ }
   }
@@ -61,7 +79,7 @@ export async function resolveIntelContent(text: string): Promise<{ text: string;
       const tweet = z.object({ tweets: z.array(z.object({ id: z.string(), text: z.string(), author: z.object({ userName: z.string() }).optional(), createdAt: z.string().optional() })) }).parse(value).tweets.find(t => t.id === tweetId);
       if (tweet?.text.trim()) {
         if (tweet.text.length > 20000) throw new IntelInputError("This post is too long to read in full. Paste an excerpt of up to 20,000 characters to search that excerpt.");
-        return { text: `${tweet.author?.userName ?? "Author unavailable"}\n${tweet.createdAt ?? ""}\n${tweet.text}`, url: url.href };
+        return withPage(`${tweet.author?.userName ?? "Author unavailable"}\n${tweet.createdAt ?? ""}\n${tweet.text}`);
       }
     } catch (error) { if (error instanceof IntelInputError) throw error; /* Never match against a URL when its content could not be read. */ }
   }

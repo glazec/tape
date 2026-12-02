@@ -7,6 +7,29 @@ describe("Intel pasted content", () => {
     expect(await resolveIntelContent("An inference team is looking for partners.")).toEqual({ text: "An inference team is looking for partners." });
     expect(fetch).not.toHaveBeenCalled();
   });
+  it.each(["https://auto.sh/\n\n企业定制 benchmark", "企业定制 benchmark\n\nhttps://auto.sh/"])("reads the page together with commentary in %s", async (input) => {
+    vi.stubEnv("EXA_API_KEY", "test-exa");
+    const page = "Auto builds benchmarks from shipped engineering tasks and measures the cost of model routing.";
+    const fetch = vi.fn().mockResolvedValue(Response.json({ results: [{ url: "https://auto.sh/", text: page }] }));
+    vi.stubGlobal("fetch", fetch);
+    expect(await resolveIntelContent(input)).toEqual({
+      url: "https://auto.sh/",
+      text: `User commentary:\n企业定制 benchmark\n\nLinked content:\n${page}`,
+    });
+    expect(JSON.parse(fetch.mock.calls[0][1].body).urls).toEqual(["https://auto.sh/"]);
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+  it("strips prose punctuation without stripping parentheses that belong to the URL", async () => {
+    vi.stubEnv("EXA_API_KEY", "test-exa");
+    const url = "https://example.com/Model_(benchmark)";
+    const page = "An article about a benchmark for comparing how different models perform on the same task.";
+    const fetch = vi.fn().mockResolvedValue(Response.json({ results: [{ url, text: page }] }));
+    vi.stubGlobal("fetch", fetch);
+    await expect(resolveIntelContent(`See the benchmark (${url}).`)).resolves.toEqual({
+      url, text: `User commentary:\nSee the benchmark\n\nLinked content:\n${page}`,
+    });
+    expect(JSON.parse(fetch.mock.calls[0][1].body).urls).toEqual([url]);
+  });
   it.each(["file:///etc/passwd", "http://example.com", "https://127.0.0.1", "https://[::ffff:127.0.0.1]", "https://user:pass@example.com", "https://foo.local", "https://example.com:1234"])("rejects unsafe URL %s", input => expect(() => parseContentUrl(input)).toThrow());
   it("recognizes only exact X hosts and specific post IDs", () => {
     expect(xPostId(new URL("https://x.com/a/status/123"))).toBe("123");
