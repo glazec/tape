@@ -59,16 +59,16 @@ export function PwaRegistrar() {
         .then((keys) => keys.filter((key) => key.startsWith("tape-")).forEach((key) => void caches.delete(key)));
     }
 
-    if (process.env.NODE_ENV === "production" && "serviceWorker" in navigator) {
-      const register = async () => {
+    const register = async () => {
+      if (process.env.NODE_ENV === "production" && "serviceWorker" in navigator) {
         try {
           // OneSignal registers the same file with its own query string on
           // phones. Re-registering a different URL would reinstall the worker
           // on every load, so leave an existing Tape worker alone.
           const existing = await navigator.serviceWorker.getRegistration("/");
-          const scriptURL = existing?.active?.scriptURL ?? existing?.installing?.scriptURL;
-          if (scriptURL && new URL(scriptURL).pathname === SERVICE_WORKER_PATH) {
-            void existing?.update();
+          const worker = existing?.installing ?? existing?.waiting ?? existing?.active;
+          if (existing && worker && new URL(worker.scriptURL).pathname === SERVICE_WORKER_PATH) {
+            if (!existing.installing && !existing.waiting) await existing.update();
             return;
           }
           await navigator.serviceWorker.register(SERVICE_WORKER_PATH, {
@@ -78,9 +78,11 @@ export function PwaRegistrar() {
         } catch (error) {
           console.warn("Service worker registration failed", error);
         }
-      };
+      }
+    };
+    if (process.env.NODE_ENV === "production" && "serviceWorker" in navigator) {
       if (document.readyState === "complete") void register();
-      else window.addEventListener("load", () => void register(), { once: true });
+      else window.addEventListener("load", register, { once: true });
     }
 
     return () => {
@@ -88,6 +90,7 @@ export function PwaRegistrar() {
       visualViewport?.removeEventListener("scroll", syncKeyboardInset);
       window.removeEventListener("beforeinstallprompt", onBeforeInstall);
       window.removeEventListener("appinstalled", onInstalled);
+      window.removeEventListener("load", register);
       displayMode?.removeEventListener?.("change", onDisplayModeChange);
     };
   }, []);

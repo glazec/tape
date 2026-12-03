@@ -47,33 +47,7 @@ function isHashedAsset(url) {
   return url.pathname.startsWith("/_next/static/");
 }
 
-// Brand files keep their names across releases: serve fast, refresh behind.
-function isBrandAsset(url) {
-  return url.pathname.startsWith("/icons/") || url.pathname.startsWith("/brand/");
-}
-
-async function staleWhileRevalidate(event) {
-  const cache = await caches.open(TAPE_STATIC_CACHE);
-  // Search every Tape cache: the offline screen's icons are precached in the
-  // shell cache and must resolve with no network.
-  const cached = await caches.match(event.request);
-  const refresh = fetch(event.request)
-    .then((response) => {
-      if (response.ok && response.type === "basic") {
-        cache.put(event.request, response.clone());
-      }
-      return response;
-    })
-    .catch(() => cached || Response.error());
-  if (cached) {
-    event.waitUntil(refresh);
-    return cached;
-  }
-  return refresh;
-}
-
-// Old deploys leave hashed chunks behind; keep the newest entries only so
-// small mobile quotas (iOS) never fill up.
+// Bound the runtime cache as deploys leave old build assets behind.
 const TAPE_STATIC_LIMIT = 250;
 
 async function trimCache(cache) {
@@ -84,16 +58,36 @@ async function trimCache(cache) {
   );
 }
 
-async function cacheFirst(event) {
+async function serveAsset(event, refreshCached) {
   const { request } = event;
-  const cache = await caches.open(TAPE_STATIC_CACHE);
-  const cached = await cache.match(request);
-  if (cached) return cached;
-  const response = await fetch(request);
-  if (response.ok && response.type === "basic") {
-    event.waitUntil(cache.put(request, response.clone()).then(() => trimCache(cache)));
+  let cache;
+  let cached;
+  try {
+    cache = await caches.open(TAPE_STATIC_CACHE);
+    cached = await cache.match(request);
+    if (!cached && refreshCached) {
+      // Icons on the offline screen are available before the runtime cache warms.
+      cached = await caches.match(request, { cacheName: TAPE_SHELL_CACHE });
+    }
+  } catch {
+    // Storage can be unavailable or evicted. The network can still serve assets.
   }
-  return response;
+
+  if (cached && !refreshCached) return cached;
+
+  const network = fetch(request).then((response) => {
+    if (cache && response.status === 200 && response.type === "basic" && !response.redirected) {
+      const stored = cache.put(request, response.clone()).then(() => trimCache(cache));
+      event.waitUntil(stored.catch(() => {}));
+    }
+    return response;
+  });
+
+  if (cached) {
+    event.waitUntil(network.catch(() => {}));
+    return cached;
+  }
+  return network;
 }
 
 async function networkWithOfflineFallback(event) {
@@ -102,7 +96,7 @@ async function networkWithOfflineFallback(event) {
     if (preloaded) return preloaded;
     return await fetch(event.request);
   } catch {
-    const offline = await caches.match(TAPE_OFFLINE_URL);
+    const offline = await caches.match(TAPE_OFFLINE_URL, { cacheName: TAPE_SHELL_CACHE });
     return offline || Response.error();
   }
 }
@@ -119,9 +113,9 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  if (isHashedAsset(url)) {
-    event.respondWith(cacheFirst(event));
-  } else if (isBrandAsset(url)) {
-    event.respondWith(staleWhileRevalidate(event));
+  if (request.headers.has("Range")) return;
+  const brandAsset = url.pathname.startsWith("/icons/") || url.pathname.startsWith("/brand/");
+  if (isHashedAsset(url) || brandAsset) {
+    event.respondWith(serveAsset(event, brandAsset));
   }
 });
