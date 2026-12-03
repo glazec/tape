@@ -6,8 +6,9 @@ import { meetings, transcriptJobs, transcriptSegments, users } from "@/db/schema
 import { attachSpeakerIdentities } from "@/lib/speaker-identity";
 import { activeTranscriptJobIdsSubquery } from "@/lib/current-transcript-job";
 import type { MeetingEmail, MeetingEmailSegment } from "@/lib/meeting-email";
+import { listEligibleMeetingParticipantEmails } from "@/lib/meeting-participant-access";
 
-export type PreparedMeetingEmail = { payload: MeetingEmail; jobIds: string[]; preparedAt: string };
+export type PreparedMeetingEmail = NonNullable<typeof transcriptJobs.$inferSelect.completionEmailPayload> & { preparedAt: string };
 export type MeetingEmailSnapshot = {
   action: "ready";
   meetingId: string;
@@ -15,6 +16,7 @@ export type MeetingEmailSnapshot = {
   jobIds: string[];
   title: string;
   recipientEmail: string;
+  recipientEmails: string[];
   segments: MeetingEmailSegment[];
   delivery: PreparedMeetingEmail | null;
 };
@@ -56,9 +58,16 @@ export async function loadMeetingEmailSnapshot(input: {
     eq(transcriptSegments.meetingId, input.meetingId), inArray(transcriptSegments.jobId, jobIds),
   )).orderBy(asc(transcriptSegments.startMs), asc(transcriptSegments.endMs), asc(transcriptSegments.id));
   if (segments.length === 0) return { action: "skipped", reason: "empty_transcript" };
+  const participantEmails = await listEligibleMeetingParticipantEmails({
+    meetingId: input.meetingId,
+    teamId: meeting.teamId,
+    ownerEmail: meeting.recipientEmail,
+    includeCalendar: true,
+  });
   return {
     action: "ready", meetingId: input.meetingId, anchorId: anchor.id, jobIds,
     title: meeting.title, recipientEmail: meeting.recipientEmail,
+    recipientEmails: [meeting.recipientEmail, ...participantEmails.sort()],
     segments: (await attachSpeakerIdentities(input.meetingId, segments, { workspace: meeting })).map(({ startMs, speaker, text }) => ({ startMs, speaker, text })),
     delivery: anchor.payload && anchor.preparedAt
       ? { ...anchor.payload, preparedAt: anchor.preparedAt.toISOString() } : null,
@@ -73,13 +82,26 @@ export async function isMeetingEmailCurrent(snapshot: MeetingEmailSnapshot) {
 
 export async function prepareMeetingEmail(snapshot: MeetingEmailSnapshot, payload: MeetingEmail): Promise<PreparedMeetingEmail | null> {
   if (!await isMeetingEmailCurrent(snapshot)) return null;
+  const stored = transcriptJobs.completionEmailPayload;
   const [delivery] = await db.update(transcriptJobs).set({
-    completionEmailPayload: sql`coalesce(${transcriptJobs.completionEmailPayload}, ${JSON.stringify({ payload, jobIds: snapshot.jobIds })}::jsonb)`,
+    completionEmailPayload: sql`case
+      when ${stored} is null then ${JSON.stringify({ payload, jobIds: snapshot.jobIds, recipientEmails: snapshot.recipientEmails })}::jsonb
+      when not (${stored} ? 'recipientEmails') then ${stored} || jsonb_build_object('recipientEmails', ${JSON.stringify(snapshot.recipientEmails)}::jsonb)
+      else ${stored}
+    end`,
     completionEmailPreparedAt: sql`coalesce(${transcriptJobs.completionEmailPreparedAt}, now())`,
   }).where(and(eq(transcriptJobs.id, snapshot.anchorId), isNull(transcriptJobs.completionEmailSentAt)))
     .returning({ payload: transcriptJobs.completionEmailPayload, preparedAt: transcriptJobs.completionEmailPreparedAt });
   return delivery?.payload && delivery.preparedAt
     ? { ...delivery.payload, preparedAt: delivery.preparedAt.toISOString() } : null;
+}
+
+export async function markMeetingEmailRecipientSent(anchorId: string, email: string, providerId: string) {
+  const stored = transcriptJobs.completionEmailPayload;
+  await db.update(transcriptJobs).set({
+    completionEmailPayload: sql`jsonb_set(${stored}, '{providerIds}',
+      coalesce(${stored}->'providerIds', '{}'::jsonb) || jsonb_build_object(${email}::text, ${providerId}::text))`,
+  }).where(and(eq(transcriptJobs.id, anchorId), isNull(transcriptJobs.completionEmailSentAt)));
 }
 
 export async function markMeetingEmailSent(anchorId: string, providerId: string) {

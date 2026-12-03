@@ -1,8 +1,11 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PgDialect } from "drizzle-orm/pg-core";
 
-const { select, update, execute } = vi.hoisted(() => ({ select: vi.fn(), update: vi.fn(), execute: vi.fn() }));
+const { select, update, execute, listEligibleMeetingParticipantEmails } = vi.hoisted(() => ({
+  select: vi.fn(), update: vi.fn(), execute: vi.fn(), listEligibleMeetingParticipantEmails: vi.fn(),
+}));
 vi.mock("@/db/client", () => ({ db: { select, update, execute }, withDatabaseWorkspace: (_workspace: unknown, operation: () => unknown) => operation() }));
+vi.mock("@/lib/meeting-participant-access", () => ({ listEligibleMeetingParticipantEmails }));
 import { listPendingMeetingEmails, loadMeetingEmailSnapshot, isMeetingEmailCurrent, markMeetingEmailSent, prepareMeetingEmail } from "@/lib/meeting-email-records";
 
 const meetingId = "11111111-1111-4111-8111-111111111111";
@@ -24,6 +27,7 @@ function mockRows(...rows: unknown[][]) {
   }
   return conditions;
 }
+beforeEach(() => listEligibleMeetingParticipantEmails.mockResolvedValue(["jocy@iosg.vc", "frank@iosf.vc"]));
 afterEach(() => vi.resetAllMocks());
 
 describe("meeting email records", () => {
@@ -40,10 +44,10 @@ describe("meeting email records", () => {
     expect(query.sql).not.toContain('where meeting_id = "transcript_jobs"."meeting_id"');
   });
 
-  it("reads the recipient from the meeting owner and restricts segments to active jobs", async () => {
+  it("includes the owner and eligible participants from both company domains", async () => {
     const conditions = mockRows([meeting], [job()], segments);
     const result = await loadMeetingEmailSnapshot({ meetingId, transcriptJobId: jobId });
-    expect(result).toMatchObject({ action: "ready", recipientEmail: meeting.recipientEmail, anchorId: jobId, segments });
+    expect(result).toMatchObject({ action: "ready", recipientEmails: [meeting.recipientEmail, "frank@iosf.vc", "jocy@iosg.vc"], anchorId: jobId, segments });
     const dialect = new PgDialect();
     const jobsSql = dialect.sqlToQuery(conditions[1] as Parameters<typeof dialect.sqlToQuery>[0]);
     expect(jobsSql.sql).toContain("latest_replace");
@@ -99,14 +103,14 @@ describe("meeting email records", () => {
     const snapshot = await loadMeetingEmailSnapshot({ meetingId, transcriptJobId: jobId });
     if (snapshot.action !== "ready") throw new Error("expected ready snapshot");
     mockRows([meeting], [job()], segments);
-    const stored = { payload, jobIds: [jobId] };
+    const stored = { payload, jobIds: [jobId], recipientEmails: snapshot.recipientEmails };
     const returning = vi.fn().mockResolvedValue([{ payload: stored, preparedAt: new Date("2026-10-22T00:00:00Z") }]);
     const set = vi.fn().mockReturnValue({ where: () => ({ returning }) });
     update.mockReturnValue({ set });
     expect(await prepareMeetingEmail(snapshot, payload)).toEqual({ ...stored, preparedAt: "2026-10-22T00:00:00.000Z" });
     const dialect = new PgDialect();
     const frozenSql = dialect.sqlToQuery(set.mock.calls[0][0].completionEmailPayload);
-    expect(frozenSql.sql).toContain("coalesce");
+    expect(frozenSql.sql).toContain("when not");
     expect(JSON.parse(frozenSql.params[0] as string)).toEqual(stored);
   });
 

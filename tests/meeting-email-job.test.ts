@@ -5,7 +5,7 @@ const mocks = vi.hoisted(() => ({
   listPendingMeetingEmails: vi.fn(),
   markMeetingEmailsQueued: vi.fn(),
   prepareMeetingEmail: vi.fn(),
-  isMeetingEmailCurrent: vi.fn(),
+  markMeetingEmailRecipientSent: vi.fn(),
   markMeetingEmailSent: vi.fn(),
   generateMeetingNotes: vi.fn(),
   sendResendEmail: vi.fn(),
@@ -21,12 +21,14 @@ import { reconcileMeetingEmails, sendMeetingEmail } from "@/inngest/meeting-emai
 const meetingId = "11111111-1111-4111-8111-111111111111";
 const transcriptJobId = "22222222-2222-4222-8222-222222222222";
 const payload = { from: "Tape <tape@inevitable.tech>", to: ["owner@example.com"], subject: "Tape: Meeting", text: "Ready", attachments: [] };
+const recipientEmails = ["owner@example.com", "frank@iosg.vc", "guest@iosf.vc"];
 const ready = () => ({
   action: "ready", meetingId, anchorId: transcriptJobId, jobIds: [transcriptJobId],
-  title: "Meeting", recipientEmail: "owner@example.com",
+  title: "Meeting", recipientEmail: "owner@example.com", recipientEmails,
   segments: [{ startMs: 0, speaker: "Jocy", text: "We ship on Monday." }],
   delivery: null,
 });
+const prepared = (overrides = {}) => ({ payload, jobIds: [transcriptJobId], preparedAt: new Date().toISOString(), recipientEmails, ...overrides });
 const run = vi.fn(async (_name, fn) => fn());
 const sleep = vi.fn();
 function execute() {
@@ -40,8 +42,11 @@ beforeEach(() => {
   vi.stubEnv("RESEND_API_KEY", "test-key");
   mocks.loadMeetingEmailSnapshot.mockResolvedValue(ready());
   mocks.generateMeetingNotes.mockResolvedValue("Ship Monday.");
-  mocks.prepareMeetingEmail.mockImplementation(async (snapshot, email) => ({ payload: email, jobIds: snapshot.jobIds, preparedAt: new Date().toISOString() }));
-  mocks.isMeetingEmailCurrent.mockResolvedValue(true);
+  mocks.prepareMeetingEmail.mockImplementation(async (snapshot, email) => {
+    const delivery = prepared({ payload: email, jobIds: snapshot.jobIds });
+    mocks.loadMeetingEmailSnapshot.mockResolvedValue({ ...snapshot, delivery });
+    return delivery;
+  });
   mocks.sendResendEmail.mockResolvedValue("provider-id");
 });
 afterEach(() => { vi.clearAllMocks(); vi.unstubAllEnvs(); });
@@ -71,13 +76,16 @@ describe("automatic meeting email", () => {
     expect(mocks.loadMeetingEmailSnapshot).not.toHaveBeenCalled();
   });
 
-  it("sends both attachments to the persisted owner and records success", async () => {
+  it("sends both attachments separately to the owner and each team participant", async () => {
     await execute();
     const email = mocks.sendResendEmail.mock.calls[0][0];
     expect(email.to).toEqual(["owner@example.com"]);
     expect(email.from).toBe("Tape <tape@inevitable.tech>");
     expect(email.attachments).toHaveLength(2);
     expect(mocks.sendResendEmail).toHaveBeenCalledWith(email, `meeting-email/${transcriptJobId}`);
+    expect(mocks.sendResendEmail.mock.calls.map(([message]) => message.to)).toEqual(recipientEmails.map((address) => [address]));
+    expect(new Set(mocks.sendResendEmail.mock.calls.map(([, key]) => key)).size).toBe(recipientEmails.length);
+    expect(mocks.generateMeetingNotes).toHaveBeenCalledOnce();
     expect(mocks.markMeetingEmailSent).toHaveBeenCalledWith(transcriptJobId, "provider-id");
   });
 
@@ -96,14 +104,17 @@ describe("automatic meeting email", () => {
   });
 
   it("rechecks the recording after notes generation", async () => {
-    mocks.isMeetingEmailCurrent.mockResolvedValue(false);
+    mocks.prepareMeetingEmail.mockImplementationOnce(async () => {
+      mocks.loadMeetingEmailSnapshot.mockResolvedValue({ action: "skipped", reason: "transcript_superseded" });
+      return prepared();
+    });
     await execute();
     expect(mocks.sendResendEmail).not.toHaveBeenCalled();
     expect(mocks.markMeetingEmailSent).not.toHaveBeenCalled();
   });
 
   it("reuses the frozen payload after a provider or database failure", async () => {
-    mocks.loadMeetingEmailSnapshot.mockResolvedValue({ ...ready(), delivery: { payload, jobIds: [transcriptJobId], preparedAt: new Date().toISOString() } });
+    mocks.loadMeetingEmailSnapshot.mockResolvedValue({ ...ready(), delivery: prepared() });
     await execute();
     expect(mocks.generateMeetingNotes).not.toHaveBeenCalled();
     expect(mocks.sendResendEmail).toHaveBeenCalledWith(payload, `meeting-email/${transcriptJobId}`);
@@ -112,17 +123,38 @@ describe("automatic meeting email", () => {
   it("does not mark a rejected email as sent", async () => {
     mocks.sendResendEmail.mockRejectedValueOnce(new Error("provider unavailable"));
     await expect(execute()).rejects.toThrow("provider unavailable");
+    expect(mocks.sendResendEmail).toHaveBeenCalledTimes(3);
+    expect(mocks.markMeetingEmailRecipientSent).not.toHaveBeenCalledWith(transcriptJobId, recipientEmails[0], expect.anything());
     expect(mocks.markMeetingEmailSent).not.toHaveBeenCalled();
   });
 
+  it("retries only unsent participants and drops recipients whose access was removed", async () => {
+    mocks.loadMeetingEmailSnapshot.mockResolvedValue({
+      ...ready(), recipientEmails: [recipientEmails[0], recipientEmails[1]],
+      delivery: prepared({ providerIds: { [recipientEmails[0]]: "owner-receipt" } }),
+    });
+    await execute();
+    expect(mocks.sendResendEmail).toHaveBeenCalledOnce();
+    expect(mocks.sendResendEmail.mock.calls[0][0].to).toEqual([recipientEmails[1]]);
+    expect(mocks.markMeetingEmailSent).toHaveBeenCalledWith(transcriptJobId, "owner-receipt");
+  });
+
+  it("expands a legacy owner-only payload while preserving the old provider request", async () => {
+    mocks.loadMeetingEmailSnapshot.mockResolvedValue({ ...ready(), delivery: prepared({ recipientEmails: undefined }) });
+    await execute();
+    expect(mocks.generateMeetingNotes).not.toHaveBeenCalled();
+    expect(mocks.sendResendEmail).toHaveBeenCalledWith(payload, `meeting-email/${transcriptJobId}`);
+    expect(mocks.sendResendEmail).toHaveBeenCalledTimes(3);
+  });
+
   it("stops ambiguous retries before the provider deduplication window expires", async () => {
-    mocks.loadMeetingEmailSnapshot.mockResolvedValue({ ...ready(), delivery: { payload, jobIds: [transcriptJobId], preparedAt: new Date(Date.now() - 24 * 3600000).toISOString() } });
+    mocks.loadMeetingEmailSnapshot.mockResolvedValue({ ...ready(), delivery: prepared({ preparedAt: new Date(Date.now() - 24 * 3600000).toISOString() }) });
     await expect(execute()).rejects.toThrow("review required");
     expect(mocks.sendResendEmail).not.toHaveBeenCalled();
   });
 
   it("does not send a prepared attachment set after another audio part was added", async () => {
-    mocks.loadMeetingEmailSnapshot.mockResolvedValue({ ...ready(), delivery: { payload, jobIds: ["old-job"], preparedAt: new Date().toISOString() } });
+    mocks.loadMeetingEmailSnapshot.mockResolvedValue({ ...ready(), delivery: prepared({ jobIds: ["old-job"] }) });
     expect(await execute()).toEqual({ action: "skipped", reason: "recording_changed_after_preparation" });
     expect(mocks.sendResendEmail).not.toHaveBeenCalled();
   });

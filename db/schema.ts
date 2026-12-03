@@ -920,6 +920,8 @@ export const transcriptJobs = pgTable(
     completionEmailPayload: jsonb("completion_email_payload").$type<{
       payload: import("@/lib/meeting-email").MeetingEmail;
       jobIds: string[];
+      recipientEmails?: string[];
+      providerIds?: Record<string, string>;
     }>(),
     completionEmailPreparedAt: timestamp("completion_email_prepared_at", { withTimezone: true }),
     completionEmailSentAt: timestamp("completion_email_sent_at", { withTimezone: true }),

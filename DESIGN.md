@@ -66,7 +66,7 @@ Use progressive disclosure for filters, advanced options, metadata, exports, and
 
 Generated intelligence is supporting material, not source truth. Detected entities, emotion, talk share, summaries, and similar analysis must follow the transcript or appear behind disclosure. Show confidence or uncertainty when it changes how a colleague should interpret the result. Never let a long machine generated list delay access to the meeting itself.
 
-Configured completion emails contain separate notes and original transcript TXT attachments. Label notes as AI generated and preserve speaker names and timestamps in the transcript. Send only to the meeting owner's login address. Email failure must not change the meeting's transcription or translation state; delivery diagnostics stay in the background job record.
+Configured completion emails contain separate notes and original transcript TXT attachments. Label notes as AI generated and preserve speaker names and timestamps in the transcript. Send an individual email to the meeting owner's login address and to each eligible participant from the workspace's configured domains. Email failure must not change the meeting's transcription or translation state; delivery diagnostics stay in the background job record.
 
 The recorder’s automatic event card and missed bot alerts follow personal ownership or active calendar participation with recording rights. Admin visibility alone must not put a colleague’s event on the personal recorder. Stop and destination changes must serialize so Stop freezes the confirmed destination.
 

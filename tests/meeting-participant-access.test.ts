@@ -34,9 +34,11 @@ vi.mock("@/lib/meeting-access-grants", () => ({
   reconcileEffectiveMeetingAccess,
 }));
 vi.mock("@/lib/telemetry/server", () => ({ emitTelemetryLog }));
+vi.mock("@/lib/speaker-aliases", () => ({ listTeamSpeakerAliases: async () => [] }));
 
 import {
   classifyMeetingAttendeeEmails,
+  listEligibleMeetingParticipantEmails,
   syncMeetingParticipantAccess,
 } from "@/lib/meeting-participant-access";
 
@@ -59,6 +61,28 @@ describe("meeting participant access", () => {
       attendeeEmails: ["alice@example.com", "founder@external.com"],
       internalEmails: ["alice@example.com"],
     });
+  });
+
+  it("combines calendar and recognized participants across both company domains", async () => {
+    const rows = [
+      [{ email: null, name: "Jocy" }, { email: "frank@iosf.vc", name: "Frank" }],
+      [{ email: "jocy@iosg.vc", name: "Jocy" }],
+      [{ domain: "iosg.vc" }, { domain: "iosf.vc" }],
+      [" FRANK@iosf.vc ", "new@iosf.vc", "owner@iosg.vc", "removed@iosg.vc", "guest@iosg.vc", "outside@example.com"].map((email) => ({ email })),
+      [{ email: "removed@iosg.vc" }],
+      [
+        { email: "jocy@iosg.vc", role: "member" },
+        { email: "Frank@iosf.vc", role: "member" },
+        { email: "guest@iosg.vc", role: "external" },
+      ],
+    ];
+    for (const result of rows) {
+      const query = { from: () => query, innerJoin: () => query, leftJoin: () => query, where: async () => result };
+      select.mockReturnValueOnce(query);
+    }
+    await expect(listEligibleMeetingParticipantEmails({
+      meetingId: "meeting_123", teamId: "team_123", ownerEmail: "owner@iosg.vc", includeCalendar: true,
+    })).resolves.toEqual(["frank@iosf.vc", "new@iosf.vc", "jocy@iosg.vc"]);
   });
 
   it("preserves participant sync when telemetry fails", async () => {

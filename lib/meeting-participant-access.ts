@@ -10,6 +10,7 @@ import {
 import { db } from "@/db/client";
 import {
   allowedDomains,
+  meetingAccessExclusions,
   meetingAccessSources,
   meetingAttendees,
   meetingParticipantTimeline,
@@ -178,7 +179,7 @@ function getAutomaticParticipantRecipients(
   }>,
 ) {
   const accountByEmail = new Map(
-    participantAccounts.map((account) => [account.email, account]),
+    participantAccounts.map((account) => [normalizeEmail(account.email), account]),
   );
   const eligibleAccounts = participantAccounts.filter(
     ({ role }) => role !== null && role !== "external",
@@ -288,53 +289,12 @@ export async function shareMeetingWithRecognizedParticipants(meetingId: string) 
     return { status: "not_found" as const, sharedCount: 0 };
   }
 
-  const [people, members, aliases, domains] = await Promise.all([
-    db
-      .select({
-        email: meetingParticipantTimeline.email,
-        name: meetingParticipantTimeline.name,
-      })
-      .from(meetingParticipantTimeline)
-      .where(eq(meetingParticipantTimeline.meetingId, meetingId)),
-    db
-      .select({ email: users.email, name: users.name })
-      .from(teamMemberships)
-      .innerJoin(users, eq(teamMemberships.userId, users.id))
-      .where(eq(teamMemberships.teamId, meeting.teamId)),
-    listTeamSpeakerAliases(meeting.teamId),
-    db
-      .select({ domain: allowedDomains.domain })
-      .from(allowedDomains)
-      .where(eq(allowedDomains.teamId, meeting.teamId)),
-  ]);
-
-  const ownerEmail = normalizeEmail(meeting.ownerEmail);
-  const { internalEmails } = classifyMeetingAttendeeEmails(
-    resolveRecognizedParticipantEmails({ aliases, members, people }).filter(
-      (email) => email !== ownerEmail,
-    ),
-    domains.map(({ domain }) => domain),
-  );
-
-  if (internalEmails.length === 0) {
-    return { status: "none" as const, sharedCount: 0 };
-  }
-
-  const participantAccounts = await db
-    .select({ email: users.email, id: users.id, role: teamMemberships.role })
-    .from(users)
-    .leftJoin(
-      teamMemberships,
-      and(
-        eq(teamMemberships.userId, users.id),
-        eq(teamMemberships.teamId, meeting.teamId),
-      ),
-    )
-    .where(inArray(users.email, internalEmails));
-  const { eligibleEmails } = getAutomaticParticipantRecipients(
-    internalEmails,
-    participantAccounts,
-  );
+  const eligibleEmails = await listEligibleMeetingParticipantEmails({
+    meetingId,
+    teamId: meeting.teamId,
+    ownerEmail: meeting.ownerEmail,
+    includeCalendar: false,
+  });
 
   for (const email of eligibleEmails) {
     await grantMeetingAccessByEmail({
@@ -351,5 +311,61 @@ export async function shareMeetingWithRecognizedParticipants(meetingId: string) 
     await reconcileEffectiveMeetingAccess(meetingId, meeting.ownerUserId);
   }
 
-  return { status: "shared" as const, sharedCount: eligibleEmails.length };
+  return { status: eligibleEmails.length ? "shared" as const : "none" as const, sharedCount: eligibleEmails.length };
+}
+
+export async function listEligibleMeetingParticipantEmails({ meetingId, teamId, ownerEmail, includeCalendar }: {
+  meetingId: string;
+  teamId: string;
+  ownerEmail: string;
+  includeCalendar: boolean;
+}) {
+  const [people, members, aliases, domains, attendees, exclusions] = await Promise.all([
+    db
+      .select({
+        email: meetingParticipantTimeline.email,
+        name: meetingParticipantTimeline.name,
+      })
+      .from(meetingParticipantTimeline)
+      .where(eq(meetingParticipantTimeline.meetingId, meetingId)),
+    db
+      .select({ email: users.email, name: users.name })
+      .from(teamMemberships)
+      .innerJoin(users, eq(teamMemberships.userId, users.id))
+      .where(eq(teamMemberships.teamId, teamId)),
+    listTeamSpeakerAliases(teamId),
+    db
+      .select({ domain: allowedDomains.domain })
+      .from(allowedDomains)
+      .where(eq(allowedDomains.teamId, teamId)),
+    includeCalendar
+      ? db.select({ email: meetingAttendees.email }).from(meetingAttendees)
+        .where(eq(meetingAttendees.meetingId, meetingId))
+      : [],
+    db.select({ email: meetingAccessExclusions.recipientEmail }).from(meetingAccessExclusions)
+      .where(eq(meetingAccessExclusions.meetingId, meetingId)),
+  ]);
+
+  const excludedEmails = new Set(exclusions.map(({ email }) => normalizeEmail(email)));
+  excludedEmails.add(normalizeEmail(ownerEmail));
+  const { internalEmails } = classifyMeetingAttendeeEmails(
+    [...attendees.map(({ email }) => email), ...resolveRecognizedParticipantEmails({ aliases, members, people })],
+    domains.map(({ domain }) => domain),
+  );
+  const candidates = internalEmails.filter((email) => EMAIL_PATTERN.test(email) && !excludedEmails.has(email));
+
+  if (candidates.length === 0) return [];
+
+  const participantAccounts = await db
+    .select({ email: users.email, id: users.id, role: teamMemberships.role })
+    .from(users)
+    .leftJoin(
+      teamMemberships,
+      and(
+        eq(teamMemberships.userId, users.id),
+      eq(teamMemberships.teamId, teamId),
+      ),
+    )
+    .where(inArray(sql<string>`lower(${users.email})`, candidates));
+  return getAutomaticParticipantRecipients(candidates, participantAccounts).eligibleEmails;
 }

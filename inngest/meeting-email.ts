@@ -1,9 +1,10 @@
+import { createHash } from "node:crypto";
 import { NonRetriableError } from "inngest";
 import { z } from "zod";
 
 import { inngest } from "@/inngest/client";
 import { buildMeetingEmail, formatEmailTranscript, splitTranscriptForNotes } from "@/lib/meeting-email";
-import { isMeetingEmailCurrent, listPendingMeetingEmails, loadMeetingEmailSnapshot, markMeetingEmailsQueued, markMeetingEmailSent, prepareMeetingEmail } from "@/lib/meeting-email-records";
+import { listPendingMeetingEmails, loadMeetingEmailSnapshot, markMeetingEmailRecipientSent, markMeetingEmailsQueued, markMeetingEmailSent, prepareMeetingEmail } from "@/lib/meeting-email-records";
 import { assertMeetingHasProviderCredit } from "@/lib/provider-credit";
 import { generateMeetingNotes } from "@/lib/vendors/openrouter";
 import { sendResendEmail } from "@/lib/vendors/resend";
@@ -20,7 +21,7 @@ export const sendMeetingEmail = inngest.createFunction({
   const data = dataSchema.parse(event.data);
   if (!data.sendCompletionEmail) return { action: "skipped", reason: "not_transcript_completion" };
   for (let attempt = 0; attempt < 180; attempt += 1) {
-    const snapshot = await step.run(`load-meeting-email-${attempt}`, () => loadMeetingEmailSnapshot({
+    const snapshot = await step.run(`load-team-meeting-email-${attempt}`, () => loadMeetingEmailSnapshot({
       ...data, eventTimestamp: event.ts,
     }));
     if (snapshot.action === "waiting") {
@@ -39,27 +40,54 @@ export const sendMeetingEmail = inngest.createFunction({
           meetingId: data.meetingId, title: snapshot.title, transcript,
         })));
       }
-      delivery = await step.run("prepare-meeting-email", () => prepareMeetingEmail(snapshot, buildMeetingEmail({
+      delivery = await step.run("prepare-team-meeting-email", () => prepareMeetingEmail(snapshot, buildMeetingEmail({
         title: snapshot.title, recipientEmail: snapshot.recipientEmail,
         from: process.env.MEETING_EMAIL_FROM?.trim() || "Tape <tape@inevitable.tech>",
         notes: notes.join("\n\n"), segments: snapshot.segments,
       })));
+    } else if (!delivery.recipientEmails) {
+      const payload = delivery.payload;
+      delivery = await step.run("prepare-team-meeting-email", () => prepareMeetingEmail(snapshot, payload));
     }
     if (!delivery) return { action: "skipped", reason: "transcript_changed" };
     if (delivery.jobIds.join(",") !== snapshot.jobIds.join(",")) {
       return { action: "skipped", reason: "recording_changed_after_preparation" };
     }
-    const prepared = delivery;
-    const result = await step.run("send-meeting-email", async () => {
+    const result = await step.run("send-team-meeting-email", async () => {
+      const current = await loadMeetingEmailSnapshot({ meetingId: data.meetingId, transcriptJobId: snapshot.anchorId });
+      if (current.action !== "ready") return { action: "skipped", reason: "transcript_changed" };
+      const prepared = current.delivery;
+      if (!prepared?.recipientEmails || prepared.jobIds.join(",") !== current.jobIds.join(",")) {
+        return { action: "skipped", reason: "recording_changed_after_preparation" };
+      }
+      if (prepared.payload.to[0] !== current.recipientEmail) return { action: "skipped", reason: "recipient_changed" };
       // A retry may replay earlier steps long after the original provider request.
       if (Date.now() - new Date(prepared.preparedAt).getTime() >= 23 * 3600000) {
         throw new NonRetriableError("Meeting email delivery review required before retrying an expired idempotency key");
       }
-      if (!await isMeetingEmailCurrent(snapshot)) return { action: "skipped", reason: "transcript_changed" };
-      if (prepared.payload.to[0] !== snapshot.recipientEmail) return { action: "skipped", reason: "recipient_changed" };
-      const providerId = await sendResendEmail(prepared.payload, `meeting-email/${snapshot.anchorId}`);
-      await markMeetingEmailSent(snapshot.anchorId, providerId);
-      return { action: "sent", providerId };
+      const allowed = new Set(current.recipientEmails);
+      const providerIds = { ...prepared.providerIds };
+      const ownerKey = `meeting-email/${snapshot.anchorId}`;
+      let sendError: Error | undefined;
+      for (const email of prepared.recipientEmails) {
+        if (!allowed.has(email) || providerIds[email]) continue;
+        const key = email === current.recipientEmail
+          ? ownerKey
+          : `${ownerKey}/${createHash("sha256").update(email).digest("hex")}`;
+        let providerId: string;
+        try {
+          providerId = await sendResendEmail({ ...prepared.payload, to: [email] }, key);
+        } catch (error) {
+          sendError ??= error instanceof Error ? error : new Error("Meeting email send failed");
+          continue;
+        }
+        await markMeetingEmailRecipientSent(snapshot.anchorId, email, providerId);
+        providerIds[email] = providerId;
+      }
+      if (sendError) throw sendError;
+      const ownerProviderId = providerIds[current.recipientEmail];
+      await markMeetingEmailSent(snapshot.anchorId, ownerProviderId);
+      return { action: "sent", recipientCount: Object.keys(providerIds).length };
     });
     return result;
   }
