@@ -30,7 +30,7 @@ import {
 } from "lucide-react";
 
 import { PersonLink } from "@/components/person-link";
-import { personNameKey } from "@/lib/person-names";
+import { inferredSpeakerName, personNameKey } from "@/lib/person-names";
 import { Button } from "@/components/ui/button";
 import { SPEAKER_LABELS_CHANGED } from "@/lib/meeting-connections";
 import { normalizeAudioPeaks, resampleAudioPeaks } from "@/lib/audio-waveform";
@@ -561,6 +561,8 @@ export function TranscriptViewer({
   const editorPeople = speakerDirectory?.people ?? NO_DIRECTORY_PEOPLE;
   const editorParticipants = speakerDirectory?.participants ?? fallbackParticipants;
   const displaySegments = rawDisplaySegments;
+  const hasUntimedSpeakerSuggestions = rawDisplaySegments.some(segment => inferredSpeakerName(segment.sourceSpeaker ?? segment.speaker)) &&
+    !rawDisplaySegments.some(segment => (segment.endMs ?? segment.startMs) > segment.startMs);
   const activeSegmentId = useMemo(() => {
     const currentMs = currentTime * 1000;
 
@@ -951,7 +953,7 @@ export function TranscriptViewer({
     }
   }
 
-  async function saveSpeaker(decision: SpeakerEditDecision) {
+  async function saveSpeaker(decision: SpeakerEditDecision & { moveTo?: { id: string; revision: number } }) {
     const { speaker, applyTo } = decision;
 
     if (!meetingId || !editingSpeaker || savingSpeakerKey) {
@@ -1055,7 +1057,37 @@ export function TranscriptViewer({
     previewClips: SpeakerPreviewClip[];
     showScope: boolean;
   }) {
+    const inferredName = inferredSpeakerName(editingSpeaker?.currentSpeaker);
+    const canMove = showScope && Boolean(inferredName || editingSpeaker?.currentSpeaker === "Unknown speaker" ||
+      inferredSpeakerName(segments.find(segment => segment.id === editingSpeaker?.segmentId)?.sourceSpeaker));
+    const moveOptions = new Map<string, { speaker: string; revision: number }>();
+    if (canMove) {
+      for (const segment of segments) {
+        if (segment.meetingSpeakerId && segment.meetingSpeakerId !== editingSpeaker?.meetingSpeakerId && segment.speaker &&
+            segment.speakerRevision !== undefined && inferredSpeakerName(segment.sourceSpeaker ?? segment.speaker)) {
+          moveOptions.set(segment.meetingSpeakerId, { speaker: segment.speaker, revision: segment.speakerRevision });
+        }
+      }
+    }
     return (
+      <>
+      {inferredName && !showScope ? (
+        <Button type="button" variant="secondary" size="sm" disabled={isSaving} className="mb-2"
+          onClick={() => void saveSpeaker({ speaker: inferredName, applyTo: "matching_speaker", linkAction: "preserve" })}>
+          Confirm {inferredName}
+        </Button>
+      ) : null}
+      {moveOptions.size ? (
+        <select aria-label="Move this turn to another speaker" className="mb-2 block max-w-full rounded-md border bg-background px-2 py-1 text-sm"
+          disabled={isSaving} value="" onChange={event => {
+            const id = event.target.value;
+            const target = moveOptions.get(id);
+            if (target) void saveSpeaker({ speaker: target.speaker, applyTo: "segment", linkAction: "preserve", moveTo: { id, revision: target.revision } });
+          }}>
+          <option value="" disabled>Move this turn</option>
+          {Array.from(moveOptions, ([id, option]) => <option value={id} key={id}>{option.speaker}</option>)}
+        </select>
+      ) : null}
       <SpeakerPersonEditor
         canPreview={previewClips.length > 0 && canSeekTranscript}
         initialName={editingName}
@@ -1070,6 +1102,7 @@ export function TranscriptViewer({
         serverError={hasError ? speakerError ?? "Speaker name could not be saved. Try again." : null}
         showScope={showScope}
       />
+      </>
     );
   }
 
@@ -1325,7 +1358,7 @@ export function TranscriptViewer({
                         />
                         <p
                           className="min-w-0 truncate text-sm"
-                          title={`${speaker.percent > 0 ? `${speaker.percent}%` : "<1%"} of the conversation`}
+                          title={hasUntimedSpeakerSuggestions ? undefined : `${speaker.percent > 0 ? `${speaker.percent}%` : "<1%"} of the conversation`}
                         >
                           {canOpenPeople ? (
                             <PersonLink
@@ -1337,9 +1370,9 @@ export function TranscriptViewer({
                               {speakerLabel}
                             </PersonLink>
                           ) : speakerLabel}{" "}
-                          <span className="text-muted-foreground tabular-nums">
+                          {!hasUntimedSpeakerSuggestions ? <span className="text-muted-foreground tabular-nums">
                             {speaker.percent > 0 ? `${speaker.percent}%` : "<1%"}
-                          </span>
+                          </span> : null}
                           <span className="sr-only">
                             <span>
                               {" "}

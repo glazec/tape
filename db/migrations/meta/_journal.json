@@ -575,6 +575,13 @@
       "when": 1796669610332,
       "tag": "0081_meeting_part_order",
       "breakpoints": true
+    },
+    {
+      "idx": 82,
+      "version": "7",
+      "when": 1796683225191,
+      "tag": "0082_manual_speaker_reassignment",
+      "breakpoints": true
     }
   ]
 }

@@ -16,6 +16,7 @@ export const speakerUpdateSchema = z.strictObject({
   participantEmail: z.email().max(254).optional(),
   preferredName: z.string().trim().min(1).max(80).optional(),
   rememberName: z.boolean().optional(),
+  moveTo: z.strictObject({ id: z.uuid(), revision: z.int().nonnegative() }).optional(),
 }).superRefine((value, ctx) => {
   if (value.linkAction && (!value.segmentId || value.expectedRevision === undefined))
     ctx.addIssue({ code: "custom", message: "A current speaker revision and segment are required" });
@@ -25,6 +26,10 @@ export const speakerUpdateSchema = z.strictObject({
     ctx.addIssue({ code: "custom", message: "Select a person" });
   if (value.personId && value.linkAction !== "link")
     ctx.addIssue({ code: "custom", message: "Choose the link action to select a person" });
+  if (value.moveTo && (value.applyTo !== "segment" || !value.meetingSpeakerId ||
+    value.expectedRevision === undefined || value.linkAction !== "preserve" ||
+    value.participantEmail || value.preferredName || value.rememberName))
+    ctx.addIssue({ code: "custom", message: "Select a current speaker group for this segment" });
 });
 export type SpeakerUpdateInput = z.infer<typeof speakerUpdateSchema>;
 export type SpeakerIdentitySegment = {
@@ -37,6 +42,13 @@ export type SpeakerUpdateResult = { updated: true; segments: SpeakerIdentitySegm
 export type SpeakerSuggestions = { people: Array<SpeakerPerson & { inMeeting: boolean }>; participants: Array<{name: string | null; email: string}> };
 
 export async function mutateSpeakerIdentity(meetingId: string, input: SpeakerUpdateInput): Promise<SpeakerUpdateResult> {
+  if (input.moveTo) {
+    const result = await db.execute(sql`select app_private.move_manual_speaker_segment(
+      ${meetingId}::uuid, ${input.segmentId}::uuid, ${input.meetingSpeakerId}::uuid, ${input.expectedRevision}::integer,
+      ${input.moveTo.id}::uuid, ${input.moveTo.revision}::integer
+    ) as result`);
+    return result.rows[0].result as SpeakerUpdateResult;
+  }
   // Legacy remembering cannot create or infer a durable person association.
   const payload = { ...input };
   if (!input.linkAction) delete payload.participantEmail;

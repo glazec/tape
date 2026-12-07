@@ -83,7 +83,7 @@ export function getTrustEligibleSegments(
     segment.personId ?? segment.participantEmail?.toLowerCase() ?? segment.meetingSpeakerId ?? segment.speaker;
   const attendees = new Set(segments.map(identity).filter(Boolean));
   if (Math.max(participantCount, attendees.size) > 5) return new Set<string>();
-  const placeholder = /^(unknown( speaker)?|guest|participant|(.+ · )?speaker[ _-]*[0-9]+|pc sound( [0-9]+)?)$/i;
+  const placeholder = /^(unknown( speaker)?|guest|participant|(.+ · )?speaker[ _-]*[0-9]+|speaker [a-z]( · ai inferred)?|pc sound( [0-9]+)?)$/i;
   const organization = /\b(ventures|capital|partners|team|inc\.?|llc|ltd\.?)$/i;
   const ownerIdentities = new Set(segments.filter(segment =>
     segment.participantEmail?.toLowerCase() === ownerEmail ||

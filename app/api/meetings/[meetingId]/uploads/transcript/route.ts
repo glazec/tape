@@ -14,6 +14,7 @@ import {
 import { getOrCreateWorkspaceForSessionUser } from "@/lib/workspace";
 
 export const runtime = "nodejs";
+export const maxDuration = 60;
 const MAX_MANUAL_TRANSCRIPT_BYTES = 10_000_000;
 
 export async function POST(

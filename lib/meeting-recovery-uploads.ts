@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { databaseSql } from "@/db/client";
 import { parseManualTranscriptText } from "@/lib/manual-transcript-parser";
+import { inferManualTranscriptSpeakers } from "@/lib/manual-transcript-speakers";
 import {
   assertCanManageMeeting,
   MeetingRecoveryUploadError,
@@ -48,17 +49,30 @@ export async function completeManualTranscriptUpload(input: {
 }) {
   await assertCanManageMeeting(input.workspace, input.meetingId);
 
-  const segments = parseManualTranscriptText(input.transcriptText);
+  const parsed = parseManualTranscriptText(input.transcriptText, "");
 
-  if (segments.length === 0) {
+  if (parsed.length === 0) {
     throw new MeetingRecoveryUploadError("Transcript text is empty");
   }
 
+  const suggestions = await inferManualTranscriptSpeakers(parsed).catch(() => {
+    console.warn("manual_transcript_speaker_inference_failed", { meetingId: input.meetingId });
+    return null;
+  });
+  const segments = suggestions ?? parsed;
   const now = new Date();
   const transcriptJobId = randomUUID();
-  const segmentRows = segments.map((segment) => ({
+  const inferredGroups = new Map<string, string>();
+  for (const segment of suggestions ?? []) {
+    if (!inferredGroups.has(segment.speaker)) inferredGroups.set(segment.speaker, randomUUID());
+  }
+  // Existing readers use UUID as the final tie breaker for a shared time cue.
+  const segmentIdPrefix = randomUUID().slice(0, 24);
+  const segmentRows = segments.map((segment, index) => ({
+    id: `${segmentIdPrefix}${index.toString(16).padStart(12, "0")}`,
     end_ms: segment.endMs ?? null,
-    speaker: segment.speaker,
+    meeting_speaker_id: inferredGroups.get(segment.speaker) ?? null,
+    speaker: segment.speaker || "Speaker 1",
     start_ms: segment.startMs,
     text: segment.text,
   }));
@@ -91,23 +105,35 @@ export async function completeManualTranscriptUpload(input: {
       delete from transcript_segments
       where meeting_id = ${input.meetingId}::uuid
     `,
+    ...(inferredGroups.size ? [txn`
+      insert into meeting_speakers (id, meeting_id, job_id, source_label, display_name)
+      select speaker.id, ${input.meetingId}::uuid, ${transcriptJobId}::uuid, speaker.label, speaker.label
+      from jsonb_to_recordset(${JSON.stringify(Array.from(inferredGroups, ([label, id]) => ({ id, label })))}::jsonb)
+        as speaker(id uuid, label text)
+    `] : []),
     txn`
       insert into transcript_segments (
+        id,
         meeting_id,
         job_id,
+        meeting_speaker_id,
         speaker,
         start_ms,
         end_ms,
         text
       )
       select
+        segment.id,
         ${input.meetingId}::uuid,
         ${transcriptJobId}::uuid,
+        segment.meeting_speaker_id,
         segment.speaker,
         segment.start_ms,
         segment.end_ms,
         segment.text
       from jsonb_to_recordset(${JSON.stringify(segmentRows)}::jsonb) as segment(
+        id uuid,
+        meeting_speaker_id uuid,
         speaker text,
         start_ms integer,
         end_ms integer,

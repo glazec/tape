@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { parseManualTranscriptText } from "@/lib/manual-transcript-parser";
+import { inferManualTranscriptSpeakers } from "@/lib/manual-transcript-speakers";
 
 const {
   insert,
   attachUploadedAudioBatch,
+  createOpenRouterChatCompletion,
   limit,
   set,
   syncMeetingParticipantAccessFromCalendar,
@@ -14,11 +16,12 @@ const {
 } = vi.hoisted(() => ({
   insert: vi.fn(),
   attachUploadedAudioBatch: vi.fn(),
+  createOpenRouterChatCompletion: vi.fn(),
   limit: vi.fn(),
   set: vi.fn(),
   syncMeetingParticipantAccessFromCalendar: vi.fn(),
   transaction: vi.fn(),
-  txn: vi.fn((strings: TemplateStringsArray) => strings),
+  txn: vi.fn((strings: TemplateStringsArray, ...values: unknown[]) => ({ strings, values })),
   where: vi.fn(),
 }));
 
@@ -33,6 +36,7 @@ vi.mock("@/db/client", () => ({
 }));
 
 vi.mock("@/lib/meeting-audio-batches", () => ({ attachUploadedAudioBatch }));
+vi.mock("@/lib/vendors/openrouter", () => ({ createOpenRouterChatCompletion }));
 
 vi.mock("@/lib/meeting-write-policy", () => ({
   getManageableMeetingCondition: vi.fn(() => "manageable"),
@@ -52,6 +56,37 @@ const workspace = {
   teamId: "team_123",
   userId: "user_123",
 };
+
+describe("inferManualTranscriptSpeakers", () => {
+  it("keeps text and sparse Spark anchors while assigning repeat speakers", async () => {
+    const parsed = parseManualTranscriptText([
+      "AI investment discussion",
+      "1:30 下午 - 1:43 下午 GMT-05:00",
+      "00:00 How do you invest? We prefer early rounds. It depends on",
+      "10:00 pricing. Cool. Want to compare notes?",
+      "由 [Spark +AI 会议记录](https://sparkmailapp.com/features/calendar-and-meeting-notes) 驱动",
+    ].join("\n"), "");
+    const complete = vi.fn().mockResolvedValue(JSON.stringify({ turns: [
+      { start: 0, speaker: 1 }, { start: 1, speaker: 2 }, { start: 3, speaker: 1 }, { start: 4, speaker: 2 },
+    ] }));
+    const inferred = await inferManualTranscriptSpeakers(parsed, complete);
+    expect(inferred?.map(({ speaker, startMs }) => [speaker, startMs])).toEqual([
+      ["Speaker A · AI inferred", 0], ["Speaker B · AI inferred", 0],
+      ["Speaker B · AI inferred", 600_000], ["Unknown speaker", 600_000], ["Speaker B · AI inferred", 600_000],
+    ]);
+    for (const cue of parsed) {
+      expect(inferred?.filter(row => row.startMs === cue.startMs).map(row => row.text).join("")).toBe(cue.text);
+    }
+    expect(parsed.at(-1)?.text).toBe("pricing. Cool. Want to compare notes?");
+  });
+
+  it("preserves explicit anonymous labels and rejects invalid model boundaries", async () => {
+    const complete = vi.fn().mockResolvedValue('{"turns":[{"start":1,"speaker":1}]}');
+    expect(await inferManualTranscriptSpeakers(parseManualTranscriptText("Speaker 1: Hi. Glad you came.", ""), complete)).toBeNull();
+    expect(complete).not.toHaveBeenCalled();
+    await expect(inferManualTranscriptSpeakers(parseManualTranscriptText("Hi. Glad you came.", ""), complete)).rejects.toThrow("Invalid speaker turn boundaries");
+  });
+});
 
 describe("parseManualTranscriptText", () => {
   it("defaults transcript text without speaker names to Speaker 1", () => {
@@ -303,6 +338,28 @@ describe("meeting recovery uploads", () => {
     );
     expect(txn.mock.calls[5]?.[0].join(" ")).toContain("status = 'ready'");
     expect(syncMeetingParticipantAccessFromCalendar).not.toHaveBeenCalled();
+  });
+
+  it("saves inferred groups and keeps the order of turns that share a timestamp", async () => {
+    limit.mockResolvedValue([{ id: "meeting_123" }]);
+    transaction.mockImplementation(async (buildQueries) => buildQueries(txn));
+    createOpenRouterChatCompletion.mockResolvedValueOnce('{"turns":[{"start":0,"speaker":1},{"start":1,"speaker":2}]}');
+    const { completeManualTranscriptUpload } = await import("@/lib/meeting-recovery-uploads");
+    const upload = { meetingId: "meeting_123", transcriptText: "What do you think? This looks good.", workspace };
+
+    await expect(completeManualTranscriptUpload(upload)).resolves.toMatchObject({ segmentCount: 2 });
+    const groups = JSON.parse(String(txn.mock.results[4].value.values.at(-1)));
+    const rows = JSON.parse(String(txn.mock.results[5].value.values.at(-1)));
+    expect(rows).toMatchObject([
+      { speaker: "Speaker A · AI inferred", meeting_speaker_id: groups[0].id, start_ms: 0, end_ms: null, text: "What do you think? " },
+      { speaker: "Speaker B · AI inferred", meeting_speaker_id: groups[1].id, start_ms: 0, end_ms: null, text: "This looks good." },
+    ]);
+    expect(rows.map((row: { id: string }) => row.id)).toEqual([rows[0].id, rows[1].id].sort());
+
+    createOpenRouterChatCompletion.mockRejectedValueOnce(new Error("provider unavailable"));
+    await expect(completeManualTranscriptUpload(upload)).resolves.toMatchObject({ segmentCount: 1 });
+    const fallback = JSON.parse(String(txn.mock.results.at(-2)?.value.values.at(-1)));
+    expect(fallback).toMatchObject([{ speaker: "Speaker 1", meeting_speaker_id: null, text: upload.transcriptText }]);
   });
 
   it("rejects recovery when the meeting is outside the write boundary", async () => {

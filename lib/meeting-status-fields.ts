@@ -9,7 +9,7 @@ export function speakerLabelCounts(meetingIds: SQL) {
   return sql<SpeakerLabelCounts>`(
     select json_build_object('total', coalesce(sum(${duration}), 0), 'unlabeled', coalesce(sum(${duration}) filter (
       where g.person_id is null and btrim(coalesce(g.display_name, g.source_label, ''))
-        ~* '^(|unknown( speaker)?|guest|participant|(.+ · )?speaker[ _-]*[0-9]+|pc sound( [0-9]+)?)$'
+        ~* '^(|unknown( speaker)?|guest|participant|(.+ · )?speaker[ _-]*[0-9]+|speaker [a-z] · ai inferred|pc sound( [0-9]+)?)$'
     ), 0))
     from meeting_speakers g
     join transcript_segments s on s.meeting_id = g.meeting_id and s.meeting_speaker_id = g.id

@@ -7,7 +7,7 @@ export type ManualTranscriptSegmentInput = {
 
 const timedCuePattern = /^((?:\d{2}:)?\d{2}:\d{2}[,.]\d{3})\s+-->\s+((?:\d{2}:)?\d{2}:\d{2}[,.]\d{3})(?:\s+.*)?$/;
 const sparkCuePattern = /^((?:\d{1,2}:)?\d{1,2}:\d{2})\s+(.+)$/;
-const sparkFooterPattern = /^由\s*Spark\s*\+AI\s*会议记录\s*驱动$/iu;
+const sparkFooterPattern = /^由\s*(?:Spark\s*\+AI\s*会议记录|\[Spark\s*\+AI\s*会议记录\]\(https:\/\/sparkmailapp\.com\/[^\s)]+\))\s*驱动$/iu;
 const sparkMeetingTimePattern = /^\d{1,2}:\d{2}\s*(?:上午|下午|AM|PM)\s*[-–—]\s*\d{1,2}:\d{2}\s*(?:上午|下午|AM|PM)\s+GMT[+-]\d{2}:\d{2}$/iu;
 const trailingSparkTimestampPattern = /\s*\[(?:\d{1,2}:)?\d{1,2}:\d{2}\]\s*$/;
 const markdownRulePattern = /^(?:-{3,}|\*{3,}|_{3,})$/;
@@ -22,6 +22,7 @@ const yamlFrontMatterLinePattern = /^(?:[a-z_][a-z0-9_-]*\s*:(?:\s|$)|\s+\S|-\s)
 
 export function parseManualTranscriptText(
   transcriptText: string,
+  unlabeledSpeaker = "Speaker 1",
 ): ManualTranscriptSegmentInput[] {
   const normalizedText = transcriptText
     .replace(/^\uFEFF/, "")
@@ -32,7 +33,7 @@ export function parseManualTranscriptText(
     .some((line) => timedCuePattern.test(line.trim()));
 
   if (!hasTimedCue && isSparkMeetingNote(normalizedText)) {
-    return parseSparkMeetingNote(normalizedText);
+    return parseSparkMeetingNote(normalizedText, unlabeledSpeaker);
   }
 
   const bodyText = hasTimedCue
@@ -68,7 +69,7 @@ export function parseManualTranscriptText(
       const cueText = (
         timingLineIndex >= 0 ? lines.slice(timingLineIndex + 1).join("\n") : chunk
       ).trim();
-      const { speaker, text } = parseSpeakerAndText(cueText);
+      const { speaker, text } = parseSpeakerAndText(cueText, unlabeledSpeaker);
 
       if (!text) {
         return null;
@@ -236,6 +237,7 @@ function isSparkMeetingNote(transcriptText: string) {
 
 function parseSparkMeetingNote(
   transcriptText: string,
+  unlabeledSpeaker: string,
 ): ManualTranscriptSegmentInput[] {
   const segments: ManualTranscriptSegmentInput[] = [];
   let currentCue: { startMs: number; text: string[] } | null = null;
@@ -249,7 +251,7 @@ function parseSparkMeetingNote(
       .join("\n")
       .replace(trailingSparkTimestampPattern, "")
       .trim();
-    const { speaker, text } = parseSpeakerAndText(cueText);
+    const { speaker, text } = parseSpeakerAndText(cueText, unlabeledSpeaker);
 
     if (text) {
       segments.push({ speaker, startMs: currentCue.startMs, text });
@@ -283,12 +285,14 @@ function parseSparkMeetingNote(
   return segments;
 }
 
-function parseSpeakerAndText(cueText: string) {
+function parseSpeakerAndText(cueText: string, unlabeledSpeaker: string) {
   const speakerMatch = cueText.match(/^([^:\n：]{1,80})[:：]\s+([\s\S]+)$/);
+  // A colon in an opening sentence is punctuation, not a speaker prefix.
+  const hasSpeaker = speakerMatch && !speakerNameRejectPattern.test(speakerMatch[1].trim());
 
   return {
-    speaker: speakerMatch?.[1]?.trim() || "Speaker 1",
-    text: (speakerMatch?.[2] ?? cueText).trim(),
+    speaker: hasSpeaker ? speakerMatch[1].trim() : unlabeledSpeaker,
+    text: (hasSpeaker ? speakerMatch[2] : cueText).trim(),
   };
 }
 

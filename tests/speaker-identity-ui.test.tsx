@@ -18,6 +18,29 @@ const resizeObserver = class { observe() {} unobserve() {} disconnect() {} };
 function pick(option: HTMLElement) { fireEvent.pointerDown(option, { pointerType: "mouse" }); fireEvent.click(option); }
 function patchBodies() { return vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "PATCH").map(([, init]) => JSON.parse(String(init?.body))); }
 
+it("confirms an inferred group and moves a single turn to another group", async () => {
+  const labelA = "Speaker A · AI inferred", labelB = "Speaker B · AI inferred";
+  const inferred = [
+    { ...segments[0], speaker: labelA, sourceSpeaker: labelA, personId: null, endMs: null },
+    { ...segments[1], speaker: labelB, sourceSpeaker: labelB, speakerRevision: 0, personId: null, endMs: null },
+  ];
+  vi.stubGlobal("ResizeObserver", resizeObserver);
+  vi.stubGlobal("fetch", vi.fn(async (_url, init) => {
+    if (init?.method !== "PATCH") return Response.json({ people: [], participants: [] });
+    return Response.json({ updated: true, segments: [{ ...inferred[0], speaker: "Speaker A", speakerRevision: 3 }] });
+  }));
+  render(<TranscriptViewer meetingId="meeting" segments={inferred} />);
+  fireEvent.click(screen.getByRole("button", { name: `Rename ${labelA} everywhere` }));
+  fireEvent.click(screen.getByRole("button", { name: "Confirm Speaker A" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Confirm Speaker A" })).toBeNull());
+  expect(patchBodies()[0]).toMatchObject({ speaker: "Speaker A", applyTo: "matching_speaker", expectedRevision: 2 });
+
+  fireEvent.click(screen.getByRole("button", { name: `Edit speaker ${labelB}` }));
+  fireEvent.change(screen.getByLabelText("Move this turn to another speaker"), { target: { value: "group-a" } });
+  await waitFor(() => expect(screen.queryByLabelText("Move this turn to another speaker")).toBeNull());
+  expect(patchBodies()[1]).toMatchObject({ segmentId: "b", applyTo: "segment", moveTo: { id: "group-a", revision: 3 } });
+});
+
 it("renames a linked person only through the explicit rename option, then reopens linked", async () => {
   vi.stubGlobal("ResizeObserver", resizeObserver);
   vi.stubGlobal("fetch", vi.fn(async (_url, init) => init?.method === "PATCH"
