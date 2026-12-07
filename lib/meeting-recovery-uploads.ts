@@ -62,16 +62,11 @@ export async function completeManualTranscriptUpload(input: {
   const segments = suggestions ?? parsed;
   const now = new Date();
   const transcriptJobId = randomUUID();
-  const inferredGroups = new Map<string, string>();
-  for (const segment of suggestions ?? []) {
-    if (!inferredGroups.has(segment.speaker)) inferredGroups.set(segment.speaker, randomUUID());
-  }
   // Existing readers use UUID as the final tie breaker for a shared time cue.
   const segmentIdPrefix = randomUUID().slice(0, 24);
   const segmentRows = segments.map((segment, index) => ({
     id: `${segmentIdPrefix}${index.toString(16).padStart(12, "0")}`,
     end_ms: segment.endMs ?? null,
-    meeting_speaker_id: inferredGroups.get(segment.speaker) ?? null,
     speaker: segment.speaker || "Speaker 1",
     start_ms: segment.startMs,
     text: segment.text,
@@ -105,18 +100,12 @@ export async function completeManualTranscriptUpload(input: {
       delete from transcript_segments
       where meeting_id = ${input.meetingId}::uuid
     `,
-    ...(inferredGroups.size ? [txn`
-      insert into meeting_speakers (id, meeting_id, job_id, source_label, display_name)
-      select speaker.id, ${input.meetingId}::uuid, ${transcriptJobId}::uuid, speaker.label, speaker.label
-      from jsonb_to_recordset(${JSON.stringify(Array.from(inferredGroups, ([label, id]) => ({ id, label })))}::jsonb)
-        as speaker(id uuid, label text)
-    `] : []),
+    // The transcript insert trigger groups exact labels under the authenticated role.
     txn`
       insert into transcript_segments (
         id,
         meeting_id,
         job_id,
-        meeting_speaker_id,
         speaker,
         start_ms,
         end_ms,
@@ -126,14 +115,12 @@ export async function completeManualTranscriptUpload(input: {
         segment.id,
         ${input.meetingId}::uuid,
         ${transcriptJobId}::uuid,
-        segment.meeting_speaker_id,
         segment.speaker,
         segment.start_ms,
         segment.end_ms,
         segment.text
       from jsonb_to_recordset(${JSON.stringify(segmentRows)}::jsonb) as segment(
         id uuid,
-        meeting_speaker_id uuid,
         speaker text,
         start_ms integer,
         end_ms integer,

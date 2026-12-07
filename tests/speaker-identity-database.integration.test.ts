@@ -156,19 +156,21 @@ describe.skipIf(!url)("speaker identity PostgreSQL", () => {
     expect(needsMoreSpeakerLabels([coverage])).toBe(false);
   });
 
-  it("confirms an inferred group and moves only the chosen turn under the authenticated role", async () => {
-    const meetingId = randomUUID(), jobId = randomUUID(), groupA = randomUUID(), groupB = randomUUID();
+  it("imports inferred groups, confirms a group and moves one turn under the authenticated role", async () => {
+    const meetingId = randomUUID(), jobId = randomUUID();
     await db.query("insert into meetings(id,team_id,owner_user_id,title,platform) values($1,$2,$3,'Manual upload','upload')", [meetingId, team, user]);
+    await db.query("SET LOCAL ROLE tape_authenticated");
+    await db.query("select set_config('request.jwt.claims',$1,true)", [JSON.stringify({ sub: user, app_team_id: team, app_context_trusted: true })]);
     await db.query("insert into transcript_jobs(id,meeting_id,status,provider) values($1,$2,'completed','manual')", [jobId, meetingId]);
     const labelA = "Speaker A · AI inferred", labelB = "Speaker B · AI inferred";
-    await db.query(`insert into meeting_speakers (id,meeting_id,job_id,source_label,display_name)
-      values ($3,$1,$2,$5,$5), ($4,$1,$2,$6,$6)`, [meetingId, jobId, groupA, groupB, labelA, labelB]);
-    const { rows: [first, second, third] } = await db.query(`insert into transcript_segments(meeting_id,job_id,meeting_speaker_id,speaker,start_ms,text)
-      values ($1,$2,$3,$5,0,'One'), ($1,$2,$3,$5,0,'Two'), ($1,$2,$4,$6,0,'Three') returning id`, [meetingId, jobId, groupA, groupB, labelA, labelB]);
+    const { rows: [first, second, third] } = await db.query(`insert into transcript_segments(meeting_id,job_id,speaker,start_ms,text)
+      values ($1,$2,$3,0,'One'), ($1,$2,$3,0,'Two'), ($1,$2,$4,0,'Three') returning id, meeting_speaker_id`, [meetingId, jobId, labelA, labelB]);
+    const groupA = first.meeting_speaker_id, groupB = third.meeting_speaker_id;
+    expect(groupA).toBe(second.meeting_speaker_id);
+    expect(groupA).not.toBe(groupB);
     const coverage = new PgDialect().sqlToQuery(sql`select ${speakerLabelCounts(sql`select ${meetingId}::uuid`)} as coverage`);
     expect((await db.query(coverage.sql, coverage.params)).rows[0].coverage).toEqual({ total: 3, unlabeled: 3 });
 
-    await db.query("SET LOCAL ROLE tape_authenticated");
     await db.query("select app_private.mutate_speaker($1,$2::jsonb)", [meetingId, JSON.stringify({
       segmentId: first.id, speaker: "Speaker A", expectedRevision: 0, linkAction: "preserve",
     })]);

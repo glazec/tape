@@ -348,18 +348,17 @@ describe("meeting recovery uploads", () => {
     const upload = { meetingId: "meeting_123", transcriptText: "What do you think? This looks good.", workspace };
 
     await expect(completeManualTranscriptUpload(upload)).resolves.toMatchObject({ segmentCount: 2 });
-    const groups = JSON.parse(String(txn.mock.results[4].value.values.at(-1)));
-    const rows = JSON.parse(String(txn.mock.results[5].value.values.at(-1)));
+    const rows = JSON.parse(String(txn.mock.results[4].value.values.at(-1)));
     expect(rows).toMatchObject([
-      { speaker: "Speaker A · AI inferred", meeting_speaker_id: groups[0].id, start_ms: 0, end_ms: null, text: "What do you think? " },
-      { speaker: "Speaker B · AI inferred", meeting_speaker_id: groups[1].id, start_ms: 0, end_ms: null, text: "This looks good." },
+      { speaker: "Speaker A · AI inferred", start_ms: 0, end_ms: null, text: "What do you think? " },
+      { speaker: "Speaker B · AI inferred", start_ms: 0, end_ms: null, text: "This looks good." },
     ]);
     expect(rows.map((row: { id: string }) => row.id)).toEqual([rows[0].id, rows[1].id].sort());
 
     createOpenRouterChatCompletion.mockRejectedValueOnce(new Error("provider unavailable"));
     await expect(completeManualTranscriptUpload(upload)).resolves.toMatchObject({ segmentCount: 1 });
     const fallback = JSON.parse(String(txn.mock.results.at(-2)?.value.values.at(-1)));
-    expect(fallback).toMatchObject([{ speaker: "Speaker 1", meeting_speaker_id: null, text: upload.transcriptText }]);
+    expect(fallback).toMatchObject([{ speaker: "Speaker 1", text: upload.transcriptText }]);
   });
 
   it("rejects recovery when the meeting is outside the write boundary", async () => {
