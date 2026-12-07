@@ -716,6 +716,7 @@ export const meetingParts = pgTable("meeting_parts", {
   meetingId: uuid("meeting_id").notNull().references(() => meetings.id, { onDelete: "cascade" }),
   sourceMeetingId: uuid("source_meeting_id").notNull().references(() => meetings.id, { onDelete: "cascade" }),
   kind: text("kind").notNull().default("merge"),
+  sortOrder: integer("sort_order"),
   continuationRecordingId: uuid("continuation_recording_id").references(() => recordings.id, { onDelete: "set null" }),
   dispatchState: text("dispatch_state"),
   ...timestamps,

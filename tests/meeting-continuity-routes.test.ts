@@ -5,6 +5,7 @@ const m = vi.hoisted(() => ({
   continue: vi.fn(),
   list: vi.fn(),
   merge: vi.fn(),
+  reorder: vi.fn(),
   undo: vi.fn(),
 }));
 vi.mock("@/lib/auth", () => ({ getCurrentUser: m.user }));
@@ -18,13 +19,19 @@ vi.mock("@/lib/meeting-composition", async () => ({
   ...(await import("@/lib/meeting-composition-error")),
   listMergeCandidates: m.list,
   mergeMeetings: m.merge,
+  reorderMeetingParts: m.reorder,
   unmergeMeeting: m.undo,
 }));
 vi.mock("@/lib/provider-credit", () => ({
   providerCreditErrorResponse: () => null,
 }));
 import { POST as continuePost } from "@/app/api/meetings/[meetingId]/continue/route";
-import { GET, POST, DELETE } from "@/app/api/meetings/[meetingId]/merge/route";
+import {
+  GET,
+  POST,
+  PATCH,
+  DELETE,
+} from "@/app/api/meetings/[meetingId]/merge/route";
 import { MeetingCompositionError } from "@/lib/meeting-composition-error";
 const meetingId = "10000000-0000-4000-8000-000000000001";
 const sourceMeetingId = "10000000-0000-4000-8000-000000000002";
@@ -114,9 +121,25 @@ describe("meeting continuity routes", () => {
       meetingId,
       "founder",
     );
-    expect((await POST(request({ sourceMeetingId }), context)).status).toBe(
-      200,
-    );
+    expect(
+      (
+        await POST(
+          request({
+            sourceMeetingId,
+            orderedMeetingIds: [sourceMeetingId, meetingId],
+          }),
+          context,
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await PATCH(
+          request({ orderedMeetingIds: [meetingId, sourceMeetingId] }, "PATCH"),
+          context,
+        )
+      ).status,
+    ).toBe(200);
     expect(
       (await DELETE(request({ sourceMeetingId }, "DELETE"), context)).status,
     ).toBe(200);
@@ -124,11 +147,24 @@ describe("meeting continuity routes", () => {
       { teamId: "team" },
       meetingId,
       sourceMeetingId,
+      [sourceMeetingId, meetingId],
+    );
+    expect(m.reorder).toHaveBeenCalledWith(
+      { teamId: "team" },
+      meetingId,
+      [meetingId, sourceMeetingId],
     );
     expect(m.undo).toHaveBeenCalledWith(
       { teamId: "team" },
       meetingId,
       sourceMeetingId,
     );
+  });
+  it("rejects invalid reorder payloads", async () => {
+    expect(
+      (await PATCH(request({ orderedMeetingIds: [meetingId] }, "PATCH"), context))
+        .status,
+    ).toBe(400);
+    expect(m.reorder).not.toHaveBeenCalled();
   });
 });

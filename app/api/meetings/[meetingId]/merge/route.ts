@@ -4,16 +4,24 @@ import { getOrCreateWorkspaceForSessionUser } from "@/lib/workspace";
 import {
   listMergeCandidates,
   mergeMeetings,
+  reorderMeetingParts,
   unmergeMeeting,
   MeetingCompositionError,
 } from "@/lib/meeting-composition";
 export const runtime = "nodejs";
 type Context = { params: Promise<{ meetingId: string }> };
-const bodySchema = z.strictObject({ sourceMeetingId: z.uuid() });
+const postBodySchema = z.strictObject({
+  sourceMeetingId: z.uuid(),
+  orderedMeetingIds: z.array(z.uuid()).min(2).max(21).optional(),
+});
+const patchBodySchema = z.strictObject({
+  orderedMeetingIds: z.array(z.uuid()).min(2).max(21),
+});
+const deleteBodySchema = z.strictObject({ sourceMeetingId: z.uuid() });
 async function handle(
   request: Request,
   context: Context,
-  operation: "GET" | "POST" | "DELETE",
+  operation: "GET" | "POST" | "PATCH" | "DELETE",
 ) {
   const user = await getCurrentUser();
   if (!user) return Response.json({ error: "Unauthorized" }, { status: 401 });
@@ -33,14 +41,37 @@ async function handle(
         ),
         { headers: { "Cache-Control": "private, no-store" } },
       );
-    const body = bodySchema.safeParse(await request.json().catch(() => null));
+    const rawBody = await request.json().catch(() => null);
+    if (operation === "POST") {
+      const body = postBodySchema.safeParse(rawBody);
+      if (!body.success)
+        return Response.json({ error: "Choose a meeting" }, { status: 400 });
+      await mergeMeetings(
+        workspace,
+        meetingId,
+        body.data.sourceMeetingId,
+        body.data.orderedMeetingIds,
+      );
+      return Response.json({ updated: true });
+    }
+    if (operation === "PATCH") {
+      const body = patchBodySchema.safeParse(rawBody);
+      if (!body.success)
+        return Response.json(
+          { error: "Choose a valid merge order." },
+          { status: 400 },
+        );
+      await reorderMeetingParts(
+        workspace,
+        meetingId,
+        body.data.orderedMeetingIds,
+      );
+      return Response.json({ updated: true });
+    }
+    const body = deleteBodySchema.safeParse(rawBody);
     if (!body.success)
       return Response.json({ error: "Choose a meeting" }, { status: 400 });
-    await (operation === "POST" ? mergeMeetings : unmergeMeeting)(
-      workspace,
-      meetingId,
-      body.data.sourceMeetingId,
-    );
+    await unmergeMeeting(workspace, meetingId, body.data.sourceMeetingId);
     return Response.json({ updated: true });
   } catch (error) {
     if (error instanceof MeetingCompositionError)
@@ -52,5 +83,7 @@ export const GET = (request: Request, context: Context) =>
   handle(request, context, "GET");
 export const POST = (request: Request, context: Context) =>
   handle(request, context, "POST");
+export const PATCH = (request: Request, context: Context) =>
+  handle(request, context, "PATCH");
 export const DELETE = (request: Request, context: Context) =>
   handle(request, context, "DELETE");

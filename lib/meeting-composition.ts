@@ -36,6 +36,45 @@ export async function requireManageableComposition(
   return meeting;
 }
 
+export function sortComposedParts<
+  T extends {
+    id: string;
+    startedAt?: Date | string | null;
+    createdAt?: Date | string | null;
+  },
+>(
+  primaryId: string,
+  parts: T[],
+  partOrders: ReadonlyMap<string, number | null | undefined>,
+): T[] {
+  const hasExplicitOrder = [...partOrders.values()].some(
+    (order) => order !== null && order !== undefined,
+  );
+  const getTimestamp = (part: T) => {
+    const raw = part.startedAt ?? part.createdAt;
+    if (raw instanceof Date) return raw.getTime();
+    if (typeof raw === "string") {
+      const parsed = Date.parse(raw);
+      return Number.isFinite(parsed) ? parsed : 0;
+    }
+    return 0;
+  };
+  return [...parts].sort((a, b) => {
+    if (hasExplicitOrder) {
+      const orderA =
+        a.id === primaryId
+          ? 0
+          : (partOrders.get(a.id) ?? Number.POSITIVE_INFINITY);
+      const orderB =
+        b.id === primaryId
+          ? 0
+          : (partOrders.get(b.id) ?? Number.POSITIVE_INFINITY);
+      if (orderA !== orderB) return orderA - orderB;
+    }
+    return getTimestamp(a) - getTimestamp(b) || a.id.localeCompare(b.id);
+  });
+}
+
 // Every read rechecks source access. Sharing the destination never grants access
 // to a source, even if the two audiences change after they have been merged.
 export async function listReadableMeetingSources(
@@ -50,6 +89,7 @@ export async function listReadableMeetingSources(
       createdAt: meetings.createdAt,
       status: meetings.status,
       kind: meetingParts.kind,
+      sortOrder: meetingParts.sortOrder,
       linkedAt: meetingParts.createdAt,
     })
     .from(meetingParts)
@@ -60,7 +100,12 @@ export async function listReadableMeetingSources(
         getReadableMeetingsCondition(workspace),
       ),
     )
-    .orderBy(asc(meetings.startedAt), asc(meetings.createdAt), asc(meetings.id))
+    .orderBy(
+      asc(meetingParts.sortOrder),
+      asc(meetings.startedAt),
+      asc(meetings.createdAt),
+      asc(meetings.id),
+    )
     .limit(20);
 }
 
@@ -110,16 +155,71 @@ export async function listMergeCandidates(
     )
     .limit(30);
   const sources = await listReadableMeetingSources(workspace, meetingId);
+  const partOrders = new Map(sources.map((source) => [source.id, source.sortOrder]));
+  const orderedParts = sortComposedParts(
+    target.id,
+    [
+      {
+        id: target.id,
+        title: target.title,
+        startedAt: target.startedAt ?? target.createdAt,
+        createdAt: target.createdAt,
+        status: target.status,
+        kind: "primary" as const,
+      },
+      ...sources.map((source) => ({
+        id: source.id,
+        title: source.title,
+        startedAt: source.startedAt ?? source.createdAt,
+        createdAt: source.createdAt,
+        status: source.status,
+        kind: source.kind,
+      })),
+    ],
+    partOrders,
+  );
   return {
     candidates,
-    merged: sources.filter((source) => source.kind === "merge"),
+    merged: orderedParts.filter((part) => part.kind === "merge"),
+    parts: orderedParts,
   };
+}
+
+function buildPartSortOrders(
+  meetingId: string,
+  orderedMeetingIds: string[],
+  allowedSourceIds: ReadonlySet<string>,
+  requiredIds: string[] = [meetingId],
+) {
+  const uniqueIds = new Set(orderedMeetingIds);
+  if (uniqueIds.size !== orderedMeetingIds.length) {
+    throw new MeetingCompositionError("Choose a valid merge order.", 400);
+  }
+  for (const requiredId of requiredIds) {
+    if (!uniqueIds.has(requiredId)) {
+      throw new MeetingCompositionError("Choose a valid merge order.", 400);
+    }
+  }
+  for (const id of orderedMeetingIds) {
+    if (id !== meetingId && !allowedSourceIds.has(id)) {
+      throw new MeetingCompositionError("Choose a valid merge order.", 400);
+    }
+  }
+  const primaryIndex = orderedMeetingIds.indexOf(meetingId);
+  const orders = new Map<string, number>();
+  orderedMeetingIds.forEach((id, index) => {
+    if (id !== meetingId) {
+      orders.set(id, index - primaryIndex);
+    }
+  });
+  return orders;
 }
 
 export async function mergeMeetings(
   workspace: WorkspaceContext,
   meetingId: string,
   sourceMeetingId: string,
+  orderedMeetingIds?: string[],
 ) {
   const target = await requireManageableComposition(workspace, meetingId);
   const [source] = await db
@@ -139,21 +239,101 @@ export async function mergeMeetings(
     .from(meetingParts)
     .where(eq(meetingParts.sourceMeetingId, sourceMeetingId))
     .limit(1);
-  if (existing?.meetingId === meetingId) return;
-  if (existing)
+  if (existing && existing.meetingId !== meetingId)
     throw new MeetingCompositionError(
       "This meeting is already part of another meeting.",
     );
-  try {
+
+  let sortOrders: Map<string, number> | null = null;
+  if (orderedMeetingIds) {
+    const currentParts = await db
+      .select({ sourceMeetingId: meetingParts.sourceMeetingId })
+      .from(meetingParts)
+      .where(eq(meetingParts.meetingId, meetingId));
+    const allowedSourceIds = new Set([
+      sourceMeetingId,
+      ...currentParts.map((part) => part.sourceMeetingId),
+    ]);
+    sortOrders = buildPartSortOrders(
+      meetingId,
+      orderedMeetingIds,
+      allowedSourceIds,
+      [meetingId, sourceMeetingId],
+    );
+  }
+
+  if (existing?.meetingId !== meetingId) {
+    try {
+      await db.insert(meetingParts).values({
+        meetingId,
+        sourceMeetingId,
+        kind: "merge",
+        sortOrder: sortOrders?.get(sourceMeetingId) ?? null,
+      });
+    } catch (error) {
+      if (isCompositionConflict(error))
+        throw new MeetingCompositionError(
+          "These meetings cannot be merged. Check their sharing and refresh.",
+        );
+      throw error;
+    }
+  }
+
+  if (sortOrders) {
+    const now = new Date();
+    for (const [partSourceId, sortOrder] of sortOrders.entries()) {
+      if (existing?.meetingId !== meetingId && partSourceId === sourceMeetingId) {
+        continue;
+      }
+      await db
+        .update(meetingParts)
+        .set({ sortOrder, updatedAt: now })
+        .where(
+          and(
+            eq(meetingParts.meetingId, meetingId),
+            eq(meetingParts.sourceMeetingId, partSourceId),
+          ),
+        );
+    }
+  }
+}
+
+export async function reorderMeetingParts(
+  workspace: WorkspaceContext,
+  meetingId: string,
+  orderedMeetingIds: string[],
+) {
+  await requireManageableComposition(workspace, meetingId);
+  const currentParts = await db
+    .select({ sourceMeetingId: meetingParts.sourceMeetingId })
+    .from(meetingParts)
+    .where(eq(meetingParts.meetingId, meetingId));
+  if (currentParts.length === 0) {
+    throw new MeetingCompositionError("No merged meetings to reorder.", 400);
+  }
+  const allowedSourceIds = new Set(
+    currentParts.map((part) => part.sourceMeetingId),
+  );
+  const sortOrders = buildPartSortOrders(
+    meetingId,
+    orderedMeetingIds,
+    allowedSourceIds,
+    [meetingId],
+  );
+  if (sortOrders.size === 0) {
+    throw new MeetingCompositionError("Choose a valid merge order.", 400);
+  }
+  const now = new Date();
+  for (const [partSourceId, sortOrder] of sortOrders.entries()) {
     await db
-      .insert(meetingParts)
-      .values({ meetingId, sourceMeetingId, kind: "merge" });
-  } catch (error) {
-    if (isCompositionConflict(error))
-      throw new MeetingCompositionError(
-        "These meetings cannot be merged. Check their sharing and refresh.",
+      .update(meetingParts)
+      .set({ sortOrder, updatedAt: now })
+      .where(
+        and(
+          eq(meetingParts.meetingId, meetingId),
+          eq(meetingParts.sourceMeetingId, partSourceId),
+        ),
       );
-    throw error;
   }
 }
 
@@ -209,14 +389,15 @@ export async function getMeetingCompositionForWorkspace(
       getMeetingTranscriptForWorkspace(workspace, source.id),
     ),
   );
+  const partOrders = new Map(sources.map((source) => [source.id, source.sortOrder]));
   return {
     primary,
     sources,
     parent: parent ?? null,
-    parts: [primary, ...parts.filter((part) => part !== null)].sort(
-      (a, b) =>
-        Date.parse(a.startedAt ?? "1970-01-01") -
-          Date.parse(b.startedAt ?? "1970-01-01") || a.id.localeCompare(b.id),
+    parts: sortComposedParts(
+      primary.id,
+      [primary, ...parts.filter((part) => part !== null)],
+      partOrders,
     ),
   };
 }
@@ -306,10 +487,11 @@ export async function getComposedMeetingForFollowup(
       getMeetingFollowupSourceForWorkspace(workspace, source.id),
     ),
   );
-  const parts = [primary, ...sourceParts.filter((part) => part !== null)].sort(
-    (a, b) =>
-      Date.parse(a.startedAt ?? "1970-01-01") -
-        Date.parse(b.startedAt ?? "1970-01-01") || a.id.localeCompare(b.id),
+  const partOrders = new Map(sources.map((source) => [source.id, source.sortOrder]));
+  const parts = sortComposedParts(
+    primary.id,
+    [primary, ...sourceParts.filter((part) => part !== null)],
+    partOrders,
   );
   return composeMeetingForFollowup({ primary, parts });
 }

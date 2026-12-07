@@ -1,5 +1,8 @@
 import { exportTranscriptSection, sanitizeFilename } from "@/lib/transcript-export";
-import { listReadableMeetingSources } from "@/lib/meeting-composition";
+import {
+  listReadableMeetingSources,
+  sortComposedParts,
+} from "@/lib/meeting-composition";
 import { currentVisualAssetCondition } from "@/lib/current-audio-asset";
 import { and, asc, eq, inArray, or } from "drizzle-orm";
 import { z } from "zod";
@@ -76,8 +79,12 @@ export async function GET(
   }
 
   const sources = await listReadableMeetingSources(workspace, meeting.id);
-  const exportParts = [meeting, ...sources].sort((a, b) =>
-    (a.startedAt ?? a.createdAt)?.getTime() - (b.startedAt ?? b.createdAt)?.getTime());
+  const partOrders = new Map(sources.map((source) => [source.id, source.sortOrder]));
+  const exportParts = sortComposedParts(
+    meeting.id,
+    [meeting, ...sources],
+    partOrders,
+  );
   if (format === "images") {
     return exportMeetingImages(meeting, exportParts.map(part => part.id));
   }

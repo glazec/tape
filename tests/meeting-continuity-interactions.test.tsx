@@ -159,7 +159,7 @@ describe("Continue recording", () => {
 });
 
 describe("Merge meetings", () => {
-  it("merges a meeting whose transcript is processing and provides undo", async () => {
+  it("requires confirming the order before merging, supports flipping order, and provides undo", async () => {
     const source = {
       id: "source",
       title: "Conversation part two",
@@ -168,10 +168,22 @@ describe("Merge meetings", () => {
     };
     vi.mocked(fetch)
       .mockResolvedValueOnce(
-        Response.json({ candidates: [source], merged: [] }),
+        Response.json({
+          candidates: [source],
+          merged: [],
+          parts: [
+            {
+              id: "destination",
+              title: "Product conversation",
+              startedAt: "2026-10-27T15:00:00Z",
+              status: "ready",
+              kind: "primary",
+            },
+          ],
+        }),
       )
-      .mockResolvedValueOnce(Response.json({ merged: true }))
-      .mockResolvedValueOnce(Response.json({ merged: false }));
+      .mockResolvedValueOnce(Response.json({ updated: true }))
+      .mockResolvedValueOnce(Response.json({ updated: true }));
     const onOpenChange = vi.fn();
     const props = {
       meetingId: "destination",
@@ -183,13 +195,21 @@ describe("Merge meetings", () => {
     const candidate = await screen.findByRole("radio");
     expect(screen.getByText(/Transcript processing/)).toBeTruthy();
     fireEvent.click(candidate);
+    fireEvent.click(screen.getByRole("button", { name: "Review order" }));
+    expect(screen.getByText("Confirm merge order")).toBeTruthy();
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Flip order" }));
     fireEvent.click(screen.getByRole("button", { name: "Merge meetings" }));
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
     expect(fetch).toHaveBeenCalledWith(
       "/api/meetings/destination/merge",
       expect.objectContaining({
         method: "POST",
-        body: JSON.stringify({ sourceMeetingId: "source" }),
+        body: JSON.stringify({
+          sourceMeetingId: "source",
+          orderedMeetingIds: ["source", "destination"],
+        }),
       }),
     );
     view.rerender(<MeetingMergeDialog {...props} open={false} />);
@@ -236,11 +256,72 @@ describe("Merge meetings", () => {
       />,
     );
     fireEvent.click(await screen.findByRole("radio"));
+    fireEvent.click(screen.getByRole("button", { name: "Review order" }));
     fireEvent.click(screen.getByRole("button", { name: "Merge meetings" }));
     expect((await screen.findByRole("alert")).textContent).toContain(
       "Meeting sharing changed",
     );
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(screen.getByRole("radio")).toHaveProperty("checked", true);
     expect(onOpenChange).not.toHaveBeenCalled();
+  });
+
+  it("allows reordering already merged recordings", async () => {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(
+        Response.json({
+          candidates: [],
+          merged: [
+            {
+              id: "source",
+              title: "Introduction",
+              startedAt: "2026-10-27T15:00:00Z",
+              status: "ready",
+              kind: "merge",
+            },
+          ],
+          parts: [
+            {
+              id: "destination",
+              title: "Main call",
+              startedAt: "2026-10-27T15:00:00Z",
+              status: "ready",
+              kind: "primary",
+            },
+            {
+              id: "source",
+              title: "Introduction",
+              startedAt: "2026-10-27T15:00:00Z",
+              status: "ready",
+              kind: "merge",
+            },
+          ],
+        }),
+      )
+      .mockResolvedValueOnce(Response.json({ updated: true }));
+    const onOpenChange = vi.fn();
+    render(
+      <MeetingMergeDialog
+        meetingId="destination"
+        title="Main call"
+        open
+        onOpenChange={onOpenChange}
+        finalFocus={createRef<HTMLElement>()}
+      />,
+    );
+    await screen.findByText("Merged recordings (1)");
+    fireEvent.click(screen.getByRole("button", { name: "Reorder recordings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Flip order" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save order" }));
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(fetch).toHaveBeenLastCalledWith(
+      "/api/meetings/destination/merge",
+      expect.objectContaining({
+        method: "PATCH",
+        body: JSON.stringify({
+          orderedMeetingIds: ["source", "destination"],
+        }),
+      }),
+    );
   });
 });

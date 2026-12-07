@@ -1,0 +1,1 @@
+ALTER TABLE "meeting_parts" ADD COLUMN "sort_order" integer;

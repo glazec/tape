@@ -49,6 +49,14 @@ export async function getNoteTranscript(meetingId: string): Promise<{ segments: 
       ),
     )
     .orderBy(
+      sql`case
+        when exists (select 1 from meeting_parts where meeting_id = ${meetingId} and sort_order is not null) then
+          case
+            when ${transcriptSegments.meetingId} = ${meetingId} then 0
+            else coalesce((select sort_order from meeting_parts where meeting_id = ${meetingId} and source_meeting_id = ${transcriptSegments.meetingId}), 2147483647)
+          end
+        else 0
+      end`,
       sql`(select coalesce(started_at, created_at) from meetings where id=${transcriptSegments.meetingId})`,
       asc(transcriptSegments.startMs),
       asc(transcriptSegments.endMs),
