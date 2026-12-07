@@ -10,6 +10,20 @@ function meeting(id: string): MeetingListItem {
   return { id, title: id, platform: "zoom", status: "ready", startedAt: "2026-09-20T12:00:00Z" };
 }
 
+it("renders one Today heading before Tomorrow in Smart order", () => {
+  const now = new Date(2026, 11, 7, 13);
+  render(<MeetingList renderedAtMs={now.getTime()} meetings={[
+    { ...meeting("Afternoon"), startedAt: new Date(2026, 11, 7, 14).toISOString() },
+    { ...meeting("Dinner"), startedAt: new Date(2026, 11, 8, 18).toISOString() },
+    { ...meeting("Morning"), startedAt: new Date(2026, 11, 7, 11).toISOString() },
+  ]} />);
+
+  expect(screen.getAllByRole("row", { name: /^(Today|Tomorrow)$/ }).map((row) => row.textContent))
+    .toEqual(["Today", "Tomorrow"]);
+  expect(screen.getAllByRole("link").map((link) => link.textContent))
+    .toEqual(["Afternoon", "Morning", "Dinner"]);
+});
+
 it("shows four meetings per folder including the parent and loads four more only in that folder", () => {
   render(<MeetingList meetings={[
     { ...meeting("Alpha"), relatedMeetings: Array.from({ length: 10 }, (_, i) => meeting(`Alpha ${i + 1}`)) },

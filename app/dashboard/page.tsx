@@ -37,6 +37,7 @@ import { requireCurrentUser } from "@/lib/auth-guards";
 import { getCalendarConnectionSummaryForWorkspace } from "@/lib/calendar-connection-queries";
 import { getCachedDashboardSummaryForWorkspace } from "@/lib/dashboard-summary-cache";
 import type { CachedDashboardSummary } from "@/lib/dashboard-summary-cache-shared";
+import { MEETING_LIBRARY_TIME_ZONE_COOKIE } from "@/lib/meeting-library-days";
 import {
   defaultMeetingLibraryViewConfig,
   meetingLibrarySearchScopeLabels,
@@ -529,19 +530,25 @@ async function DashboardMeetingLibrary({
     shouldUseSavedMeetingLibraryView(searchParams) && savedViewConfig
       ? savedViewConfig
       : requestedViewConfig;
+  const timeZone = activeViewConfig.sort === "smart"
+    ? (await cookies()).get(MEETING_LIBRARY_TIME_ZONE_COOKIE)?.value
+    : undefined;
+  const now = new Date();
   const { page: meetingLibraryPage, loadDetails } = await prepareMeetingLibraryPage(
     workspace,
     {
       historyMonths,
+      now,
       page: currentPage,
       query: activeViewConfig.query ?? undefined,
       relatedHistoryMonths,
       searchScope: activeViewConfig.searchScope,
       sort: activeViewConfig.sort,
       status: activeViewConfig.status,
+      timeZone,
     },
   );
-  const renderedAtMs = new Date().getTime();
+  const renderedAtMs = now.getTime();
   const rowsFallback = <MeetingLibraryRowsScaffold rowCount={meetingLibraryPage.meetings.length} />;
 
   return (
@@ -634,6 +641,7 @@ async function DashboardMeetingLibrary({
                 />
               }
               sort={activeViewConfig.sort}
+              dayOrderTimeZone={timeZone ?? "UTC"}
               sortLinks={getMeetingLibrarySortLinks({
                 activeViewConfig,
                 historyMonths: meetingLibraryPage.historyMonths,

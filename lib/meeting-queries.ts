@@ -63,6 +63,7 @@ import {
   type TranscriptJobStatus,
 } from "@/lib/meeting-display-status";
 import { isRecentFailedMeetingBotRecoveryEligible } from "@/lib/meeting-bot-recovery-policy";
+import { orderMeetingLibraryDays } from "@/lib/meeting-library-days";
 import {
   parseMeetingLibrarySearchScope,
   parseMeetingLibrarySort,
@@ -267,6 +268,7 @@ export type MeetingLibraryPageOptions = {
   searchScope?: MeetingLibrarySearchScope;
   sort?: MeetingLibrarySort;
   status?: MeetingLibraryStatusFilter;
+  timeZone?: string;
 };
 
 type MeetingLibraryBaseDetails = {
@@ -482,6 +484,7 @@ export async function prepareMeetingLibraryPage(
       : EMPTY_MEETING_RELATION_OVERRIDES);
   const page = buildMeetingLibraryPage(itemsForPaging, {
     ...options,
+    now,
     relationOverrides,
   });
   return { page, loadDetails };
@@ -642,12 +645,15 @@ export function buildMeetingLibraryPage(
         )
         .sort(compareMeetings)
     : sortedMeetings;
+  const orderedMeetings = sort === "smart"
+    ? orderMeetingLibraryDays(visibleMeetings, now, options.timeZone ?? "UTC")
+    : visibleMeetings;
   const page = normalizePage(options.page);
   const pageSize = normalizePageSize(options.pageSize);
   const start = (page - 1) * pageSize;
 
   return {
-    meetings: visibleMeetings.slice(start, start + pageSize).map((meeting) => {
+    meetings: orderedMeetings.slice(start, start + pageSize).map((meeting) => {
       const related = mergeRelatedMeetings(meeting.relatedMeetings, meeting.olderRelatedMeetings ?? []);
       return {
         ...meeting,
@@ -657,7 +663,7 @@ export function buildMeetingLibraryPage(
     }),
     page,
     pageSize,
-    hasNextPage: start + pageSize < visibleMeetings.length,
+    hasNextPage: start + pageSize < orderedMeetings.length,
     hasPreviousPage: page > 1,
     hasOlderMeetings,
     historyMonths,

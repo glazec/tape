@@ -418,6 +418,7 @@ describe("DashboardPage", () => {
 
     expect(listMeetingLibraryPageForWorkspace).toHaveBeenCalledWith(workspace, {
       historyMonths: 12,
+      now: expect.any(Date),
       page: 2,
       query: "founder",
       relatedHistoryMonths: 18,
@@ -534,6 +535,7 @@ describe("DashboardPage", () => {
 
     expect(listMeetingLibraryPageForWorkspace).toHaveBeenCalledWith(workspace, {
       historyMonths: 6,
+      now: expect.any(Date),
       page: 1,
       query: "alice",
       relatedHistoryMonths: 2,

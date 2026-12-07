@@ -45,6 +45,7 @@ import {
   type TranscriptJobStatus,
 } from "@/lib/meeting-display-status";
 import { LocalDateTime } from "@/components/local-date-time";
+import { MEETING_LIBRARY_TIME_ZONE_COOKIE, orderMeetingLibraryDays } from "@/lib/meeting-library-days";
 import type { MeetingLibrarySort } from "@/lib/meeting-library-view-options";
 import { cn } from "@/lib/utils";
 
@@ -84,6 +85,7 @@ export type MeetingListItem = MeetingListBaseItem & {
 export type MeetingListRelatedItem = MeetingListBaseItem;
 
 type MeetingListProps = {
+  dayOrderTimeZone?: string;
   emptyMessage?: string;
   meetings: MeetingListItem[];
   renderedAtMs?: number;
@@ -135,6 +137,7 @@ export function MeetingLibraryResults({
 }
 
 export function MeetingList({
+  dayOrderTimeZone,
   emptyMessage = "No meetings found",
   meetings,
   renderedAtMs,
@@ -146,7 +149,35 @@ export function MeetingList({
   const [expandedMeetingIds, setExpandedMeetingIds] = useState<Set<string>>(
     () => new Set(),
   );
-  const dayLabels = useDayGroupLabels(meetings, sort);
+  const router = useRouter();
+  const isClient = useSyncExternalStore(subscribeToNothing, () => true, () => false);
+  const [mountedAt] = useState(() => new Date());
+  const now = renderedAtMs === undefined ? mountedAt : new Date(renderedAtMs);
+  const orderedMeetings = isClient && sort === "smart"
+    ? orderMeetingLibraryDays(meetings, now)
+    : meetings;
+  const dayLabels = isClient && groupableSorts.has(sort)
+    ? getDayGroupLabels(orderedMeetings, now)
+    : null;
+
+  const requestedTimeZone = useRef<string | null>(null);
+  useEffect(() => {
+    if (sort !== "smart" || dayOrderTimeZone === undefined) return;
+    const localTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (localTimeZone === dayOrderTimeZone) {
+      requestedTimeZone.current = null;
+      return;
+    }
+    if (requestedTimeZone.current === localTimeZone) return;
+    requestedTimeZone.current = localTimeZone;
+
+    const cookie = `${MEETING_LIBRARY_TIME_ZONE_COOKIE}=${localTimeZone}`;
+    const hasTimeZoneCookie = () => document.cookie.split("; ").includes(cookie);
+    if (!hasTimeZoneCookie()) {
+      document.cookie = `${cookie}; Path=/dashboard; Max-Age=31536000; SameSite=Lax`;
+    }
+    if (hasTimeZoneCookie()) router.refresh();
+  }, [dayOrderTimeZone, router, sort]);
 
   const [visibleRelatedCounts, setVisibleRelatedCounts] = useState<Record<string, number>>({});
 
@@ -204,7 +235,7 @@ export function MeetingList({
               </TableCell>
             </TableRow>
           ) : (
-            meetings.map((meeting, index) => {
+            orderedMeetings.map((meeting, index) => {
               const recentMeetings = meeting.relatedMeetings ?? [];
               const relatedMeetings = [...recentMeetings, ...(meeting.olderRelatedMeetings ?? [])];
               const visibleCount = visibleRelatedCounts[meeting.id] ?? Math.min(3, recentMeetings.length);
@@ -960,22 +991,7 @@ const groupableSorts = new Set<MeetingLibrarySort>(["smart", "time_desc", "time_
  * Today and Tomorrow. Computed only in the browser, because day boundaries
  * depend on the viewer's timezone.
  */
-function useDayGroupLabels(
-  meetings: MeetingListItem[],
-  sort: MeetingLibrarySort,
-) {
-  const isClient = useSyncExternalStore(
-    subscribeToNothing,
-    () => true,
-    () => false,
-  );
-
-  if (!isClient || !groupableSorts.has(sort)) {
-    return null;
-  }
-
-  const now = new Date();
-  // Every group is a real day, so upcoming rows say when they happen.
+function getDayGroupLabels(meetings: MeetingListItem[], now: Date) {
   const labels = meetings.map((meeting) =>
     formatDayLabel(new Date(meeting.startedAt), now),
   );

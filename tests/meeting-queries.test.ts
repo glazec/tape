@@ -1928,6 +1928,28 @@ describe("buildMeetingLibraryPage", () => {
     },
   );
 
+  it("keeps today's meetings together before tomorrow in the viewer's timezone", async () => {
+    const { buildMeetingLibraryPage } = await import("@/lib/meeting-queries");
+    const meetings = [
+      libraryMeeting({ id: "earlier", title: "Morning call", platform: "zoom", startedAt: "2026-12-07T16:45:00Z" }),
+      { ...libraryMeeting({ id: "video", title: "Video call", platform: "zoom", startedAt: "2026-12-08T01:00:00Z" }), status: "scheduled" as const, hasRecallBot: true },
+      libraryMeeting({ id: "in-person", title: "Local introduction", platform: "in_person", startedAt: "2026-12-07T18:00:00Z", status: "scheduled" }),
+      libraryMeeting({ id: "tomorrow", title: "Local dinner", platform: "in_person", startedAt: "2026-12-08T23:30:00Z", status: "scheduled" }),
+      libraryMeeting({ id: "yesterday", title: "Earlier recording", platform: "zoom", startedAt: "2026-12-07T03:00:00Z", status: "processing" }),
+    ];
+    const options = {
+      now: new Date("2026-12-07T17:58:00Z"),
+      timeZone: "America/New_York",
+      pageSize: 3,
+    };
+
+    const today = buildMeetingLibraryPage(meetings, options);
+    expect(today.meetings.map((meeting) => meeting.id)).toEqual(["video", "in-person", "earlier"]);
+    expect(today.hasNextPage).toBe(true);
+    const nextPage = buildMeetingLibraryPage(meetings, { ...options, page: 2 });
+    expect(nextPage.meetings.map((meeting) => meeting.id)).toEqual(["tomorrow", "yesterday"]);
+  });
+
   it("hides cancelled meetings from the library", async () => {
     const { buildMeetingLibraryPage } = await import("@/lib/meeting-queries");
 
@@ -2205,10 +2227,10 @@ describe("buildMeetingLibraryPage", () => {
     );
 
     expect(page.meetings.map((meeting) => meeting.title)).toEqual([
-      "David <> YP",
       "Weekly working report",
+      "David <> YP",
     ]);
-    expect(page.meetings[0]).toMatchObject({
+    expect(page.meetings[1]).toMatchObject({
       id: "22222222-2222-4222-8222-222222222222",
       status: "scheduled",
       relatedMeetings: [
