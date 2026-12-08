@@ -19,6 +19,12 @@ const completeMeetingAudioUpload = vi.fn();
 const completeManualTranscriptUpload = vi.fn();
 const revalidatePath = vi.fn();
 const send = vi.fn();
+const after = vi.fn<(task: () => Promise<void>) => void>();
+
+vi.mock("next/server", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("next/server")>()),
+  after,
+}));
 
 vi.mock("@/lib/auth", () => ({
   getCurrentUser,
@@ -123,6 +129,7 @@ describe("meeting recovery upload routes", () => {
   });
 
   afterEach(() => {
+    after.mockClear();
     completeManualTranscriptUpload.mockReset();
     completeMeetingAudioUpload.mockReset();
     assertCanManageMeeting.mockReset();
@@ -416,7 +423,7 @@ describe("meeting recovery upload routes", () => {
     expect(completeMeetingAudioUpload).not.toHaveBeenCalled();
   });
 
-  it("accepts transcript text without speaker names for the existing meeting", async () => {
+  it("returns ready before running background speaker inference", async () => {
     getCurrentUser.mockResolvedValue({
       id: "user_123",
       email: "user@example.com",
@@ -427,7 +434,9 @@ describe("meeting recovery upload routes", () => {
       teamId: "team_123",
       domain: "example.com",
     });
+    const inferSpeakers = vi.fn().mockResolvedValue(true);
     completeManualTranscriptUpload.mockResolvedValue({
+      inferSpeakers,
       meetingId: "meeting_123",
       segmentCount: 1,
       transcriptJobId: "job_123",
@@ -454,5 +463,10 @@ describe("meeting recovery upload routes", () => {
     });
     expect(revalidatePath).toHaveBeenCalledWith("/dashboard");
     expect(revalidatePath).toHaveBeenCalledWith("/meetings/meeting_123");
+    expect(inferSpeakers).not.toHaveBeenCalled();
+    expect(after).toHaveBeenCalledOnce();
+    await after.mock.calls[0][0]();
+    expect(inferSpeakers).toHaveBeenCalledOnce();
+    expect(revalidatePath).toHaveBeenCalledTimes(3);
   });
 });

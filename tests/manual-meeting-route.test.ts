@@ -57,7 +57,7 @@ describe("POST /api/meetings/manual", () => {
     expect(insert).not.toHaveBeenCalled();
   });
 
-  it("creates a manageable manual meeting", async () => {
+  it.each([undefined, "2026-11-20T15:30:00.000Z"])("creates a manageable manual meeting with optional start %s", async (startedAt) => {
     const user = { email: "member@iosg.vc", id: "auth_user_123" };
     const workspace = { teamId: "team_123", userId: "user_123" };
     getCurrentUser.mockResolvedValue(user);
@@ -67,7 +67,7 @@ describe("POST /api/meetings/manual", () => {
     insert.mockReturnValue({ values });
     const { POST } = await import("@/app/api/meetings/manual/route");
 
-    const response = await POST(request({ title: " Phone interview " }));
+    const response = await POST(request({ title: " Phone interview ", startedAt }));
 
     expect(response.status).toBe(201);
     expect(await response.json()).toEqual({ meetingId: "meeting_123" });
@@ -76,6 +76,7 @@ describe("POST /api/meetings/manual", () => {
       expect.objectContaining({
         ownerUserId: "user_123",
         platform: "in_person",
+        startedAt: startedAt ? new Date(startedAt) : expect.any(Date),
         status: "scheduled",
         teamId: "team_123",
         title: "Phone interview",
@@ -88,11 +89,11 @@ describe("POST /api/meetings/manual", () => {
     expect(revalidatePath).toHaveBeenCalledWith("/dashboard");
   });
 
-  it("rejects invalid meeting details", async () => {
+  it.each([{ title: "x".repeat(101) }, { startedAt: "2026-02-30T15:30:00.000Z" }])("rejects invalid meeting details", async (details) => {
     getCurrentUser.mockResolvedValue({ id: "auth_user_123" });
     const { POST } = await import("@/app/api/meetings/manual/route");
 
-    const response = await POST(request({ title: "x".repeat(101) }));
+    const response = await POST(request(details));
 
     expect(response.status).toBe(400);
     expect(insert).not.toHaveBeenCalled();

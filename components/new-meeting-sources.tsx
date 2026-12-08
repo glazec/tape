@@ -2,15 +2,20 @@
 
 import { ChangeEvent, FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Bot, FileText, Mic, UploadCloud } from "lucide-react";
+import { Bot, CalendarDays, FileText, Mic, UploadCloud } from "lucide-react";
+import { format } from "date-fns";
 
 import { MeetingLinkForm } from "@/components/meeting-link-form";
 import { UploadDropzone } from "@/components/upload-dropzone";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Calendar } from "@/components/ui/calendar";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { organizationHeaders } from "@/lib/organization-request";
+import { localTimeToIso } from "@/lib/recording-file-time";
 import {
   transcriptUploadAccept,
   transcriptUploadFormatsLabel,
@@ -136,6 +141,10 @@ function NewTranscriptForm({ teamId }: { teamId?: string }) {
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [title, setTitle] = useState("");
+  const [useMeetingDate, setUseMeetingDate] = useState(false);
+  const [meetingDate, setMeetingDate] = useState<Date>();
+  const [calendarOpen, setCalendarOpen] = useState(false);
+  const [startTime, setStartTime] = useState("");
   const [transcriptText, setTranscriptText] = useState("");
   const [transcriptFile, setTranscriptFile] = useState<File | null>(null);
   const [state, setState] = useState<"idle" | "saving" | "error">("idle");
@@ -161,10 +170,25 @@ function NewTranscriptForm({ teamId }: { teamId?: string }) {
       return;
     }
 
+    if (useMeetingDate && !meetingDate) {
+      setState("error");
+      setError("Choose a meeting date.");
+      return;
+    }
+
+    const date = useMeetingDate && meetingDate
+      ? localTimeToIso(`${format(meetingDate, "yyyy-MM-dd")}T${startTime || "12:00"}`, Intl.DateTimeFormat().resolvedOptions().timeZone)
+      : {};
+    if (date.error) {
+      setState("error");
+      setError("Choose a valid meeting date and time in your local time zone.");
+      return;
+    }
+
     setState("saving");
 
     try {
-      const meetingId = await createManualMeeting(title || "Transcript upload", teamId);
+      const meetingId = await createManualMeeting(title || "Transcript upload", teamId, date.iso);
       const formData = new FormData();
       if (transcriptText.trim()) {
         formData.set("transcriptText", transcriptText.trim());
@@ -212,6 +236,54 @@ function NewTranscriptForm({ teamId }: { teamId?: string }) {
               placeholder="Meeting title"
               value={title}
             />
+          </div>
+          <div>
+            <Label className="min-h-11 gap-3" htmlFor="new-transcript-use-date">
+              <Checkbox
+                checked={useMeetingDate}
+                disabled={state === "saving"}
+                id="new-transcript-use-date"
+                onCheckedChange={setUseMeetingDate}
+              />
+              Set meeting date
+            </Label>
+            {useMeetingDate ? (
+              <div className="flex flex-wrap items-end gap-3">
+                <Popover open={calendarOpen} onOpenChange={setCalendarOpen}>
+                  <PopoverTrigger
+                    disabled={state === "saving"}
+                    render={<Button className="min-h-11" variant="outline" />}
+                  >
+                    <CalendarDays data-icon="inline-start" />
+                    {meetingDate ? format(meetingDate, "PP") : "Choose meeting date"}
+                  </PopoverTrigger>
+                  <PopoverContent align="start" aria-label="Meeting calendar" className="w-auto p-0">
+                    <Calendar
+                      autoFocus
+                      captionLayout="dropdown"
+                      defaultMonth={meetingDate}
+                      mode="single"
+                      onSelect={(day) => {
+                        setMeetingDate(day);
+                        setCalendarOpen(false);
+                      }}
+                      selected={meetingDate}
+                    />
+                  </PopoverContent>
+                </Popover>
+                <div className="space-y-2">
+                  <Label htmlFor="new-transcript-start">Time (optional)</Label>
+                  <Input
+                    className="min-h-11"
+                    disabled={state === "saving"}
+                    id="new-transcript-start"
+                    onChange={(event) => setStartTime(event.currentTarget.value)}
+                    type="time"
+                    value={startTime}
+                  />
+                </div>
+              </div>
+            ) : null}
           </div>
           <div className="space-y-2">
             <Label htmlFor="new-transcript-text">Transcript text</Label>
@@ -302,9 +374,9 @@ function PhoneRecordingForm({ teamId }: { teamId?: string }) {
   );
 }
 
-async function createManualMeeting(title: string, teamId?: string) {
+async function createManualMeeting(title: string, teamId?: string, startedAt?: string) {
   const response = await fetch("/api/meetings/manual", {
-    body: JSON.stringify({ title }),
+    body: JSON.stringify({ title, startedAt }),
     headers: { "content-type": "application/json", ...organizationHeaders(teamId) },
     method: "POST",
   });

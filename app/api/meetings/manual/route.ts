@@ -15,6 +15,7 @@ import {
 export const runtime = "nodejs";
 
 const requestSchema = z.strictObject({
+  startedAt: z.iso.datetime().optional(),
   title: z.string().trim().max(100).optional(),
 });
 
@@ -34,13 +35,12 @@ export async function POST(request: Request) {
   try {
     const workspace = await getOrCreateWorkspaceForSessionUser(user);
     await assertCanCreateMeetings(workspace);
-    const now = new Date();
     const [meeting] = await db
       .insert(meetings)
       .values({
         ownerUserId: workspace.userId,
         platform: "in_person",
-        startedAt: now,
+        startedAt: parsed.data.startedAt ? new Date(parsed.data.startedAt) : new Date(),
         status: "scheduled",
         teamId: workspace.teamId,
         title: parsed.data.title || "Manual meeting",

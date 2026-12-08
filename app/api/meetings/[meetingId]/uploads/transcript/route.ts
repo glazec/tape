@@ -1,4 +1,5 @@
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
 
 import { getCurrentUser } from "@/lib/auth";
 import {
@@ -62,6 +63,13 @@ export async function POST(
       transcriptText,
       workspace,
     });
+
+    if (result.inferSpeakers) {
+      const inferSpeakers = result.inferSpeakers;
+      after(async () => {
+        if (await inferSpeakers()) revalidatePath(`/meetings/${meetingId}`);
+      });
+    }
 
     revalidatePath("/dashboard");
     revalidatePath(`/meetings/${meetingId}`);

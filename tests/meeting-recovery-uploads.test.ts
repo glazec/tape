@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { randomUUID } from "node:crypto";
+import { Client } from "pg";
 
 import { parseManualTranscriptText } from "@/lib/manual-transcript-parser";
 import { inferManualTranscriptSpeakers } from "@/lib/manual-transcript-speakers";
@@ -340,26 +342,118 @@ describe("meeting recovery uploads", () => {
     expect(syncMeetingParticipantAccessFromCalendar).not.toHaveBeenCalled();
   });
 
-  it("saves inferred groups and keeps the order of turns that share a timestamp", async () => {
+  it("saves the original before inferring speaker groups in the background", async () => {
     limit.mockResolvedValue([{ id: "meeting_123" }]);
-    transaction.mockImplementation(async (buildQueries) => buildQueries(txn));
+    transaction.mockImplementationOnce(async (buildQueries) => {
+      buildQueries(txn);
+      return [[], [], [], [], [{ id: "original", version: "100" }], []];
+    }).mockImplementationOnce(async (buildQueries) => {
+      buildQueries(txn);
+      return [[], [], [{ id: "meeting_123" }]];
+    });
     createOpenRouterChatCompletion.mockResolvedValueOnce('{"turns":[{"start":0,"speaker":1},{"start":1,"speaker":2}]}');
     const { completeManualTranscriptUpload } = await import("@/lib/meeting-recovery-uploads");
     const upload = { meetingId: "meeting_123", transcriptText: "What do you think? This looks good.", workspace };
 
-    await expect(completeManualTranscriptUpload(upload)).resolves.toMatchObject({ segmentCount: 2 });
-    const rows = JSON.parse(String(txn.mock.results[4].value.values.at(-1)));
+    const result = await completeManualTranscriptUpload(upload);
+    expect(result.segmentCount).toBe(1);
+    expect(createOpenRouterChatCompletion).not.toHaveBeenCalled();
+    expect(JSON.parse(String(txn.mock.results[4].value.values.at(-1)))).toMatchObject([
+      { speaker: "Speaker 1", text: upload.transcriptText },
+    ]);
+    await expect(result.inferSpeakers?.()).resolves.toBe(true);
+    const writeback = txn.mock.results.at(-1)!.value;
+    expect(writeback.values).toContain('[{"id":"original","version":"100"}]');
+    const rows = JSON.parse(String(writeback.values.at(-3)));
     expect(rows).toMatchObject([
       { speaker: "Speaker A · AI inferred", start_ms: 0, end_ms: null, text: "What do you think? " },
       { speaker: "Speaker B · AI inferred", start_ms: 0, end_ms: null, text: "This looks good." },
     ]);
     expect(rows.map((row: { id: string }) => row.id)).toEqual([rows[0].id, rows[1].id].sort());
 
-    createOpenRouterChatCompletion.mockRejectedValueOnce(new Error("provider unavailable"));
-    await expect(completeManualTranscriptUpload(upload)).resolves.toMatchObject({ segmentCount: 1 });
-    const fallback = JSON.parse(String(txn.mock.results.at(-2)?.value.values.at(-1)));
-    expect(fallback).toMatchObject([{ speaker: "Speaker 1", text: upload.transcriptText }]);
   });
+
+  it("keeps the saved transcript when the background provider fails", async () => {
+    limit.mockResolvedValue([{ id: "meeting_123" }]);
+    transaction.mockImplementation(async (buildQueries) => buildQueries(txn));
+    const { completeManualTranscriptUpload } = await import("@/lib/meeting-recovery-uploads");
+    const transcriptText = "What do you think? This looks good.";
+
+    const result = await completeManualTranscriptUpload({
+      meetingId: "meeting_123",
+      transcriptText,
+      workspace,
+    });
+    createOpenRouterChatCompletion.mockRejectedValueOnce(new Error("provider unavailable"));
+    await expect(result.inferSpeakers?.()).resolves.toBe(false);
+    expect(transaction).toHaveBeenCalledOnce();
+  });
+
+  const databaseUrl = process.env.SPEAKER_TEST_DATABASE_URL;
+  it.skipIf(!databaseUrl).each(["unchanged", "edited text", "renamed speaker", "replaced"])(
+    "checks background transcript writeback under the authenticated role when %s",
+    async (change) => {
+      if (!["localhost", "127.0.0.1"].includes(new URL(databaseUrl!).hostname)) {
+        throw new Error("Use a disposable local speaker database");
+      }
+      const client = new Client({ connectionString: databaseUrl });
+      const teamId = randomUUID(), userId = randomUUID(), meetingId = randomUUID();
+      const testWorkspace = { ...workspace, teamId, userId };
+      const claims = JSON.stringify({ app_context_trusted: true, app_team_id: teamId, app_user_id: userId, sub: `workspace:${userId}` });
+      await client.connect();
+      try {
+        await client.query("insert into teams(id,name) values($1,'Transcript test')", [teamId]);
+        await client.query("insert into users(id,auth_user_id,email) values($1::uuid,$1::text,$2)", [userId, `${userId}@example.test`]);
+        await client.query("insert into team_memberships(team_id,user_id) values($1,$2)", [teamId, userId]);
+        await client.query("insert into meetings(id,team_id,owner_user_id,title,platform) values($1,$2,$3,'Transcript test','in_person')", [meetingId, teamId, userId]);
+        limit.mockResolvedValue([{ id: meetingId }]);
+        transaction.mockImplementation(async (buildQueries) => {
+          await client.query("begin");
+          try {
+            await client.query("set local role tape_authenticated");
+            await client.query("select set_config('request.jwt.claims',$1,true)", [claims]);
+            const results = [];
+            for (const { strings, values } of buildQueries(txn)) {
+              const sql = strings.reduce((query: string, part: string, index: number) => query + (index ? `$${index}` : "") + part, "");
+              results.push((await client.query(sql, values)).rows);
+            }
+            await client.query("commit");
+            return results;
+          } catch (error) {
+            await client.query("rollback");
+            throw error;
+          }
+        });
+
+        const { completeManualTranscriptUpload } = await import("@/lib/meeting-recovery-uploads");
+        const transcriptText = "What do you think? This looks good.";
+        const result = await completeManualTranscriptUpload({ meetingId, transcriptText, workspace: testWorkspace });
+        const readSegments = async () => (await client.query(
+          "select s.text,g.display_name as speaker from transcript_segments s join meeting_speakers g on g.id=s.meeting_speaker_id where s.meeting_id=$1 order by s.id", [meetingId],
+        )).rows;
+        expect(await readSegments()).toEqual([{ text: transcriptText, speaker: "Speaker 1" }]);
+        if (change === "edited text") {
+          await client.query("update transcript_segments set text='Updated text' where meeting_id=$1", [meetingId]);
+        } else if (change === "renamed speaker") {
+          await client.query("update meeting_speakers set display_name='Alice', revision=revision+1 where meeting_id=$1", [meetingId]);
+        } else if (change === "replaced") {
+          await completeManualTranscriptUpload({ meetingId, transcriptText: "Alice: Replacement", workspace: testWorkspace });
+        }
+        const before = await readSegments();
+        createOpenRouterChatCompletion.mockResolvedValueOnce('{"turns":[{"start":0,"speaker":1},{"start":1,"speaker":2}]}');
+        await expect(result.inferSpeakers?.()).resolves.toBe(change === "unchanged");
+        expect(await readSegments()).toEqual(change === "unchanged" ? [
+          { speaker: "Speaker A · AI inferred", text: "What do you think? " },
+          { speaker: "Speaker B · AI inferred", text: "This looks good." },
+        ] : before);
+      } finally {
+        await client.query("delete from meetings where id=$1", [meetingId]);
+        await client.query("delete from teams where id=$1", [teamId]);
+        await client.query("delete from users where id=$1", [userId]);
+        await client.end();
+      }
+    },
+  );
 
   it("rejects recovery when the meeting is outside the write boundary", async () => {
     limit.mockResolvedValue([]);

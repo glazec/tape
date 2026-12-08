@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 
 import { databaseSql } from "@/db/client";
-import { parseManualTranscriptText } from "@/lib/manual-transcript-parser";
+import { withDatabaseWorkspace } from "@/db/rls-context";
+import { parseManualTranscriptText, type ManualTranscriptSegmentInput } from "@/lib/manual-transcript-parser";
 import { inferManualTranscriptSpeakers } from "@/lib/manual-transcript-speakers";
 import {
   assertCanManageMeeting,
@@ -55,24 +56,10 @@ export async function completeManualTranscriptUpload(input: {
     throw new MeetingRecoveryUploadError("Transcript text is empty");
   }
 
-  const suggestions = await inferManualTranscriptSpeakers(parsed).catch(() => {
-    console.warn("manual_transcript_speaker_inference_failed", { meetingId: input.meetingId });
-    return null;
-  });
-  const segments = suggestions ?? parsed;
   const now = new Date();
   const transcriptJobId = randomUUID();
-  // Existing readers use UUID as the final tie breaker for a shared time cue.
-  const segmentIdPrefix = randomUUID().slice(0, 24);
-  const segmentRows = segments.map((segment, index) => ({
-    id: `${segmentIdPrefix}${index.toString(16).padStart(12, "0")}`,
-    end_ms: segment.endMs ?? null,
-    speaker: segment.speaker || "Speaker 1",
-    start_ms: segment.startMs,
-    text: segment.text,
-  }));
 
-  await databaseSql.transaction((txn) => [
+  const [, , , , savedVersions] = await databaseSql.transaction((txn) => [
     txn`select pg_advisory_xact_lock(hashtextextended(${`recording-timeline:${input.meetingId}`}, 0))`,
     txn`
       insert into transcript_jobs (
@@ -119,13 +106,14 @@ export async function completeManualTranscriptUpload(input: {
         segment.start_ms,
         segment.end_ms,
         segment.text
-      from jsonb_to_recordset(${JSON.stringify(segmentRows)}::jsonb) as segment(
+      from jsonb_to_recordset(${serializeTranscriptSegments(parsed)}::jsonb) as segment(
         id uuid,
         speaker text,
         start_ms integer,
         end_ms integer,
         text text
       )
+      returning id, xmin::text as version
     `,
     txn`
       update meetings
@@ -136,7 +124,83 @@ export async function completeManualTranscriptUpload(input: {
 
   return {
     meetingId: input.meetingId,
-    segmentCount: segments.length,
+    segmentCount: parsed.length,
     transcriptJobId,
+    inferSpeakers: parsed.some((segment) => segment.speaker)
+      ? undefined
+      : () => inferSavedTranscriptSpeakers(input, transcriptJobId, parsed, JSON.stringify(savedVersions)),
   };
+}
+
+async function inferSavedTranscriptSpeakers(
+  input: { meetingId: string; workspace: WorkspaceContext },
+  transcriptJobId: string,
+  parsed: ManualTranscriptSegmentInput[],
+  savedVersions: string,
+) {
+  try {
+    return await withDatabaseWorkspace(input.workspace, async () => {
+      await assertCanManageMeeting(input.workspace, input.meetingId);
+      const inferred = await inferManualTranscriptSpeakers(parsed);
+      if (!inferred) return false;
+
+      const [, , updated] = await databaseSql.transaction((txn) => [
+        txn`select pg_advisory_xact_lock(hashtextextended(${`recording-timeline:${input.meetingId}`}, 0))`,
+        txn`select id from meetings where id = ${input.meetingId}::uuid for update`,
+        // Compare the original row versions under lock before splitting any turns.
+        txn`
+          with original as materialized (
+            select s.id, s.xmin::text as version, g.revision
+            from transcript_segments s
+            join meeting_speakers g on g.id = s.meeting_speaker_id
+            where s.meeting_id = ${input.meetingId}::uuid
+              and s.job_id = ${transcriptJobId}::uuid
+            for update of s
+          ), removed as (
+            delete from transcript_segments s
+            where s.id in (select id from original)
+              and (select count(*) from original) = ${parsed.length}
+              and (select count(*) from original o
+                join jsonb_to_recordset(${savedVersions}::jsonb)
+                  as saved(id uuid, version text) using (id, version)
+                where o.revision = 0) = ${parsed.length}
+              and ${transcriptJobId}::uuid = (
+                select id from transcript_jobs
+                where meeting_id = ${input.meetingId}::uuid and mode = 'replace'
+                order by created_at desc, id desc limit 1
+              )
+            returning id
+          ), inserted as (
+            insert into transcript_segments (id, meeting_id, job_id, speaker, start_ms, end_ms, text)
+            select segment.id, ${input.meetingId}::uuid, ${transcriptJobId}::uuid,
+              segment.speaker, segment.start_ms, segment.end_ms, segment.text
+            from jsonb_to_recordset(${serializeTranscriptSegments(inferred)}::jsonb)
+              as segment(id uuid, speaker text, start_ms integer, end_ms integer, text text)
+            where (select count(*) from removed) = ${parsed.length}
+            returning id
+          )
+          update meetings
+          set attribution_revision = attribution_revision + 1, updated_at = now()
+          where id = ${input.meetingId}::uuid and exists (select 1 from inserted)
+          returning id
+        `,
+      ]);
+      return updated.length > 0;
+    });
+  } catch {
+    console.warn("manual_transcript_speaker_inference_failed", { meetingId: input.meetingId });
+    return false;
+  }
+}
+
+function serializeTranscriptSegments(segments: ManualTranscriptSegmentInput[]) {
+  // Readers use UUID as the final tie breaker for a shared time cue.
+  const segmentIdPrefix = randomUUID().slice(0, 24);
+  return JSON.stringify(segments.map((segment, index) => ({
+    id: `${segmentIdPrefix}${index.toString(16).padStart(12, "0")}`,
+    end_ms: segment.endMs ?? null,
+    speaker: segment.speaker || "Speaker 1",
+    start_ms: segment.startMs,
+    text: segment.text,
+  })));
 }

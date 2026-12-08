@@ -154,7 +154,7 @@ describe("NewMeetingSources", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("opens the created meeting after adding transcript text", async () => {
+  it.each([false, true])("opens the imported meeting with a custom date set to %s", async (useMeetingDate) => {
     vi.mocked(fetch)
       .mockResolvedValueOnce(
         new Response(JSON.stringify({ meetingId: "meeting_123" }), {
@@ -168,8 +168,17 @@ describe("NewMeetingSources", () => {
     fireEvent.change(screen.getByLabelText("Meeting title"), {
       target: { value: "Customer interview" },
     });
+    const today = new Date();
+    if (useMeetingDate) {
+      fireEvent.click(screen.getByText("Set meeting date"));
+      fireEvent.click(screen.getByRole("button", { name: "Choose meeting date" }));
+      const calendar = await screen.findByRole("dialog", { name: "Meeting calendar" });
+      const todayButton = calendar.querySelector<HTMLButtonElement>("[data-today] button");
+      expect(todayButton).toBeTruthy();
+      fireEvent.click(todayButton!);
+    }
     fireEvent.change(screen.getByLabelText("Transcript text"), {
-      target: { value: "Alice: Important notes" },
+      target: { value: "What do you think? This looks good." },
     });
 
     fireEvent.click(screen.getByRole("button", { name: "Add transcript" }));
@@ -177,6 +186,11 @@ describe("NewMeetingSources", () => {
     await vi.waitFor(() => {
       expect(push).toHaveBeenCalledWith("/meetings/meeting_123");
       expect(refresh).toHaveBeenCalledOnce();
+    });
+    const [, creation] = vi.mocked(fetch).mock.calls[0];
+    expect(JSON.parse(String(creation?.body))).toEqual({
+      title: "Customer interview",
+      ...(useMeetingDate ? { startedAt: new Date(today.getFullYear(), today.getMonth(), today.getDate(), 12).toISOString() } : {}),
     });
   });
 });
