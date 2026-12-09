@@ -2,7 +2,7 @@
 
 import { ChangeEvent, FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Bot, CalendarDays, FileText, Mic, UploadCloud } from "lucide-react";
+import { Bot, CalendarDays, ChevronDown, Clock, FileText, Mic, UploadCloud } from "lucide-react";
 import { format } from "date-fns";
 
 import { MeetingLinkForm } from "@/components/meeting-link-form";
@@ -10,7 +10,6 @@ import { UploadDropzone } from "@/components/upload-dropzone";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -137,11 +136,28 @@ export function NewMeetingSources({
   );
 }
 
+function formatMeetingDateTime(date: Date, time: string) {
+  const match = time.match(/^(\d{2}):(\d{2})$/);
+  if (!match) {
+    return format(date, "PP");
+  }
+
+  return format(
+    new Date(
+      date.getFullYear(),
+      date.getMonth(),
+      date.getDate(),
+      Number(match[1]),
+      Number(match[2]),
+    ),
+    "PPp",
+  );
+}
+
 function NewTranscriptForm({ teamId }: { teamId?: string }) {
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [title, setTitle] = useState("");
-  const [useMeetingDate, setUseMeetingDate] = useState(false);
   const [meetingDate, setMeetingDate] = useState<Date>();
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [startTime, setStartTime] = useState("");
@@ -149,6 +165,10 @@ function NewTranscriptForm({ teamId }: { teamId?: string }) {
   const [transcriptFile, setTranscriptFile] = useState<File | null>(null);
   const [state, setState] = useState<"idle" | "saving" | "error">("idle");
   const [error, setError] = useState<string | null>(null);
+
+  const formattedMeetingDate = meetingDate
+    ? formatMeetingDateTime(meetingDate, startTime)
+    : null;
 
   function changeText(event: ChangeEvent<HTMLTextAreaElement>) {
     setTranscriptText(event.currentTarget.value);
@@ -170,13 +190,7 @@ function NewTranscriptForm({ teamId }: { teamId?: string }) {
       return;
     }
 
-    if (useMeetingDate && !meetingDate) {
-      setState("error");
-      setError("Choose a meeting date.");
-      return;
-    }
-
-    const date = useMeetingDate && meetingDate
+    const date = meetingDate
       ? localTimeToIso(`${format(meetingDate, "yyyy-MM-dd")}T${startTime || "12:00"}`, Intl.DateTimeFormat().resolvedOptions().timeZone)
       : {};
     if (date.error) {
@@ -237,53 +251,104 @@ function NewTranscriptForm({ teamId }: { teamId?: string }) {
               value={title}
             />
           </div>
-          <div>
-            <Label className="min-h-11 gap-3" htmlFor="new-transcript-use-date">
-              <Checkbox
-                checked={useMeetingDate}
+          <div className="space-y-2">
+            <Label htmlFor="new-transcript-date">Meeting date</Label>
+            <Popover
+              open={calendarOpen}
+              onOpenChange={(open) => {
+                if (open && !meetingDate) {
+                  setStartTime(format(new Date(), "HH:mm"));
+                }
+                setCalendarOpen(open);
+              }}
+            >
+              <PopoverTrigger
                 disabled={state === "saving"}
-                id="new-transcript-use-date"
-                onCheckedChange={setUseMeetingDate}
-              />
-              Set meeting date
-            </Label>
-            {useMeetingDate ? (
-              <div className="flex flex-wrap items-end gap-3">
-                <Popover open={calendarOpen} onOpenChange={setCalendarOpen}>
-                  <PopoverTrigger
-                    disabled={state === "saving"}
-                    render={<Button className="min-h-11" variant="outline" />}
-                  >
-                    <CalendarDays data-icon="inline-start" />
-                    {meetingDate ? format(meetingDate, "PP") : "Choose meeting date"}
-                  </PopoverTrigger>
-                  <PopoverContent align="start" aria-label="Meeting calendar" className="w-auto p-0">
-                    <Calendar
-                      autoFocus
-                      captionLayout="dropdown"
-                      defaultMonth={meetingDate}
-                      mode="single"
-                      onSelect={(day) => {
-                        setMeetingDate(day);
+                id="new-transcript-date"
+                render={
+                  <Button
+                    className="min-h-11 w-full justify-between rounded-lg border-input px-3 font-normal"
+                    variant="outline"
+                  />
+                }
+              >
+                <span className="inline-flex items-center gap-2 truncate">
+                  <CalendarDays aria-hidden="true" className="size-4 text-muted-foreground" />
+                  {formattedMeetingDate ? (
+                    <span>{formattedMeetingDate}</span>
+                  ) : (
+                    <span>
+                      Now <span className="text-muted-foreground">· upload time</span>
+                    </span>
+                  )}
+                </span>
+                <ChevronDown aria-hidden="true" className="size-4 text-muted-foreground" />
+              </PopoverTrigger>
+              <PopoverContent align="start" aria-label="Meeting date and time" className="w-auto p-0">
+                <Calendar
+                  autoFocus
+                  captionLayout="dropdown"
+                  defaultMonth={meetingDate}
+                  mode="single"
+                  onSelect={(day) => {
+                    if (!day) return;
+                    setMeetingDate(day);
+                    if (!startTime) {
+                      setStartTime(format(new Date(), "HH:mm"));
+                    }
+                  }}
+                  selected={meetingDate}
+                />
+                <div className="flex flex-col gap-2 border-t p-3">
+                  <div className="flex items-center gap-2">
+                    <Label
+                      className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground"
+                      htmlFor="new-transcript-start"
+                    >
+                      <Clock aria-hidden="true" className="size-3.5" />
+                      Time
+                    </Label>
+                    <Input
+                      className="h-9 flex-1"
+                      disabled={state === "saving"}
+                      id="new-transcript-start"
+                      onChange={(event) => {
+                        const nextTime = event.currentTarget.value;
+                        setStartTime(nextTime);
+                        if (nextTime && !meetingDate) {
+                          setMeetingDate(new Date());
+                        }
+                      }}
+                      type="time"
+                      value={startTime}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <Button
+                      disabled={state === "saving" || !meetingDate}
+                      onClick={() => {
+                        setMeetingDate(undefined);
+                        setStartTime("");
                         setCalendarOpen(false);
                       }}
-                      selected={meetingDate}
-                    />
-                  </PopoverContent>
-                </Popover>
-                <div className="space-y-2">
-                  <Label htmlFor="new-transcript-start">Time (optional)</Label>
-                  <Input
-                    className="min-h-11"
-                    disabled={state === "saving"}
-                    id="new-transcript-start"
-                    onChange={(event) => setStartTime(event.currentTarget.value)}
-                    type="time"
-                    value={startTime}
-                  />
+                      size="sm"
+                      type="button"
+                      variant="ghost"
+                    >
+                      Use now
+                    </Button>
+                    <Button
+                      disabled={state === "saving"}
+                      onClick={() => setCalendarOpen(false)}
+                      size="sm"
+                      type="button"
+                    >
+                      Done
+                    </Button>
+                  </div>
                 </div>
-              </div>
-            ) : null}
+              </PopoverContent>
+            </Popover>
           </div>
           <div className="space-y-2">
             <Label htmlFor="new-transcript-text">Transcript text</Label>

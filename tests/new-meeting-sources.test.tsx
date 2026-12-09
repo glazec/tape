@@ -168,14 +168,19 @@ describe("NewMeetingSources", () => {
     fireEvent.change(screen.getByLabelText("Meeting title"), {
       target: { value: "Customer interview" },
     });
+    const dateButton = screen.getByLabelText("Meeting date");
+    expect(dateButton.textContent).toContain("Now");
     const today = new Date();
     if (useMeetingDate) {
-      fireEvent.click(screen.getByText("Set meeting date"));
-      fireEvent.click(screen.getByRole("button", { name: "Choose meeting date" }));
-      const calendar = await screen.findByRole("dialog", { name: "Meeting calendar" });
-      const todayButton = calendar.querySelector<HTMLButtonElement>("[data-today] button");
+      fireEvent.click(dateButton);
+      const popover = await screen.findByRole("dialog", { name: "Meeting date and time" });
+      const todayButton = popover.querySelector<HTMLButtonElement>("[data-today] button");
       expect(todayButton).toBeTruthy();
       fireEvent.click(todayButton!);
+      fireEvent.change(screen.getByLabelText("Time"), {
+        target: { value: "09:30" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Done" }));
     }
     fireEvent.change(screen.getByLabelText("Transcript text"), {
       target: { value: "What do you think? This looks good." },
@@ -190,7 +195,55 @@ describe("NewMeetingSources", () => {
     const [, creation] = vi.mocked(fetch).mock.calls[0];
     expect(JSON.parse(String(creation?.body))).toEqual({
       title: "Customer interview",
-      ...(useMeetingDate ? { startedAt: new Date(today.getFullYear(), today.getMonth(), today.getDate(), 12).toISOString() } : {}),
+      ...(useMeetingDate
+        ? {
+            startedAt: new Date(
+              today.getFullYear(),
+              today.getMonth(),
+              today.getDate(),
+              9,
+              30,
+            ).toISOString(),
+          }
+        : {}),
+    });
+  });
+
+  it("lets the user adjust only the time or reset back to now", async () => {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ meetingId: "meeting_123" }), {
+          headers: { "content-type": "application/json" },
+          status: 201,
+        }),
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 200 }));
+    render(<NewMeetingSources />);
+    fireEvent.click(screen.getByRole("button", { name: /Transcript/ }));
+
+    const dateButton = screen.getByLabelText("Meeting date");
+    fireEvent.click(dateButton);
+    await screen.findByRole("dialog", { name: "Meeting date and time" });
+
+    fireEvent.change(screen.getByLabelText("Time"), {
+      target: { value: "14:15" },
+    });
+    expect(dateButton.textContent).not.toContain("Now");
+
+    fireEvent.click(screen.getByRole("button", { name: "Use now" }));
+    expect(dateButton.textContent).toContain("Now");
+
+    fireEvent.change(screen.getByLabelText("Transcript text"), {
+      target: { value: "Alice: Notes" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Add transcript" }));
+
+    await vi.waitFor(() => {
+      expect(push).toHaveBeenCalledWith("/meetings/meeting_123");
+    });
+    const [, creation] = vi.mocked(fetch).mock.calls[0];
+    expect(JSON.parse(String(creation?.body))).toEqual({
+      title: "Transcript upload",
     });
   });
 });
