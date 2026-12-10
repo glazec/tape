@@ -18,6 +18,7 @@ import { useRouter } from "next/navigation";
 import {
   ChevronLeft,
   ChevronRight,
+  CircleAlert,
   Images,
   Languages,
   LoaderCircle,
@@ -73,6 +74,7 @@ import {
   type SpeakerEditDecision,
   type SpeakerLinkedPerson,
 } from "@/components/speaker-person-editor";
+import { useManualSpeakerInferenceStatus } from "@/components/use-manual-speaker-inference-status";
 
 export type TranscriptSegment = {
   translationCopies?: Partial<Record<TranslationLanguage, string>> | null;
@@ -468,6 +470,11 @@ export function TranscriptViewer({
   const activeAudioUrl = activeAudioPart?.audioUrl ?? null;
   const playbackDuration = playbackParts.length > 1 ? playlistDuration : duration;
   const canEditSpeakers = Boolean(meetingId);
+  const speakerInferenceStatus = useManualSpeakerInferenceStatus({
+    meetingId: meetingId ?? translationMeetingId ?? navigationMeetingId ?? null,
+    onCompleted: () => router.refresh(),
+    segments,
+  });
   const hasTranslations = useMemo(
     () => segments.some((segment) => Boolean(segment.translatedText?.trim())),
     [segments],
@@ -1308,9 +1315,24 @@ export function TranscriptViewer({
               visualAssets={visualAssets}
             />
             <div className="mb-5">
-              <h3 className={appLabelClassName}>
-                Speakers
-              </h3>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <h3 className={appLabelClassName}>
+                  Speakers
+                </h3>
+                {speakerInferenceStatus === "recognizing" ? (
+                  <p
+                    aria-live="polite"
+                    className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"
+                    role="status"
+                  >
+                    <LoaderCircle
+                      aria-hidden="true"
+                      className="size-3.5 shrink-0 motion-safe:animate-spin"
+                    />
+                    <span>Identifying speakers…</span>
+                  </p>
+                ) : null}
+              </div>
               <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
                 {visibleSpeakerStats.map((speaker) => {
                   const speakerLabel = speaker.speaker ?? "Unknown speaker";
@@ -1420,6 +1442,23 @@ export function TranscriptViewer({
                   </button>
                 ) : null}
               </div>
+              {speakerInferenceStatus === "failed" ? (
+                <p
+                  aria-live="polite"
+                  className="mt-2 flex items-start gap-1.5 text-xs text-destructive"
+                  role="status"
+                >
+                  <CircleAlert
+                    aria-hidden="true"
+                    className="mt-0.5 size-3.5 shrink-0"
+                  />
+                  <span>
+                    {canEditSpeakers
+                      ? "Could not identify speakers automatically. You can rename speakers manually."
+                      : "Could not identify speakers automatically."}
+                  </span>
+                </p>
+              ) : null}
             </div>
             {afterSpeakers ? <div className="mb-5">{afterSpeakers}</div> : null}
             {mobileAfterSpeakers ? (

@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { databaseSql } from "@/db/client";
 import { withDatabaseWorkspace } from "@/db/rls-context";
 import { parseManualTranscriptText, type ManualTranscriptSegmentInput } from "@/lib/manual-transcript-parser";
-import { inferManualTranscriptSpeakers } from "@/lib/manual-transcript-speakers";
+import { inferManualTranscriptSpeakers, shouldInferManualTranscriptSpeakers } from "@/lib/manual-transcript-speakers";
 import {
   assertCanManageMeeting,
   MeetingRecoveryUploadError,
@@ -58,6 +58,7 @@ export async function completeManualTranscriptUpload(input: {
 
   const now = new Date();
   const transcriptJobId = randomUUID();
+  const recognizeSpeakers = shouldInferManualTranscriptSpeakers(parsed);
 
   const [, , , , savedVersions] = await databaseSql.transaction((txn) => [
     txn`select pg_advisory_xact_lock(hashtextextended(${`recording-timeline:${input.meetingId}`}, 0))`,
@@ -67,6 +68,7 @@ export async function completeManualTranscriptUpload(input: {
         meeting_id,
         provider,
         status,
+        speaker_inference_status,
         created_at,
         updated_at
       )
@@ -75,6 +77,7 @@ export async function completeManualTranscriptUpload(input: {
         ${input.meetingId}::uuid,
         'manual',
         'completed',
+        ${recognizeSpeakers ? "recognizing" : null},
         ${now},
         ${now}
       )
@@ -126,10 +129,55 @@ export async function completeManualTranscriptUpload(input: {
     meetingId: input.meetingId,
     segmentCount: parsed.length,
     transcriptJobId,
-    inferSpeakers: parsed.some((segment) => segment.speaker)
-      ? undefined
-      : () => inferSavedTranscriptSpeakers(input, transcriptJobId, parsed, JSON.stringify(savedVersions)),
+    inferSpeakers: recognizeSpeakers
+      ? () => inferSavedTranscriptSpeakers(input, transcriptJobId, parsed, JSON.stringify(savedVersions))
+      : undefined,
   };
+}
+
+export async function retryManualTranscriptSpeakerInference(input: { meetingId: string; workspace: WorkspaceContext }) {
+  await assertCanManageMeeting(input.workspace, input.meetingId);
+
+  const [rows] = await databaseSql.transaction(txn => [txn`
+    with latest as (
+      select id, provider, status, speaker_inference_status from transcript_jobs
+      where meeting_id = ${input.meetingId}::uuid and mode = 'replace'
+      order by created_at desc, id desc limit 1
+    )
+    select j.id as job_id, s.id, s.text, s.speaker, s.start_ms, s.end_ms, s.xmin::text as version,
+      s.translation_edited_at, g.revision, g.person_id
+    from latest j join transcript_segments s on s.job_id = j.id
+    join meeting_speakers g on g.id = s.meeting_speaker_id
+    where j.provider = 'manual' and j.status = 'completed'
+      and (j.speaker_inference_status is null or j.speaker_inference_status = 'failed')
+    order by s.start_ms, s.id
+  `]);
+  if (!rows.length || rows.some(row => row.revision !== 0 || row.person_id || row.translation_edited_at)) return null;
+
+  const parsed: ManualTranscriptSegmentInput[] = rows.map(row => ({
+    speaker: row.speaker ?? "",
+    startMs: row.start_ms,
+    endMs: row.end_ms ?? undefined,
+    text: row.text,
+  }));
+  if (!shouldInferManualTranscriptSpeakers(parsed)) return null;
+
+  const transcriptJobId = rows[0].job_id as string;
+  const [, claimed] = await databaseSql.transaction(txn => [
+    txn`select pg_advisory_xact_lock(hashtextextended(${`recording-timeline:${input.meetingId}`}, 0))`,
+    txn`
+      update transcript_jobs set speaker_inference_status = 'recognizing', updated_at = now()
+      where id = ${transcriptJobId}::uuid
+        and (speaker_inference_status is null or speaker_inference_status = 'failed')
+        and id = (select id from transcript_jobs where meeting_id = ${input.meetingId}::uuid
+          and mode = 'replace' order by created_at desc, id desc limit 1)
+      returning id
+    `,
+  ]);
+  if (!claimed.length) return null;
+
+  const versions = rows.map(row => ({ id: row.id, version: row.version }));
+  return () => inferSavedTranscriptSpeakers(input, transcriptJobId, parsed, JSON.stringify(versions));
 }
 
 async function inferSavedTranscriptSpeakers(
@@ -138,59 +186,80 @@ async function inferSavedTranscriptSpeakers(
   parsed: ManualTranscriptSegmentInput[],
   savedVersions: string,
 ) {
-  try {
-    return await withDatabaseWorkspace(input.workspace, async () => {
+  return withDatabaseWorkspace(input.workspace, async () => {
+    try {
       await assertCanManageMeeting(input.workspace, input.meetingId);
       const inferred = await inferManualTranscriptSpeakers(parsed);
-      if (!inferred) return false;
-
-      const [, , updated] = await databaseSql.transaction((txn) => [
-        txn`select pg_advisory_xact_lock(hashtextextended(${`recording-timeline:${input.meetingId}`}, 0))`,
-        txn`select id from meetings where id = ${input.meetingId}::uuid for update`,
-        // Compare the original row versions under lock before splitting any turns.
-        txn`
-          with original as materialized (
-            select s.id, s.xmin::text as version, g.revision
-            from transcript_segments s
-            join meeting_speakers g on g.id = s.meeting_speaker_id
-            where s.meeting_id = ${input.meetingId}::uuid
-              and s.job_id = ${transcriptJobId}::uuid
-            for update of s
-          ), removed as (
-            delete from transcript_segments s
-            where s.id in (select id from original)
-              and (select count(*) from original) = ${parsed.length}
-              and (select count(*) from original o
-                join jsonb_to_recordset(${savedVersions}::jsonb)
-                  as saved(id uuid, version text) using (id, version)
-                where o.revision = 0) = ${parsed.length}
-              and ${transcriptJobId}::uuid = (
-                select id from transcript_jobs
-                where meeting_id = ${input.meetingId}::uuid and mode = 'replace'
-                order by created_at desc, id desc limit 1
-              )
+      if (inferred) {
+        const [, , updated] = await databaseSql.transaction((txn) => [
+          txn`select pg_advisory_xact_lock(hashtextextended(${`recording-timeline:${input.meetingId}`}, 0))`,
+          txn`select id from meetings where id = ${input.meetingId}::uuid for update`,
+          // Compare the original row versions under lock before splitting any turns.
+          txn`
+            with original as materialized (
+              select s.id, s.xmin::text as version, g.revision
+              from transcript_segments s
+              join meeting_speakers g on g.id = s.meeting_speaker_id
+              where s.meeting_id = ${input.meetingId}::uuid
+                and s.job_id = ${transcriptJobId}::uuid
+              for update of s
+            ), removed as (
+              delete from transcript_segments s
+              where s.id in (select id from original)
+                and (select count(*) from original) = ${parsed.length}
+                and (select count(*) from original o
+                  join jsonb_to_recordset(${savedVersions}::jsonb)
+                    as saved(id uuid, version text) using (id, version)
+                  where o.revision = 0) = ${parsed.length}
+                and ${transcriptJobId}::uuid = (
+                  select id from transcript_jobs
+                  where meeting_id = ${input.meetingId}::uuid and mode = 'replace'
+                  order by created_at desc, id desc limit 1
+                )
+                and exists (
+                  select 1 from transcript_jobs where id = ${transcriptJobId}::uuid
+                    and speaker_inference_status = 'recognizing'
+                )
+              returning s.id, s.start_ms, s.end_ms, s.text, s.polished_text, s.translated_text, s.translation_copies
+            ), inserted as (
+              insert into transcript_segments (id, meeting_id, job_id, speaker, start_ms, end_ms, text,
+                polished_text, translated_text, translation_copies)
+              select segment.id, ${input.meetingId}::uuid, ${transcriptJobId}::uuid,
+                segment.speaker, segment.start_ms, segment.end_ms, segment.text,
+                previous.polished_text, previous.translated_text, previous.translation_copies
+              from jsonb_to_recordset(${serializeTranscriptSegments(inferred)}::jsonb)
+                as segment(id uuid, speaker text, start_ms integer, end_ms integer, text text)
+              left join lateral (
+                select polished_text, translated_text, translation_copies from removed
+                where start_ms = segment.start_ms and end_ms is not distinct from segment.end_ms and text = segment.text
+                order by id limit 1
+              ) previous on true
+              where (select count(*) from removed) = ${parsed.length}
+              returning id
+            ), updated_meeting as (
+              update meetings
+              set attribution_revision = attribution_revision + 1, updated_at = now()
+              where id = ${input.meetingId}::uuid and exists (select 1 from inserted)
+              returning id
+            )
+            update transcript_jobs
+            set speaker_inference_status = 'completed', updated_at = now()
+            where id = ${transcriptJobId}::uuid and exists (select 1 from updated_meeting)
             returning id
-          ), inserted as (
-            insert into transcript_segments (id, meeting_id, job_id, speaker, start_ms, end_ms, text)
-            select segment.id, ${input.meetingId}::uuid, ${transcriptJobId}::uuid,
-              segment.speaker, segment.start_ms, segment.end_ms, segment.text
-            from jsonb_to_recordset(${serializeTranscriptSegments(inferred)}::jsonb)
-              as segment(id uuid, speaker text, start_ms integer, end_ms integer, text text)
-            where (select count(*) from removed) = ${parsed.length}
-            returning id
-          )
-          update meetings
-          set attribution_revision = attribution_revision + 1, updated_at = now()
-          where id = ${input.meetingId}::uuid and exists (select 1 from inserted)
-          returning id
-        `,
-      ]);
-      return updated.length > 0;
-    });
-  } catch {
-    console.warn("manual_transcript_speaker_inference_failed", { meetingId: input.meetingId });
+          `,
+        ]);
+        if (updated.length > 0) return true;
+      }
+      console.info("manual_transcript_speaker_inference_skipped", { meetingId: input.meetingId, transcriptJobId, reason: inferred ? "transcript_changed" : "no_suggestions" });
+    } catch (error) {
+      console.warn("manual_transcript_speaker_inference_failed", { meetingId: input.meetingId, transcriptJobId, kind: error instanceof Error ? error.name : "unknown" });
+    }
+    await databaseSql.transaction((txn) => [txn`
+      update transcript_jobs set speaker_inference_status = 'failed', updated_at = now()
+      where id = ${transcriptJobId}::uuid and speaker_inference_status = 'recognizing'
+    `]).catch(() => console.warn("manual_transcript_speaker_status_write_failed", { transcriptJobId }));
     return false;
-  }
+  });
 }
 
 function serializeTranscriptSegments(segments: ManualTranscriptSegmentInput[]) {

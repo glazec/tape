@@ -260,7 +260,7 @@ For meetings without content, center the add content choice. Show only the sourc
 
 The add content panel accepts audio and transcript files through either a file picker or drag and drop. Show the selected files, preserve audio order, and accept only one transcript file at a time. Disable file changes while uploading.
 
-For a transcript imported without speaker labels, show suggested groups as `Speaker A · AI inferred` and leave ambiguous turns as `Unknown speaker`. The speaker editor lets meeting managers confirm a group, identify its speaker, or move an individual turn. A suggestion only counts toward speaker labeling progress after confirmation. Keep the source timestamps and omit speaking time percentages when suggestions come from a transcript without speaking durations.
+For an imported transcript with no speaker labels or one generic speaker label, keep the original text readable while Tape identifies speakers in the background. Show progress beside the transcript. If recognition fails, keep the original text available and show that recognition could not finish. Show suggested groups as `Speaker A · AI inferred` and leave ambiguous turns as `Unknown speaker`. The speaker editor lets meeting managers confirm a group, identify its speaker, or move an individual turn. A suggestion only counts toward speaker labeling progress after confirmation. Keep the source timestamps and omit speaking time percentages when suggestions come from a transcript without speaking durations.
 
 Use a dedicated Browse recording files button for audio and video imports. On supported Android browsers it opens the document picker without a file type filter. Keep Pixel Recorder export instructions in a disclosure alongside the picker.
 

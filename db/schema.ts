@@ -917,6 +917,7 @@ export const transcriptJobs = pgTable(
       .notNull()
       .default(false),
     status: jobStatus("status").notNull().default("queued"),
+    speakerInferenceStatus: text("speaker_inference_status").$type<"recognizing" | "completed" | "failed">(),
     errorMessage: text("error_message"),
     completionEmailPayload: jsonb("completion_email_payload").$type<{
       payload: import("@/lib/meeting-email").MeetingEmail;

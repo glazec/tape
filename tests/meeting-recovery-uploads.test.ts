@@ -82,11 +82,27 @@ describe("inferManualTranscriptSpeakers", () => {
     expect(parsed.at(-1)?.text).toBe("pricing. Cool. Want to compare notes?");
   });
 
-  it("preserves explicit anonymous labels and rejects invalid model boundaries", async () => {
+  it("recognizes one generic label and preserves named or already split speakers", async () => {
     const complete = vi.fn().mockResolvedValue('{"turns":[{"start":1,"speaker":1}]}');
-    expect(await inferManualTranscriptSpeakers(parseManualTranscriptText("Speaker 1: Hi. Glad you came.", ""), complete)).toBeNull();
+    expect(await inferManualTranscriptSpeakers(parseManualTranscriptText("Alice: Hi. Glad you came.", ""), complete)).toBeNull();
+    expect(await inferManualTranscriptSpeakers(parseManualTranscriptText("Speaker 1: Hello.\n\nSpeaker 2: Glad you came.", ""), complete)).toBeNull();
     expect(complete).not.toHaveBeenCalled();
-    await expect(inferManualTranscriptSpeakers(parseManualTranscriptText("Hi. Glad you came.", ""), complete)).rejects.toThrow("Invalid speaker turn boundaries");
+    await expect(inferManualTranscriptSpeakers(parseManualTranscriptText("Speaker 1: Hi. Glad you came.", ""), complete)).rejects.toThrow("Invalid speaker turn boundaries");
+  });
+
+  it("recognizes a repeated generic speaker across timestamp cues", async () => {
+    const parsed = parseManualTranscriptText([
+      "Example meeting",
+      "1:30 下午 - 1:43 下午 GMT-05:00",
+      "00:01 Speaker 1: Can you share more details?",
+      "00:07 Speaker 1: We are still early.",
+    ].join("\n"), "");
+    const complete = vi.fn().mockResolvedValue('{"turns":[{"start":0,"speaker":1},{"start":1,"speaker":2}]}');
+
+    await expect(inferManualTranscriptSpeakers(parsed, complete)).resolves.toEqual([
+      { speaker: "Speaker A · AI inferred", startMs: 1_000, text: "Can you share more details?" },
+      { speaker: "Speaker B · AI inferred", startMs: 7_000, text: "We are still early." },
+    ]);
   });
 });
 
@@ -353,23 +369,26 @@ describe("meeting recovery uploads", () => {
     });
     createOpenRouterChatCompletion.mockResolvedValueOnce('{"turns":[{"start":0,"speaker":1},{"start":1,"speaker":2}]}');
     const { completeManualTranscriptUpload } = await import("@/lib/meeting-recovery-uploads");
-    const upload = { meetingId: "meeting_123", transcriptText: "What do you think? This looks good.", workspace };
+    const transcriptText = "What do you think? This looks good.";
+    const upload = { meetingId: "meeting_123", transcriptText: `Speaker 1: ${transcriptText}`, workspace };
 
     const result = await completeManualTranscriptUpload(upload);
     expect(result.segmentCount).toBe(1);
     expect(createOpenRouterChatCompletion).not.toHaveBeenCalled();
     expect(JSON.parse(String(txn.mock.results[4].value.values.at(-1)))).toMatchObject([
-      { speaker: "Speaker 1", text: upload.transcriptText },
+      { speaker: "Speaker 1", text: transcriptText },
     ]);
+    expect(txn.mock.results[1].value.values).toContain("recognizing");
     await expect(result.inferSpeakers?.()).resolves.toBe(true);
     const writeback = txn.mock.results.at(-1)!.value;
     expect(writeback.values).toContain('[{"id":"original","version":"100"}]');
-    const rows = JSON.parse(String(writeback.values.at(-3)));
+    const rows = JSON.parse(String(writeback.values.find((value: unknown) => typeof value === "string" && value.includes("AI inferred"))));
     expect(rows).toMatchObject([
       { speaker: "Speaker A · AI inferred", start_ms: 0, end_ms: null, text: "What do you think? " },
       { speaker: "Speaker B · AI inferred", start_ms: 0, end_ms: null, text: "This looks good." },
     ]);
     expect(rows.map((row: { id: string }) => row.id)).toEqual([rows[0].id, rows[1].id].sort());
+    expect(writeback.strings.join(" ")).toContain("speaker_inference_status = 'completed'");
 
   });
 
@@ -386,11 +405,12 @@ describe("meeting recovery uploads", () => {
     });
     createOpenRouterChatCompletion.mockRejectedValueOnce(new Error("provider unavailable"));
     await expect(result.inferSpeakers?.()).resolves.toBe(false);
-    expect(transaction).toHaveBeenCalledOnce();
+    expect(transaction).toHaveBeenCalledTimes(2);
+    expect(txn.mock.lastCall?.[0].join(" ")).toContain("speaker_inference_status = 'failed'");
   });
 
   const databaseUrl = process.env.SPEAKER_TEST_DATABASE_URL;
-  it.skipIf(!databaseUrl).each(["unchanged", "edited text", "renamed speaker", "replaced"])(
+  it.skipIf(!databaseUrl).each(["unchanged", "edited text", "renamed speaker", "replaced", "retry"])(
     "checks background transcript writeback under the authenticated role when %s",
     async (change) => {
       if (!["localhost", "127.0.0.1"].includes(new URL(databaseUrl!).hostname)) {
@@ -425,12 +445,33 @@ describe("meeting recovery uploads", () => {
           }
         });
 
-        const { completeManualTranscriptUpload } = await import("@/lib/meeting-recovery-uploads");
+        const { completeManualTranscriptUpload, retryManualTranscriptSpeakerInference } = await import("@/lib/meeting-recovery-uploads");
         const transcriptText = "What do you think? This looks good.";
-        const result = await completeManualTranscriptUpload({ meetingId, transcriptText, workspace: testWorkspace });
+        const input = { meetingId, workspace: testWorkspace };
+        const result = await completeManualTranscriptUpload({ ...input, transcriptText: change === "retry" ? "Speaker 1: What do you think?\n\nSpeaker 1: This looks good." : transcriptText });
+        const readStatus = async () => (await client.query("select speaker_inference_status from transcript_jobs where id=$1", [result.transcriptJobId])).rows[0].speaker_inference_status;
+        expect(await readStatus()).toBe("recognizing");
         const readSegments = async () => (await client.query(
           "select s.text,g.display_name as speaker from transcript_segments s join meeting_speakers g on g.id=s.meeting_speaker_id where s.meeting_id=$1 order by s.id", [meetingId],
         )).rows;
+        if (change === "retry") {
+          await client.query("update transcript_jobs set speaker_inference_status = null, created_at = now() - interval '1 day' where id=$1", [result.transcriptJobId]);
+          await client.query("update transcript_segments set translated_text='saved translation' where job_id=$1 and text='This looks good.'", [result.transcriptJobId]);
+          const retry = await retryManualTranscriptSpeakerInference(input);
+          expect(retry).toBeTypeOf("function");
+          expect(await readStatus()).toBe("recognizing");
+          expect(await retryManualTranscriptSpeakerInference(input)).toBeNull();
+          createOpenRouterChatCompletion.mockResolvedValueOnce('{"turns":[{"start":0,"speaker":1},{"start":1,"speaker":2}]}');
+          await expect(retry?.()).resolves.toBe(true);
+          expect(await readStatus()).toBe("completed");
+          expect(await readSegments()).toEqual([
+            { speaker: "Speaker A · AI inferred", text: "What do you think?" },
+            { speaker: "Speaker B · AI inferred", text: "This looks good." },
+          ]);
+          expect((await client.query("select translated_text from transcript_segments where job_id=$1 and text='This looks good.'", [result.transcriptJobId])).rows[0].translated_text).toBe("saved translation");
+          expect(await retryManualTranscriptSpeakerInference(input)).toBeNull();
+          return;
+        }
         expect(await readSegments()).toEqual([{ text: transcriptText, speaker: "Speaker 1" }]);
         if (change === "edited text") {
           await client.query("update transcript_segments set text='Updated text' where meeting_id=$1", [meetingId]);
@@ -442,6 +483,7 @@ describe("meeting recovery uploads", () => {
         const before = await readSegments();
         createOpenRouterChatCompletion.mockResolvedValueOnce('{"turns":[{"start":0,"speaker":1},{"start":1,"speaker":2}]}');
         await expect(result.inferSpeakers?.()).resolves.toBe(change === "unchanged");
+        expect(await readStatus()).toBe(change === "unchanged" ? "completed" : "failed");
         expect(await readSegments()).toEqual(change === "unchanged" ? [
           { speaker: "Speaker A · AI inferred", text: "What do you think? " },
           { speaker: "Speaker B · AI inferred", text: "This looks good." },

@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import type { ManualTranscriptSegmentInput } from "@/lib/manual-transcript-parser";
+import { isUnattributedManualTranscript } from "@/lib/manual-transcript-speaker-labels";
 import { createOpenRouterChatCompletion } from "@/lib/vendors/openrouter";
 
 const MAX_TRANSCRIPT_LENGTH = 120_000;
@@ -17,18 +18,8 @@ export async function inferManualTranscriptSpeakers(
   segments: ManualTranscriptSegmentInput[],
   complete = createOpenRouterChatCompletion,
 ): Promise<ManualTranscriptSegmentInput[] | null> {
-  if (!segments.length || segments.some(segment => segment.speaker) ||
-      segments.reduce((length, segment) => length + segment.text.length, 0) > MAX_TRANSCRIPT_LENGTH) {
-    return null;
-  }
-
-  const units = segments.flatMap((segment, segmentIndex) =>
-    Array.from(sentenceSegmenter.segment(segment.text), ({ segment: text }) => ({
-      segmentIndex,
-      text,
-    })),
-  );
-  if (units.length < 2 || units.length > MAX_UNITS) return null;
+  const units = getInferenceUnits(segments);
+  if (!units) return null;
 
   // A coarse time cue can fall inside a sentence. Join the two fragments for
   // classification while retaining both source positions when saving them.
@@ -85,5 +76,21 @@ export async function inferManualTranscriptSpeakers(
   for (const row of rows) {
     if (genericReaction.test(row.text.trim())) row.speaker = "Unknown speaker";
   }
-  return rows;
+  return rows.some(row => row.speaker !== "Unknown speaker") ? rows : null;
+}
+
+export function shouldInferManualTranscriptSpeakers(segments: ManualTranscriptSegmentInput[]) {
+  return getInferenceUnits(segments) !== null;
+}
+
+function getInferenceUnits(segments: ManualTranscriptSegmentInput[]) {
+  if (!isUnattributedManualTranscript(segments.map(segment => segment.speaker)) ||
+      segments.reduce((length, segment) => length + segment.text.length, 0) > MAX_TRANSCRIPT_LENGTH) return null;
+  const units = segments.flatMap((segment, segmentIndex) =>
+    Array.from(sentenceSegmenter.segment(segment.text), ({ segment: text }) => ({
+      segmentIndex,
+      text,
+    })),
+  );
+  return units.length >= 2 && units.length <= MAX_UNITS ? units : null;
 }

@@ -1,0 +1,1 @@
+ALTER TABLE "transcript_jobs" ADD COLUMN "speaker_inference_status" text;

@@ -20,6 +20,11 @@ const completeManualTranscriptUpload = vi.fn();
 const revalidatePath = vi.fn();
 const send = vi.fn();
 const after = vi.fn<(task: () => Promise<void>) => void>();
+const readSpeakerStatus = vi.fn();
+
+vi.mock("@/db/client", () => ({
+  db: { select: () => ({ from: () => ({ leftJoin: () => ({ where: () => ({ orderBy: () => ({ limit: readSpeakerStatus }) }) }) }) }) },
+}));
 
 vi.mock("next/server", async (importOriginal) => ({
   ...(await importOriginal<typeof import("next/server")>()),
@@ -468,5 +473,23 @@ describe("meeting recovery upload routes", () => {
     await after.mock.calls[0][0]();
     expect(inferSpeakers).toHaveBeenCalledOnce();
     expect(revalidatePath).toHaveBeenCalledTimes(3);
+  });
+
+  it("returns the current speaker inference status only for a readable meeting", async () => {
+    const { GET } = await import("@/app/api/meetings/[meetingId]/uploads/transcript/route");
+    const meetingId = "27b7452f-bb7f-43b9-abe7-61e5dbe29181";
+    const request = new Request(`https://app.example.com/api/meetings/${meetingId}/uploads/transcript`);
+    const context = { params: Promise.resolve({ meetingId }) };
+    getCurrentUser.mockResolvedValueOnce(null);
+    expect((await GET(request, context)).status).toBe(401);
+    expect(readSpeakerStatus).not.toHaveBeenCalled();
+
+    getCurrentUser.mockResolvedValue({ id: "user_123" });
+    getWorkspace.mockResolvedValue({ userId: "user_123", teamId: "team_123", domain: "example.com" });
+    readSpeakerStatus.mockResolvedValueOnce([]).mockResolvedValueOnce([{ status: "recognizing" }]);
+    expect((await GET(request, context)).status).toBe(404);
+    const response = await GET(request, context);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    await expect(response.json()).resolves.toEqual({ speakerInferenceStatus: "recognizing" });
   });
 });
