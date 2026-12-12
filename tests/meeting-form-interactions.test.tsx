@@ -34,6 +34,254 @@ describe("meeting form interactions", () => {
     await waitFor(() => expect(push).toHaveBeenCalledWith("/meetings/new-meeting"));
   });
 
+  it("shows the waiting room status and lets the requester open the existing meeting", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(json({
+      code: "existing_meeting_bot",
+      activeBot: { meetingId: "existing-meeting", status: "waiting_room", canAddAnother: true, access: "shared" },
+    }, 409));
+
+    render(<MeetingLinkForm />);
+    fillLink();
+    fireEvent.click(screen.getByRole("button", { name: "Add meeting bot" }));
+
+    await screen.findByRole("dialog", { name: "This call already has a bot" });
+    expect(screen.getByText("It's in the waiting room. The host needs to admit it.")).toBeTruthy();
+    expect(screen.getByText("You now have access to its notes and recording.")).toBeTruthy();
+    expect(push).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Open meeting" }));
+
+    expect(push).toHaveBeenCalledWith("/meetings/existing-meeting");
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("says an admitted bot is not recording yet", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(json({
+      code: "existing_meeting_bot",
+      activeBot: { meetingId: "existing-meeting", status: "in_call", canAddAnother: true, access: "owner" },
+    }, 409));
+
+    render(<MeetingLinkForm />);
+    fillLink();
+    fireEvent.click(screen.getByRole("button", { name: "Add meeting bot" }));
+
+    expect(await screen.findByText(
+      "It's in the call but not recording yet. The host may need to allow recording.",
+    )).toBeTruthy();
+    expect(screen.getByText("Its notes and recording are already in your meetings.")).toBeTruthy();
+  });
+
+  it("exposes the separate recording consequence in the dialog description", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(json({
+      code: "existing_meeting_bot",
+      activeBot: { meetingId: "existing-meeting", status: "joining", canAddAnother: true, access: "shared" },
+    }, 409));
+
+    render(<MeetingLinkForm />);
+    fillLink();
+    fireEvent.click(screen.getByRole("button", { name: "Add meeting bot" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "This call already has a bot" });
+    expect(accessibleDescription(dialog)).toContain(
+      "Adding another bot creates a separate recording of the same call.",
+    );
+    expect(accessibleDescription(dialog)).toContain("It's joining the call.");
+  });
+
+  it.each([
+    ["scheduled", "scheduled", "You can add another bot after this one joins."],
+    ["recording", "multiple_bots", "This call already has more than one bot, so you can't add another here."],
+  ] as const)("explains why another %s bot is unavailable", async (status, reason, explanation) => {
+    vi.mocked(fetch).mockResolvedValueOnce(json({
+      code: "existing_meeting_bot",
+      activeBot: {
+        meetingId: "existing-meeting",
+        status,
+        canAddAnother: false,
+        access: "shared",
+        addAnotherUnavailable: reason,
+      },
+    }, 409));
+
+    render(<MeetingLinkForm />);
+    fillLink();
+    fireEvent.click(screen.getByRole("button", { name: "Add meeting bot" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "This call already has a bot" });
+    expect(accessibleDescription(dialog)).toContain(explanation);
+    expect(accessibleDescription(dialog)).not.toContain("separate recording");
+    expect(screen.queryByRole("button", { name: "Add another bot" })).toBeNull();
+  });
+
+  it("sends another bot only on confirmation and keeps the dialog open after a failure", async () => {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(json({
+        code: "existing_meeting_bot",
+        activeBot: { meetingId: "existing-meeting", status: "joining", canAddAnother: true, access: "shared" },
+      }, 409))
+      .mockResolvedValueOnce(json({ error: "Meeting bot unavailable" }, 502))
+      .mockResolvedValueOnce(json({ status: "joining", meetingId: "new-meeting" }));
+
+    render(<MeetingLinkForm />);
+    fillLink();
+    fireEvent.click(screen.getByRole("button", { name: "Add meeting bot" }));
+    await screen.findByText("It's joining the call.");
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Add another bot" }));
+    expect(screen.getByRole("button", { name: "Adding bot" })).toBeTruthy();
+    await screen.findByRole("alert");
+    expect(screen.getByRole("dialog", { name: "This call already has a bot" })).toBeTruthy();
+    expect(push).not.toHaveBeenCalled();
+    expect(fetch).toHaveBeenNthCalledWith(2, "/api/meetings/link", expect.objectContaining({
+      body: JSON.stringify({
+        meetingUrl: "https://meet.google.com/abc",
+        showExistingBot: true,
+        confirmAdditionalBotFor: "existing-meeting",
+      }),
+    }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Add another bot" }));
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/meetings/new-meeting"));
+  });
+
+  it("announces a stale confirmation and moves focus to Open meeting when Add another bot disappears", async () => {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(json({
+        code: "existing_meeting_bot",
+        activeBot: { meetingId: "existing-meeting", status: "joining", canAddAnother: true, access: "shared" },
+      }, 409))
+      .mockResolvedValueOnce(json({
+        code: "existing_meeting_bot",
+        activeBot: {
+          meetingId: "existing-meeting",
+          status: "recording",
+          canAddAnother: false,
+          access: "shared",
+          addAnotherUnavailable: "multiple_bots",
+        },
+      }, 409));
+
+    render(<MeetingLinkForm />);
+    fillLink();
+    fireEvent.click(screen.getByRole("button", { name: "Add meeting bot" }));
+    await screen.findByText("It's joining the call.");
+    const status = screen.getByRole("status");
+    expect(status.textContent).toBe("");
+
+    const addAnother = screen.getByRole("button", { name: "Add another bot" });
+    addAnother.focus();
+    fireEvent.click(addAnother);
+
+    await waitFor(() => expect(screen.getByRole("status").textContent)
+      .toBe("Another bot joined this call. No bot was added."));
+    expect(screen.getByRole("status")).toBe(status);
+    expect(screen.queryByRole("button", { name: "Add another bot" })).toBeNull();
+    await waitFor(() => expect(document.activeElement)
+      .toBe(screen.getByRole("button", { name: "Open meeting" })));
+    expect(screen.getByText("It's recording.")).toBeTruthy();
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it("announces when a different bot now handles the call", async () => {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(json({
+        code: "existing_meeting_bot",
+        activeBot: { meetingId: "first-meeting", status: "in_call", canAddAnother: true, access: "shared" },
+      }, 409))
+      .mockResolvedValueOnce(json({
+        code: "existing_meeting_bot",
+        activeBot: { meetingId: "second-meeting", status: "joining", canAddAnother: true, access: "shared" },
+      }, 409));
+
+    render(<MeetingLinkForm />);
+    fillLink();
+    fireEvent.click(screen.getByRole("button", { name: "Add meeting bot" }));
+    const addAnother = await screen.findByRole("button", { name: "Add another bot" });
+    addAnother.focus();
+    fireEvent.click(addAnother);
+
+    await waitFor(() => expect(screen.getByRole("status").textContent)
+      .toBe("Another bot is now handling this call. No bot was added."));
+    // Add another bot is still offered for the new bot, but focus moves to the
+    // primary action so the requester reviews the change first.
+    expect(screen.getByRole("button", { name: "Add another bot" })).toBeTruthy();
+    await waitFor(() => expect(document.activeElement)
+      .toBe(screen.getByRole("button", { name: "Open meeting" })));
+    fireEvent.click(screen.getByRole("button", { name: "Open meeting" }));
+    expect(push).toHaveBeenCalledWith("/meetings/second-meeting");
+  });
+
+  it("tells the requester to add a bot again when the other bot has left", async () => {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(json({
+        code: "existing_meeting_bot",
+        activeBot: { meetingId: "existing-meeting", status: "in_call", canAddAnother: true, access: "shared" },
+      }, 409))
+      .mockResolvedValueOnce(json({
+        code: "existing_bot_ended",
+        error: "The other bot has left this call. Select Add meeting bot again to send a new one. Your link is still filled in.",
+      }, 409));
+
+    render(<MeetingLinkForm />);
+    fillLink();
+    fireEvent.click(screen.getByRole("button", { name: "Add meeting bot" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Add another bot" }));
+
+    expect(await screen.findByText(/Select Add meeting bot again/)).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByText("Other bot left")).toBeTruthy();
+    const input = screen.getByLabelText("Meeting link") as HTMLInputElement;
+    expect(input.value).toBe("https://meet.google.com/abc");
+    expect(input.getAttribute("aria-invalid")).toBe("false");
+  });
+
+  it.each([
+    ["meeting_bot_busy", "Another request for this call is still finishing. Try again in a few seconds.", "Try again shortly"],
+    [
+      "existing_meeting_bot_private",
+      "This call already has a bot, but its meeting isn't shared with you. Ask the person who added the bot for access, or check that you pasted the full invite link.",
+      "Meeting not shared",
+    ],
+  ])("shows %s as an actionable notice and keeps the link", async (code, error, title) => {
+    vi.mocked(fetch).mockResolvedValueOnce(json({ code, error }, 409));
+
+    render(<MeetingLinkForm />);
+    fillLink();
+    fireEvent.click(screen.getByRole("button", { name: "Add meeting bot" }));
+
+    expect(await screen.findByText(error)).toBeTruthy();
+    expect(screen.getByText(title)).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect((screen.getByLabelText("Meeting link") as HTMLInputElement).value)
+      .toBe("https://meet.google.com/abc");
+  });
+
+  it("closes the warning without sending a bot or clearing the meeting link", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(json({
+      code: "existing_meeting_bot",
+      activeBot: {
+        meetingId: "existing-meeting",
+        status: "recording",
+        canAddAnother: false,
+        access: "shared",
+        addAnotherUnavailable: "multiple_bots",
+      },
+    }, 409));
+
+    render(<MeetingLinkForm />);
+    fillLink();
+    fireEvent.click(screen.getByRole("button", { name: "Add meeting bot" }));
+    await screen.findByText("It's recording.");
+    expect(screen.queryByRole("button", { name: "Add another bot" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect((screen.getByLabelText("Meeting link") as HTMLInputElement).value)
+      .toBe("https://meet.google.com/abc");
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(push).not.toHaveBeenCalled();
+  });
+
   it("shows exhausted credit without replacing it with a generic error", async () => {
     vi.mocked(fetch).mockResolvedValueOnce(
       json(
@@ -131,6 +379,7 @@ describe("meeting form interactions", () => {
       expect.objectContaining({
         body: JSON.stringify({
           meetingUrl: "https://meet.google.com/abc",
+          showExistingBot: true,
           recoveryMeetingId: "11111111-1111-4111-8111-111111111111",
         }),
       }),
@@ -173,6 +422,7 @@ describe("meeting form interactions", () => {
       expect.objectContaining({
         body: JSON.stringify({
           meetingUrl: "https://meet.google.com/abc",
+          showExistingBot: true,
           createSeparateMeeting: true,
         }),
       }),
@@ -328,4 +578,12 @@ function fillLink() {
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+}
+
+function accessibleDescription(element: HTMLElement) {
+  return (element.getAttribute("aria-describedby") ?? "")
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((id) => document.getElementById(id)?.textContent ?? "")
+    .join(" ");
 }

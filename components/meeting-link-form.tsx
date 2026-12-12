@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useRef, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AlertCircle, CalendarPlus, CheckCircle2 } from "lucide-react";
 
@@ -18,7 +18,7 @@ import {
 
 import type { MeetingBotChoice } from "@/lib/meeting-bot-selection";
 
-type FormState = "idle" | "saving" | "scheduled" | "joining" | "error";
+type FormState = "idle" | "saving" | "scheduled" | "joining" | "notice" | "error";
 type MeetingChoice = {
   action: "join" | "resume" | "schedule";
   endedAt: string | null;
@@ -29,13 +29,81 @@ type MeetingChoice = {
   title: string;
 };
 
+// The dialog title already says the call has a bot, so each status line says
+// only where that bot is and what, if anything, the host still needs to do.
+const existingBotMessages = {
+  waiting_room: "It's in the waiting room. The host needs to admit it.",
+  joining: "It's joining the call.",
+  in_call: "It's in the call but not recording yet. The host may need to allow recording.",
+  recording: "It's recording.",
+  scheduled: "It's scheduled to join when the meeting starts.",
+} as const;
+
+const existingBotAccessMessages = {
+  owner: "Its notes and recording are already in your meetings.",
+  shared: "You now have access to its notes and recording.",
+} as const;
+
+const addAnotherUnavailableMessages = {
+  scheduled: "You can add another bot after this one joins.",
+  multiple_bots: "This call already has more than one bot, so you can't add another here.",
+} as const;
+
+type ExistingBot = {
+  meetingId: string;
+  status: keyof typeof existingBotMessages;
+  canAddAnother: boolean;
+  access: keyof typeof existingBotAccessMessages;
+  addAnotherUnavailable: keyof typeof addAnotherUnavailableMessages | null;
+};
+
+type MeetingDestination = {
+  calendarEventId?: string;
+  createSeparateMeeting?: boolean;
+  recoveryMeetingId?: string;
+  confirmAdditionalBotFor?: string;
+};
+
+function parseExistingBot(value: unknown): ExistingBot | null {
+  if (typeof value !== "object" || value === null) return null;
+  const bot = value as Record<string, unknown>;
+  if (typeof bot.meetingId !== "string" || !bot.meetingId ||
+      typeof bot.status !== "string" || !Object.hasOwn(existingBotMessages, bot.status) ||
+      typeof bot.canAddAnother !== "boolean") return null;
+
+  const unavailable = typeof bot.addAnotherUnavailable === "string" &&
+    Object.hasOwn(addAnotherUnavailableMessages, bot.addAnotherUnavailable)
+    ? bot.addAnotherUnavailable as ExistingBot["addAnotherUnavailable"]
+    : null;
+
+  return {
+    meetingId: bot.meetingId,
+    status: bot.status as ExistingBot["status"],
+    canAddAnother: bot.canAddAnother,
+    access: bot.access === "owner" ? "owner" : "shared",
+    addAnotherUnavailable: bot.canAddAnother ? null : unavailable,
+  };
+}
+
+// Explains why a confirmed Add another bot did not add one.
+function describeExistingBotChange(previous: ExistingBot | null, next: ExistingBot) {
+  if (previous && previous.meetingId !== next.meetingId) {
+    return "Another bot is now handling this call. No bot was added.";
+  }
+  if (next.addAnotherUnavailable === "multiple_bots") {
+    return "Another bot joined this call. No bot was added.";
+  }
+  return "This bot's status changed. No bot was added.";
+}
+
 export function MeetingLinkForm() {
   const router = useRouter();
   const [botChoices, setBotChoices] = useState<MeetingBotChoice[]>([]);
   const [selectedBot, setSelectedBot] = useState<MeetingBotChoice | null>(null);
-  const [pendingDestination, setPendingDestination] = useState<{ calendarEventId?: string; createSeparateMeeting?: boolean; recoveryMeetingId?: string }>({});
+  const [pendingDestination, setPendingDestination] = useState<MeetingDestination>({});
   const [state, setState] = useState<FormState>("idle");
   const [message, setMessage] = useState<string | null>(null);
+  const [messageTitle, setMessageTitle] = useState<string | null>(null);
   const [signInRequired, setSignInRequired] = useState(false);
   const [pendingMeetingUrl, setPendingMeetingUrl] = useState("");
   const [potentialMeetings, setPotentialMeetings] = useState<MeetingChoice[]>(
@@ -43,7 +111,26 @@ export function MeetingLinkForm() {
   );
   const [pendingChoiceId, setPendingChoiceId] = useState<string | null>(null);
   const [choiceError, setChoiceError] = useState<string | null>(null);
+  const [existingBot, setExistingBot] = useState<ExistingBot | null>(null);
+  const [existingBotNotice, setExistingBotNotice] = useState<string | null>(null);
   const choiceReturnFocusRef = useRef<HTMLElement | null>(null);
+  const addBotButtonRef = useRef<HTMLButtonElement>(null);
+  const openMeetingButtonRef = useRef<HTMLButtonElement>(null);
+  const focusOpenMeetingRef = useRef(false);
+
+  // After a refused confirmation, Add another bot may disappear and Open
+  // meeting is disabled until the request settles. Move focus once it can.
+  useEffect(() => {
+    if (!focusOpenMeetingRef.current || state === "saving" || !existingBot) return;
+    focusOpenMeetingRef.current = false;
+    openMeetingButtonRef.current?.focus();
+  }, [existingBot, existingBotNotice, state]);
+
+  function showNotice(title: string, text: string) {
+    setState("notice");
+    setMessageTitle(title);
+    setMessage(text);
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -61,16 +148,14 @@ export function MeetingLinkForm() {
 
   async function scheduleMeeting(
     meetingUrl: string,
-    choice: {
-      calendarEventId?: string;
-      createSeparateMeeting?: boolean;
-      recoveryMeetingId?: string;
-    } = {},
+    choice: MeetingDestination = {},
     bot: MeetingBotChoice | null = selectedBot,
   ) {
     const isConfirmingChoice = Object.keys(choice).length > 0;
+    const shownBot = existingBot;
     setState("saving");
     setMessage(null);
+    setMessageTitle(null);
     setSignInRequired(false);
     setChoiceError(null);
 
@@ -78,7 +163,7 @@ export function MeetingLinkForm() {
       const response = await fetch("/api/meetings/link", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ meetingUrl, ...choice, ...(bot ? { teamId: bot.teamId, organizationDomain: bot.organizationDomain } : {}) }),
+        body: JSON.stringify({ meetingUrl, showExistingBot: true, ...choice, ...(bot ? { teamId: bot.teamId, organizationDomain: bot.organizationDomain } : {}) }),
       });
 
       if (response.status === 401) {
@@ -96,6 +181,7 @@ export function MeetingLinkForm() {
       const responseBody = (await response.json().catch(() => null)) as {
         code?: unknown;
         error?: unknown;
+        activeBot?: unknown;
         meetingId?: unknown;
         potentialMeetings?: unknown;
         botChoices?: MeetingBotChoice[];
@@ -108,6 +194,47 @@ export function MeetingLinkForm() {
         setPendingDestination(choice);
         setBotChoices(responseBody.botChoices);
         setState("idle");
+        return;
+      }
+
+      if (response.status === 409 && responseBody?.code === "existing_meeting_bot") {
+        const active = parseExistingBot(responseBody.activeBot);
+        if (active) {
+          setPotentialMeetings([]);
+          setPendingChoiceId(null);
+          setPendingMeetingUrl(meetingUrl);
+          if (choice.confirmAdditionalBotFor && shownBot) {
+            setExistingBotNotice(describeExistingBotChange(shownBot, active));
+            focusOpenMeetingRef.current = true;
+          } else {
+            setExistingBotNotice(null);
+          }
+          setExistingBot(active);
+          setState("idle");
+          return;
+        }
+      }
+
+      if (response.status === 409 && responseBody?.code === "existing_bot_ended" &&
+          typeof responseBody.error === "string") {
+        setExistingBot(null);
+        setExistingBotNotice(null);
+        showNotice("Other bot left", responseBody.error);
+        return;
+      }
+
+      if (response.status === 409 && typeof responseBody?.error === "string") {
+        if (isConfirmingChoice) {
+          setState("idle");
+          setChoiceError(responseBody.error);
+        } else if (responseBody.code === "meeting_bot_busy") {
+          showNotice("Try again shortly", responseBody.error);
+        } else if (responseBody.code === "existing_meeting_bot_private") {
+          showNotice("Meeting not shared", responseBody.error);
+        } else {
+          setState("error");
+          setMessage(responseBody.error);
+        }
         return;
       }
 
@@ -169,6 +296,8 @@ export function MeetingLinkForm() {
         setMessage("Meeting bot scheduled");
       }
       setPotentialMeetings([]);
+      setExistingBot(null);
+      setExistingBotNotice(null);
       setSelectedBot(null);
       setPendingChoiceId(null);
       if (typeof responseBody?.meetingId === "string" && responseBody.meetingId) {
@@ -222,6 +351,7 @@ export function MeetingLinkForm() {
             }}>Change bot</Button>
           </div> : null}
           <Button
+            ref={addBotButtonRef}
             type="submit"
             disabled={state === "saving"}
             className="min-h-11 w-fit"
@@ -230,20 +360,22 @@ export function MeetingLinkForm() {
             <CalendarPlus data-icon="inline-start" />
             {state === "saving" ? "Checking meeting" : "Add meeting bot"}
           </Button>
-          {message ? (
+            {message ? (
             <Alert
-              role={state === "error" ? "alert" : "status"}
+              role={state === "scheduled" || state === "joining" ? "status" : "alert"}
               variant={state === "error" ? "destructive" : "default"}
             >
-              {state === "error" ? <AlertCircle /> : <CheckCircle2 />}
+              {state === "error" || state === "notice" ? <AlertCircle /> : <CheckCircle2 />}
               <AlertTitle>
-                {state === "error"
-                  ? message?.startsWith("Bot could not join")
-                    ? "Bot could not join"
-                    : "Meeting not scheduled"
-                  : state === "joining"
-                    ? "Bot joining"
-                    : "Bot scheduled"}
+                {state === "notice" && messageTitle
+                  ? messageTitle
+                  : state === "error"
+                    ? message?.startsWith("Bot could not join")
+                      ? "Bot could not join"
+                      : "Meeting not scheduled"
+                    : state === "joining"
+                      ? "Bot joining"
+                      : "Bot scheduled"}
               </AlertTitle>
               <AlertDescription>
                 {message}
@@ -257,6 +389,89 @@ export function MeetingLinkForm() {
             </Alert>
           ) : null}
         </form>
+      <Dialog
+        open={existingBot !== null}
+        onOpenChange={(open) => {
+          if (!open && state !== "saving") {
+            setExistingBot(null);
+            setExistingBotNotice(null);
+            focusOpenMeetingRef.current = false;
+            setChoiceError(null);
+          }
+        }}
+      >
+        {existingBot ? (
+          <DialogContent initialFocus={openMeetingButtonRef} finalFocus={addBotButtonRef}>
+            <DialogTitle>This call already has a bot</DialogTitle>
+            {/* The description carries the status, access, and whether another
+                bot is possible, so screen readers hear the separate recording
+                consequence before reaching Add another bot. */}
+            <DialogDescription className="mt-1 space-y-1" render={<div />}>
+              <p className="font-medium text-foreground">{existingBotMessages[existingBot.status]}</p>
+              <p>{existingBotAccessMessages[existingBot.access]}</p>
+              {existingBot.canAddAnother ? (
+                <p>Adding another bot creates a separate recording of the same call.</p>
+              ) : existingBot.addAnotherUnavailable ? (
+                <p>{addAnotherUnavailableMessages[existingBot.addAnotherUnavailable]}</p>
+              ) : null}
+            </DialogDescription>
+
+            {/* Mounted with the dialog so a refused confirmation is announced. */}
+            <p
+              aria-atomic="true"
+              aria-live="polite"
+              className={existingBotNotice ? "mt-3 text-sm font-medium text-foreground" : "sr-only"}
+              role="status"
+            >
+              {existingBotNotice}
+            </p>
+            {choiceError ? (
+              <Alert className="mt-3" role="alert" variant="destructive">
+                <AlertCircle aria-hidden="true" />
+                <AlertDescription>
+                  {choiceError}
+                  {signInRequired ? <> <a href="/auth/sign-in">Sign in</a></> : null}
+                </AlertDescription>
+              </Alert>
+            ) : null}
+
+            <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <DialogClose
+                className={buttonVariants({ variant: "ghost", className: "min-h-11" })}
+                type="button"
+                disabled={state === "saving"}
+              >
+                Cancel
+              </DialogClose>
+              {existingBot.canAddAnother ? (
+                <Button
+                  className="min-h-11"
+                  data-telemetry-action="meeting_add_another_bot"
+                  disabled={state === "saving"}
+                  onClick={() => void scheduleMeeting(pendingMeetingUrl, {
+                    confirmAdditionalBotFor: existingBot.meetingId,
+                  })}
+                  type="button"
+                  variant="outline"
+                >
+                  {state === "saving" ? "Adding bot" : "Add another bot"}
+                </Button>
+              ) : null}
+              <Button
+                ref={openMeetingButtonRef}
+                className="min-h-11"
+                data-telemetry-action="meeting_open_existing_bot"
+                disabled={state === "saving"}
+                onClick={() => router.push(`/meetings/${encodeURIComponent(existingBot.meetingId)}`)}
+                type="button"
+                variant="ink"
+              >
+                Open meeting
+              </Button>
+            </div>
+          </DialogContent>
+        ) : null}
+      </Dialog>
       <Dialog open={botChoices.length > 0} onOpenChange={(open) => {
         if (!open) { setBotChoices([]); setSelectedBot(null); }
       }}>

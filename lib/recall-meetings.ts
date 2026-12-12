@@ -36,7 +36,7 @@ type RecallMeetingUpdate =
       recallBotId: string | null;
       recallRecordingId: string | null;
       /** Undefined leaves the stored state alone; null clears it. */
-      botState?: "waiting_room" | null;
+      botState?: "joining" | "waiting_room" | "in_call" | null;
       status:
         | "scheduled"
         | "recording"
@@ -64,11 +64,18 @@ export function buildRecallMeetingUpdate(
   }
 
   const status = mapRecallStatus(event);
+  const code = (event.code ?? event.statusCode ?? "").toLowerCase();
+  const eventType = event.eventType.toLowerCase();
+  const isJoining = code === "joining_call" || eventType === "bot.joining_call";
   const botState = isRecallWaitingRoom(event)
     ? "waiting_room"
-    : status
-      ? null
-      : undefined;
+    : isJoining
+      ? "joining"
+      : isRecallInCallWithoutRecording(event)
+        ? "in_call"
+        : status
+          ? null
+          : undefined;
 
   return {
     action: "update",
@@ -121,14 +128,20 @@ export async function applyRecallMeetingEvent(event: RecallWebhookEvent) {
     .set({
       recallBotId: update.recallBotId ?? undefined,
       recallRecordingId: update.recallRecordingId ?? undefined,
-      botState: update.botState,
+      botState: update.botState === "joining"
+        ? sql`case when ${meetings.botState} in ('waiting_room', 'in_call') then ${meetings.botState} else 'joining' end`
+        : update.botState === "waiting_room"
+          ? sql`case when ${meetings.botState} = 'in_call' then 'in_call' else 'waiting_room' end`
+          : update.botState,
       status: status ?? undefined,
       updatedAt: new Date(),
     })
     .where(and(
       eq(meetings.id, update.meetingId),
       notInArray(meetings.status, ["ready", "cancelled"]),
-      ...(status === "scheduled" ? [eq(meetings.status, "scheduled")] : []),
+      ...(status === "scheduled" || update.botState
+        ? [eq(meetings.status, "scheduled")]
+        : []),
       ...(status === "recording" ? [inArray(meetings.status, ["scheduled", "recording"])] : []),
       ...(isLocalSdk && status === "failed" ? [
         sql`not exists (select 1 from local_recording_attempts active where active.meeting_id = ${meetings.id} and active.attempt_state = 'started')`,
@@ -484,9 +497,8 @@ function mapRecallStatus(event: RecallWebhookEvent) {
     return "processing";
   }
 
-  // A bot that is joining or held in the waiting room is not recording yet;
-  // the waiting room is tracked as bot state instead.
-  if (isRecallWaitingRoom(event) || /joining/.test(statusText)) {
+  // Bot presence is tracked separately from capture status.
+  if (isRecallWaitingRoom(event) || /joining/.test(statusText) || isRecallInCallWithoutRecording(event)) {
     return null;
   }
 
@@ -504,6 +516,12 @@ function isRecallWaitingRoom(event: RecallWebhookEvent) {
     code === "in_waiting_room" ||
     event.eventType.toLowerCase() === "bot.in_waiting_room"
   );
+}
+
+function isRecallInCallWithoutRecording(event: RecallWebhookEvent) {
+  const code = (event.code ?? event.statusCode ?? "").toLowerCase();
+  return code === "in_call_not_recording" ||
+    event.eventType.toLowerCase() === "bot.in_call_not_recording";
 }
 
 function isRecallMissedRecording(event: RecallWebhookEvent) {

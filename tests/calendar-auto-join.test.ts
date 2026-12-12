@@ -1,4 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { findActiveMeetingBot, shareActiveMeetingBot } from "@/lib/meeting-bot-room";
+
+vi.mock("@/lib/meeting-bot-room", () => ({
+  findActiveMeetingBot: vi.fn(async () => null),
+  shareActiveMeetingBot: vi.fn(),
+  withMeetingBotRoomLock: vi.fn(async (_room, operation) => operation({})),
+}));
 import { PgDialect } from "drizzle-orm/pg-core";
 
 vi.mock("@/lib/provider-credit", () => ({
@@ -635,6 +643,57 @@ describe("calendar auto join", () => {
         recallBotId: "bot_123",
       }),
     );
+  });
+
+  it("shares an active manual recording when calendar auto join runs for the same room", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-06-30T12:00:15.000Z"));
+    insert.mockReturnValueOnce({
+      values: vi.fn().mockReturnValue({
+        onConflictDoUpdate: vi.fn().mockReturnValue({
+          returning: vi.fn().mockResolvedValue([{ id: "calendar-event" }]),
+        }),
+      }),
+    });
+    select.mockReturnValueOnce(selectRows([]));
+    const meetingUrl = "https://meet.google.com/abc-defg-hij";
+    const activeBot = {
+      id: "manual-meeting",
+      owner_user_id: "manual-user",
+      meeting_url: meetingUrl,
+      recall_bot_id: "manual-bot",
+      starts_later: false,
+      bot_status: "joining" as const,
+      hasOtherBot: false,
+    };
+    vi.mocked(findActiveMeetingBot).mockResolvedValueOnce(activeBot);
+    vi.mocked(shareActiveMeetingBot).mockResolvedValueOnce(true);
+
+    const { autoJoinCalendarEvent } = await import("@/lib/calendar-auto-join");
+    const outcome = await autoJoinCalendarEvent({
+      connection: {
+        autoJoinEnabled: true,
+        id: "calendar",
+        teamId: "team",
+        userId: "calendar-user",
+      },
+      event: {
+        externalEventId: "event",
+        title: "Same room",
+        startsAt: "2026-06-30T12:00:00.000Z",
+        endsAt: "2026-06-30T12:30:00.000Z",
+        meetingUrl,
+      },
+    });
+
+    expect(outcome).toMatchObject({ action: "skipped", meetingId: activeBot.id });
+    expect(shareActiveMeetingBot).toHaveBeenCalledWith({}, activeBot, {
+      meetingUrl,
+      teamId: "team",
+      userId: "calendar-user",
+    });
+    expect(scheduleRecallBot).not.toHaveBeenCalled();
+    expect(scheduleRecallCalendarEventBot).not.toHaveBeenCalled();
   });
 
   it("schedules distinct bots for simultaneous meetings and deduplicates a repeated event", async () => {

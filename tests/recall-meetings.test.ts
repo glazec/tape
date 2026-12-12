@@ -265,8 +265,25 @@ describe("buildRecallMeetingUpdate", () => {
       meetingId: "11111111-1111-4111-8111-111111111111",
       recallBotId: "bot_123",
       recallRecordingId: null,
+      botState: "joining",
       status: null,
     });
+  });
+
+  it("tracks an admitted bot before it starts recording", () => {
+    expect(
+      buildRecallMeetingUpdate({
+        eventType: "bot.in_call_not_recording",
+        botId: "bot_123",
+        recordingId: null,
+        meetingUrl: null,
+        statusCode: "in_call_not_recording",
+        code: "in_call_not_recording",
+        subCode: null,
+        updatedAt: null,
+        metadata: { meetingId: "11111111-1111-4111-8111-111111111111" },
+      }),
+    ).toMatchObject({ botState: "in_call", status: null });
   });
 
   it("clears the waiting room once the bot records", () => {

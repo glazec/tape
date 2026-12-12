@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import type { PoolClient } from "pg";
 
 import {
   and,
@@ -59,6 +60,12 @@ import {
 } from "@/lib/vendors/recall";
 import { assertWorkspaceHasProviderCredit } from "@/lib/provider-credit";
 import { createTelemetryErrorContext } from "@/lib/telemetry/error-context";
+
+import {
+  findActiveMeetingBot,
+  shareActiveMeetingBot,
+  withMeetingBotRoomLock,
+} from "@/lib/meeting-bot-room";
 
 type CalendarConnection = {
   id: string;
@@ -246,7 +253,23 @@ export async function autoJoinCalendarEvent(input: AutoJoinInput) {
   const detectedPlatform = detectCalendarEventPlatform(input.event);
 
   try {
-    const result = await autoJoinCalendarEventInternal(input);
+    const meetingUrl = input.event.isDeleted ? null : findCalendarMeetingUrl(input.event);
+    const eventStart = parseEventDate(input.event.startsAt).getTime();
+    const eventEnd = input.event.endsAt
+      ? parseEventDate(input.event.endsAt).getTime()
+      : eventStart + 60 * 60 * 1_000;
+    const result =
+      input.connection.autoJoinEnabled &&
+      !input.historicalRepair &&
+      meetingUrl &&
+      (detectedPlatform === "zoom" || detectedPlatform === "google_meet") &&
+      eventStart <= startedAt + 2 * 60 * 1_000 &&
+      eventEnd >= startedAt
+        ? await withMeetingBotRoomLock(
+            { teamId: input.connection.teamId, meetingUrl },
+            (client) => autoJoinCalendarEventInternal(input, client),
+          )
+        : await autoJoinCalendarEventInternal(input);
     const outcome = result as {
       action: string;
       platform?: unknown;
@@ -302,7 +325,10 @@ function detectCalendarEventPlatform(event: SyncedCalendarEvent) {
   return meetingUrl ? detectMeetingPlatform(meetingUrl) ?? "unsupported" : "none";
 }
 
-async function autoJoinCalendarEventInternal(input: AutoJoinInput) {
+async function autoJoinCalendarEventInternal(
+  input: AutoJoinInput,
+  roomClient?: PoolClient,
+) {
   const attendeeEmails = getCalendarAttendeeEmails(input.event);
   const canonicalAttendeeEmails = [...attendeeEmails].sort();
   const declinedByExternalAttendees =
@@ -935,6 +961,27 @@ async function autoJoinCalendarEventInternal(input: AutoJoinInput) {
       meetingUrl,
       reason: "already_scheduled" as const,
     };
+  }
+
+  if (roomClient) {
+    const room = { teamId: input.connection.teamId, meetingUrl };
+    const activeBot = await findActiveMeetingBot(roomClient, {
+      ...room,
+      standaloneOnly: true,
+    });
+    if (activeBot) {
+      const shared = await shareActiveMeetingBot(roomClient, activeBot, {
+        ...room,
+        userId: input.connection.userId,
+      });
+      return {
+        action: "skipped" as const,
+        calendarEventId: calendarEvent.id,
+        ...(shared ? { meetingId: activeBot.id } : {}),
+        meetingUrl,
+        reason: "already_scheduled" as const,
+      };
+    }
   }
 
   if (existingMeeting?.recallBotId) {

@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("@/lib/meeting-bot-room", () => ({
+  findActiveMeetingBot: vi.fn(async () => null),
+  shareActiveMeetingBot: vi.fn(),
+  withMeetingBotRoomLock: vi.fn(async (_room, operation) => operation({})),
+}));
+
 vi.mock("@/lib/provider-credit", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/provider-credit")>()),
   assertWorkspaceHasProviderCredit: vi.fn(),

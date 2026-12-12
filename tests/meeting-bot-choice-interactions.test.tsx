@@ -24,7 +24,7 @@ describe("instant meeting bot choice", () => {
     expect(push).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: /Second bot/ }));
     await waitFor(() => expect(push).toHaveBeenCalledWith("/meetings/new-meeting"));
-    expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ meetingUrl: "https://meet.google.com/abc-defg-hij", teamId: "company", organizationDomain: "second.test" });
+    expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ meetingUrl: "https://meet.google.com/abc-defg-hij", showExistingBot: true, teamId: "company", organizationDomain: "second.test" });
   });
   it("cancels without dispatching a bot", async () => {
     const fetch = vi.fn().mockResolvedValue(json({ code: "bot_organization_required", botChoices: choices }, 409));

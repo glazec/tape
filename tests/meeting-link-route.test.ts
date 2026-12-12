@@ -1,5 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("@/lib/meeting-bot-room", () => ({
+  findActiveMeetingBot: vi.fn(async () => null),
+  shareActiveMeetingBot: vi.fn(),
+  withMeetingBotRoomLock: vi.fn(async (_room, operation) => operation({})),
+}));
+
+import { findActiveMeetingBot, shareActiveMeetingBot, withMeetingBotRoomLock } from "@/lib/meeting-bot-room";
+import { MEETING_BOT_ACCESS_DENIED_MESSAGE } from "@/lib/meeting-bot-room-errors";
+
+// Modules reset after each test, so load error classes from the same registry
+// as the route under test.
+async function roomErrors() {
+  return import("@/lib/meeting-bot-room-errors");
+}
+
 const getCurrentUser = vi.fn();
 const workspace = { teamId: "team_123", userId: "user_123", domain: "example.com" };
 const selectMeetingBotChoice = vi.fn();
@@ -100,10 +115,270 @@ describe("POST /api/meetings/link", () => {
     findMeetingBotRecoveryCandidates.mockReset();
     findScheduledMeetingBotCalendarCandidates.mockReset();
     prepareMeetingBotRecovery.mockReset();
+    vi.mocked(findActiveMeetingBot).mockReset().mockResolvedValue(null);
+    vi.mocked(shareActiveMeetingBot).mockReset();
+    vi.mocked(withMeetingBotRoomLock).mockReset()
+      .mockImplementation(async (_room, operation) => operation({} as never));
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
     vi.useRealTimers();
     vi.resetModules();
+  });
+
+  it("shares the active calendar bot's meeting without sending a second bot", async () => {
+    getCurrentUser.mockResolvedValue({ id: "auth", email: "user@example.com" });
+    const meetingUrl = "https://zoom.us/j/123456789?pwd=correct";
+    const activeBot = {
+      id: "calendar-meeting",
+      owner_user_id: "other-user",
+      meeting_url: meetingUrl,
+      recall_bot_id: "calendar-bot",
+      starts_later: false,
+      bot_status: "joining" as const,
+      hasOtherBot: false,
+    };
+    vi.mocked(findActiveMeetingBot).mockResolvedValueOnce(activeBot);
+    vi.mocked(shareActiveMeetingBot).mockResolvedValueOnce(true);
+
+    const response = await postMeetingLink({ meetingUrl, createSeparateMeeting: true });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      meetingId: activeBot.id,
+      botId: activeBot.recall_bot_id,
+      status: "joining",
+    });
+    expect(shareActiveMeetingBot).toHaveBeenCalledWith({}, activeBot, {
+      meetingUrl,
+      teamId: workspace.teamId,
+      userId: workspace.userId,
+    });
+    expect(createScheduledMeetingBot).not.toHaveBeenCalled();
+    expect(scheduleRecallBot).not.toHaveBeenCalled();
+  });
+
+  it("reports a matching waiting bot and only dispatches another after fresh confirmation", async () => {
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://app.example.com");
+    getCurrentUser.mockResolvedValue({ id: "auth", email: "user@example.com" });
+    const meetingUrl = "https://zoom.us/j/123456789?pwd=correct";
+    const firstId = "11111111-1111-4111-8111-111111111111";
+    const activeBot = {
+      id: firstId,
+      owner_user_id: "other-user",
+      meeting_url: meetingUrl,
+      recall_bot_id: "calendar-bot",
+      starts_later: false,
+      bot_status: "waiting_room" as const,
+      hasOtherBot: false,
+    };
+    vi.mocked(findActiveMeetingBot)
+      .mockResolvedValueOnce(activeBot)
+      .mockResolvedValueOnce(activeBot)
+      .mockResolvedValueOnce({ ...activeBot, hasOtherBot: true });
+    vi.mocked(shareActiveMeetingBot)
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce(true);
+    createScheduledMeetingBot.mockResolvedValueOnce({ meetingId: "additional-meeting", teamId: workspace.teamId });
+    scheduleRecallBot.mockResolvedValueOnce({ id: "additional-bot" });
+
+    const response = await postMeetingLink({ meetingUrl, showExistingBot: true });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({
+      code: "existing_meeting_bot",
+      activeBot: { meetingId: firstId, status: "waiting_room", canAddAnother: true, access: "shared" },
+    });
+    expect(scheduleRecallBot).not.toHaveBeenCalled();
+
+    const confirmation = { meetingUrl, showExistingBot: true, confirmAdditionalBotFor: firstId };
+    const added = await postMeetingLink(confirmation);
+    expect(added.status).toBe(200);
+    expect(await added.json()).toMatchObject({ meetingId: "additional-meeting", status: "joining" });
+    expect(createScheduledMeetingBot).toHaveBeenCalledWith(expect.objectContaining({ skipCalendarMatch: true }));
+
+    const repeated = await postMeetingLink(confirmation);
+    expect(repeated.status).toBe(409);
+    expect(await repeated.json()).toMatchObject({
+      activeBot: { canAddAnother: false, addAnotherUnavailable: "multiple_bots" },
+    });
+    expect(scheduleRecallBot).toHaveBeenCalledTimes(1);
+  });
+
+  it("explains that a scheduled bot cannot be joined by another yet", async () => {
+    getCurrentUser.mockResolvedValue({ id: "auth", email: "user@example.com" });
+    const meetingUrl = "https://meet.google.com/abc-defg-hij";
+    vi.mocked(findActiveMeetingBot).mockResolvedValueOnce({
+      id: "scheduled-meeting",
+      owner_user_id: workspace.userId,
+      meeting_url: meetingUrl,
+      recall_bot_id: "scheduled-bot",
+      starts_later: true,
+      bot_status: "scheduled" as const,
+      hasOtherBot: false,
+    });
+    vi.mocked(shareActiveMeetingBot).mockResolvedValueOnce(true);
+
+    const response = await postMeetingLink({ meetingUrl, showExistingBot: true });
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({
+      code: "existing_meeting_bot",
+      activeBot: {
+        meetingId: "scheduled-meeting",
+        status: "scheduled",
+        canAddAnother: false,
+        access: "owner",
+        addAnotherUnavailable: "scheduled",
+      },
+    });
+  });
+
+  it("shows a bot found only by later calendar matching instead of silently reusing it", async () => {
+    getCurrentUser.mockResolvedValue({ id: "auth", email: "user@example.com" });
+    const meetingUrl = "https://meet.google.com/abc-defg-hij";
+    const calendarBot = {
+      id: "calendar-meeting",
+      owner_user_id: "calendar-owner",
+      meeting_url: meetingUrl,
+      recall_bot_id: "calendar-bot",
+      starts_later: false,
+      bot_status: "in_call" as const,
+      hasOtherBot: false,
+    };
+    const reused = {
+      meetingId: calendarBot.id,
+      teamId: workspace.teamId,
+      recallBotId: calendarBot.recall_bot_id,
+      reusedBot: calendarBot,
+      reusedBotStatus: "joining" as const,
+    };
+    createScheduledMeetingBot.mockResolvedValueOnce(reused).mockResolvedValueOnce(reused);
+    const calendarEventId = "33333333-3333-4333-8333-333333333333";
+
+    const shown = await postMeetingLink({ meetingUrl, calendarEventId, showExistingBot: true });
+
+    expect(shown.status).toBe(409);
+    expect(await shown.json()).toEqual({
+      code: "existing_meeting_bot",
+      activeBot: { meetingId: calendarBot.id, status: "in_call", canAddAnother: true, access: "shared" },
+    });
+    expect(createScheduledMeetingBot).toHaveBeenCalledWith(expect.objectContaining({ calendarEventId }));
+
+    // Callers that did not ask to see the bot keep sharing it directly.
+    const silent = await postMeetingLink({ meetingUrl, calendarEventId });
+    expect(silent.status).toBe(200);
+    expect(await silent.json()).toMatchObject({ meetingId: calendarBot.id, botId: "calendar-bot", status: "joining" });
+    expect(scheduleRecallBot).not.toHaveBeenCalled();
+    expect(joinScheduledMeetingBotNow).not.toHaveBeenCalled();
+  });
+
+  it("returns the private denial when later calendar matching cannot share the bot", async () => {
+    getCurrentUser.mockResolvedValue({ id: "auth", email: "user@example.com" });
+    const { MeetingBotAccessDeniedError } = await roomErrors();
+    createScheduledMeetingBot.mockRejectedValueOnce(new MeetingBotAccessDeniedError());
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    const response = await postMeetingLink({
+      meetingUrl: "https://meet.google.com/abc-defg-hij",
+      calendarEventId: "33333333-3333-4333-8333-333333333333",
+      showExistingBot: true,
+    });
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({
+      code: "existing_meeting_bot_private",
+      error: MEETING_BOT_ACCESS_DENIED_MESSAGE,
+    });
+    expect(errorSpy).not.toHaveBeenCalled();
+    expect(scheduleRecallBot).not.toHaveBeenCalled();
+    errorSpy.mockRestore();
+  });
+
+  it("returns a retryable busy response when the room lock times out, then shares on retry", async () => {
+    getCurrentUser.mockResolvedValue({ id: "auth", email: "user@example.com" });
+    const meetingUrl = "https://meet.google.com/abc-defg-hij";
+    const { MeetingBotRoomBusyError } = await roomErrors();
+    vi.mocked(withMeetingBotRoomLock).mockRejectedValueOnce(
+      new MeetingBotRoomBusyError({ cause: Object.assign(new Error("lock timeout"), { code: "55P03" }) }),
+    );
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    const busy = await postMeetingLink({ meetingUrl, showExistingBot: true });
+
+    expect(busy.status).toBe(409);
+    expect(busy.headers.get("Retry-After")).toBe("5");
+    expect(await busy.json()).toEqual({
+      code: "meeting_bot_busy",
+      error: "Another request for this call is still finishing. Try again in a few seconds.",
+      retryable: true,
+    });
+    expect(errorSpy).not.toHaveBeenCalled();
+    expect(createScheduledMeetingBot).not.toHaveBeenCalled();
+    expect(scheduleRecallBot).not.toHaveBeenCalled();
+    errorSpy.mockRestore();
+
+    // The first request has since written its bot, so the retry shares it.
+    const firstBot = {
+      id: "first-meeting",
+      owner_user_id: "first-requester",
+      meeting_url: meetingUrl,
+      recall_bot_id: "first-bot",
+      starts_later: false,
+      bot_status: "joining" as const,
+      hasOtherBot: false,
+    };
+    vi.mocked(findActiveMeetingBot).mockResolvedValueOnce(firstBot);
+    vi.mocked(shareActiveMeetingBot).mockResolvedValueOnce(true);
+
+    const retried = await postMeetingLink({ meetingUrl, showExistingBot: true });
+
+    expect(retried.status).toBe(409);
+    expect(await retried.json()).toMatchObject({
+      code: "existing_meeting_bot",
+      activeBot: { meetingId: "first-meeting", access: "shared" },
+    });
+    expect(shareActiveMeetingBot).toHaveBeenCalledWith({}, firstBot, {
+      meetingUrl,
+      teamId: workspace.teamId,
+      userId: workspace.userId,
+    });
+    expect(scheduleRecallBot).not.toHaveBeenCalled();
+  });
+
+  it("rejects confirmation when the matching bot has left", async () => {
+    getCurrentUser.mockResolvedValue({ id: "auth", email: "user@example.com" });
+    const response = await postMeetingLink({
+      meetingUrl: "https://zoom.us/j/123456789",
+      showExistingBot: true,
+      confirmAdditionalBotFor: "11111111-1111-4111-8111-111111111111",
+    });
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ code: "existing_bot_ended" });
+    expect(scheduleRecallBot).not.toHaveBeenCalled();
+  });
+
+  it("does not reveal or duplicate a bot when access cannot be shared", async () => {
+    getCurrentUser.mockResolvedValue({ id: "auth", email: "user@example.com" });
+    vi.mocked(findActiveMeetingBot).mockResolvedValueOnce({
+      id: "private-meeting",
+      owner_user_id: "other-user",
+      meeting_url: "https://zoom.us/j/123456789?pwd=private",
+      recall_bot_id: "private-bot",
+      starts_later: false,
+      bot_status: "joining" as const,
+      hasOtherBot: false,
+    });
+    vi.mocked(shareActiveMeetingBot).mockResolvedValueOnce(false);
+
+    const response = await postMeetingLink({ meetingUrl: "https://zoom.us/j/123456789" });
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({
+      code: "existing_meeting_bot_private",
+      error: MEETING_BOT_ACCESS_DENIED_MESSAGE,
+    });
+    expect(scheduleRecallBot).not.toHaveBeenCalled();
   });
 
   it("asks for the bot organization before creating or scheduling anything", async () => {
@@ -243,6 +518,7 @@ describe("POST /api/meetings/link", () => {
       status: "joining",
     });
     expect(createScheduledMeetingBot).toHaveBeenCalledWith({
+      roomClient: {},
       workspace,
       organizationDomain: "example.com",
       sessionUser: {
@@ -430,6 +706,7 @@ describe("POST /api/meetings/link", () => {
 
     expect(response.status).toBe(200);
     expect(createScheduledMeetingBot).toHaveBeenCalledWith({
+      roomClient: {},
       workspace,
       organizationDomain: "example.com",
       calendarEventId: "33333333-3333-4333-8333-333333333333",
@@ -464,6 +741,7 @@ describe("POST /api/meetings/link", () => {
 
     expect(response.status).toBe(200);
     expect(createScheduledMeetingBot).toHaveBeenCalledWith({
+      roomClient: {},
       workspace,
       organizationDomain: "example.com",
       meetingUrl: "https://meet.google.com/new-call",
@@ -611,6 +889,7 @@ describe("POST /api/meetings/link", () => {
       status: "joining",
     });
     expect(createScheduledMeetingBot).toHaveBeenCalledWith({
+      roomClient: {},
       workspace,
       organizationDomain: "example.com",
       sessionUser: {

@@ -268,6 +268,8 @@ Replacement generation tests also cover atomic registration and repeat completio
 
 Multiple account and organization bot regressions: `npx vitest run tests/organization-workspaces.test.ts tests/organization-bot-profiles.test.ts tests/team-settings-access.test.ts tests/google-calendar-oauth.test.ts tests/calendar-oauth-callback-route.test.ts tests/calendar-sync-button-interactions.test.tsx tests/calendar-auto-join.test.ts`. These tests verify local behavior; real Google consent, bot participation, and production domain configuration require separate verification.
 
+Same room bot regressions: `npx vitest run tests/meeting-bot-room.test.ts tests/meeting-link-route.test.ts tests/meeting-form-interactions.test.tsx tests/calendar-auto-join.test.ts`. They cover sharing an active bot instead of sending a duplicate, showing a bot found after calendar matching, the retryable busy response when the room lock times out, refused Add another bot confirmations, and the dialog's accessible description. The lock itself is mocked; concurrent requests against PostgreSQL and real Recall latency require separate verification.
+
 Company calendar consolidation is verified against PostgreSQL with `psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file tests/iosf-company-migration.sql`. Run it only against a test database after applying all migrations. The transaction rolls back its fixtures and checks preserved meeting IDs, duplicate historical in person meetings, calendar references, administrator access, bot artwork, and private note isolation. Organization switching also has a rendered regression in `tests/team-settings-page.test.tsx` that checks unsaved names and preferred bot state do not carry into another domain.
 
 ## Organization workflow checks

@@ -210,6 +210,8 @@ Button labels should describe the outcome: `Upload audio`, `Copy transcript`, `R
 
 After successfully adding a meeting link, open the returned meeting's detail page so the user can write notes while the bot joins or waits for its scheduled start. Apply this after bot selection and nearby meeting confirmation as well.
 
+If the link matches a bot already sent to the call, including one found only after calendar matching, keep the user on the add page and show its current status in a confirmation dialog. The title says the call already has a bot; the description says where the bot is (a bot in the call but not recording yet tells the user the host may need to allow recording), whether access was just granted, and either that Add another bot creates a separate recording or why it is unavailable. Open meeting is the primary action and takes the requester to the shared meeting. Cancel closes the dialog and keeps the link. Add another bot sends a second bot only after the requester confirms. If the bot changed before confirmation, add nothing, announce the change, and move focus to Open meeting. If the other bot left, close the dialog, keep the link, and ask the user to select Add meeting bot again. When the meeting cannot be shared, or another request for the room is still finishing, say what to do next without naming the meeting or its owner.
+
 Group fields by one user decision. Put labels above inputs. Keep helper text brief and close to the relevant field. Reveal advanced controls only when requested.
 
 Use the shared shadcn components for selects, comboboxes, menus, dialogs, and other interactive controls. Preserve free text entry when a suggestion list is helpful but not exhaustive.

@@ -1,3 +1,4 @@
+import type { PoolClient } from "pg";
 import { and, asc, eq, gte, ilike, inArray, lte, or, sql } from "drizzle-orm";
 
 import { SharedOnlyAccessError } from "@/lib/access-errors";
@@ -5,6 +6,8 @@ import { SharedOnlyAccessError } from "@/lib/access-errors";
 import { db } from "@/db/client";
 import { calendarEvents, meetings, transcriptSegments } from "@/db/schema";
 import type { SessionUser } from "@/lib/auth";
+import { findActiveMeetingBot, shareActiveMeetingBot } from "@/lib/meeting-bot-room";
+import { MeetingBotAccessDeniedError } from "@/lib/meeting-bot-room-errors";
 import type { SupportedMeetingPlatform } from "@/lib/meeting-links";
 import { reconcileMeetingSharingForMeeting } from "@/lib/meeting-share-rules";
 import { getMeetingManagerCondition } from "@/lib/meeting-write-policy";
@@ -23,6 +26,7 @@ type CreateScheduledMeetingBotInput = {
   platform: SupportedMeetingPlatform;
   now?: Date;
   skipCalendarMatch?: boolean;
+  roomClient?: PoolClient;
   organizationDomain?: string;
 };
 
@@ -75,6 +79,31 @@ export async function createScheduledMeetingBot(
   }
 
   if (calendarEvent) {
+    if (input.roomClient) {
+      const room = { teamId: workspace.teamId, meetingUrl: input.meetingUrl };
+      const activeBot = await findActiveMeetingBot(input.roomClient, {
+        ...room,
+        calendarEventId: calendarEvent.id,
+        now,
+      });
+      if (activeBot && (activeBot.owner_user_id !== workspace.userId || !input.calendarEventId)) {
+        if (!await shareActiveMeetingBot(input.roomClient, activeBot, {
+          ...room,
+          userId: workspace.userId,
+        })) {
+          throw new MeetingBotAccessDeniedError();
+        }
+        // The caller decides whether to share silently or show the bot first.
+        return {
+          meetingId: activeBot.id,
+          teamId: workspace.teamId,
+          recallBotId: activeBot.recall_bot_id,
+          reusedBot: activeBot,
+          reusedBotStatus: activeBot.starts_later ? "scheduled" as const : "joining" as const,
+        };
+      }
+    }
+
     const existingMeeting = await findMeetingForCalendarEvent({
       calendarEventId: calendarEvent.id,
       workspace,
@@ -194,7 +223,6 @@ export async function markMeetingBotScheduled(input: {
     .set({
       recallBotId: input.recallBotId,
       ...(input.botName ? { botDisplayName: input.botName } : {}),
-      status: "scheduled",
       updatedAt: new Date(),
     })
     .where(eq(meetings.id, input.meetingId));

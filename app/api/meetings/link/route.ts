@@ -1,3 +1,4 @@
+import type { PoolClient } from "pg";
 import { MeetingCompositionError } from "@/lib/meeting-composition-error";
 import { z } from "zod";
 
@@ -11,6 +12,18 @@ import {
   markMeetingBotFailed,
   markMeetingBotScheduled,
 } from "@/lib/meeting-bot-records";
+import {
+  findActiveMeetingBot,
+  shareActiveMeetingBot,
+  withMeetingBotRoomLock,
+  type ActiveMeetingBot,
+} from "@/lib/meeting-bot-room";
+import {
+  MeetingBotAccessDeniedError,
+  MeetingBotRoomBusyError,
+  meetingBotAccessDeniedResponse,
+  meetingBotRoomBusyResponse,
+} from "@/lib/meeting-bot-room-errors";
 import { joinScheduledMeetingBotNow } from "@/lib/meeting-bot-join";
 import {
   findMeetingBotRecoveryCandidates,
@@ -40,6 +53,8 @@ const requestSchema = z
     organizationDomain: z.string().max(253).optional(),
     calendarEventId: z.uuid().optional(),
     createSeparateMeeting: z.boolean().optional(),
+    showExistingBot: z.boolean().optional(),
+    confirmAdditionalBotFor: z.uuid().optional(),
     meetingUrl: z.url(),
     recoveryMeetingId: z.uuid().optional(),
   })
@@ -49,6 +64,7 @@ const requestSchema = z
         Boolean(value.calendarEventId),
         value.createSeparateMeeting === true,
         Boolean(value.recoveryMeetingId),
+        Boolean(value.confirmAdditionalBotFor),
       ].filter(Boolean).length <= 1,
     { message: "Choose one meeting destination" },
   );
@@ -87,22 +103,10 @@ export async function POST(request: Request) {
     result.data.createSeparateMeeting ||
     result.data.recoveryMeetingId,
   );
-  let scheduledMeeting: {
-    meetingId: string;
-    teamId: string;
-    startAt?: string;
-    recallBotId?: string;
-    resumeRecording?: boolean;
-    continued?: boolean;
-  };
-  let skipUnconfirmedCalendarMatch = false;
-
-  let scheduledRecallBotId: string | null = null;
-  let organizationDomain: string | undefined;
-
   try {
     let workspace = await getOrCreateWorkspaceForSessionUser(user,
       result.data.recoveryMeetingId ? { meetingId: result.data.recoveryMeetingId } : { ignoreSelection: true });
+    let organizationDomain: string | undefined;
     if (!isRecovery) {
       const selection = await selectMeetingBotChoice(workspace, result.data);
       if (selection.choices) {
@@ -112,6 +116,84 @@ export async function POST(request: Request) {
       organizationDomain = selection.organizationDomain;
     }
     await assertCanCreateMeetings(workspace);
+
+    const room = { teamId: workspace.teamId, meetingUrl };
+    const confirmation = result.data.confirmAdditionalBotFor;
+    return await withMeetingBotRoomLock(room, async (client) => {
+      const existingBot = await findActiveMeetingBot(client, room);
+      if (existingBot) {
+        const shared = await shareActiveMeetingBot(client, existingBot, {
+          ...room,
+          userId: workspace.userId,
+        });
+        if (!shared) {
+          return meetingBotAccessDeniedResponse();
+        }
+
+        const canAddAnother = !existingBot.starts_later && !existingBot.hasOtherBot;
+        if (confirmation !== existingBot.id || !canAddAnother) {
+          if (result.data.showExistingBot || confirmation) {
+            return existingMeetingBotResponse(existingBot, workspace.userId);
+          }
+          return Response.json({
+            botId: existingBot.recall_bot_id,
+            meetingId: existingBot.id,
+            meetingUrl,
+            platform,
+            status: existingBot.starts_later ? "scheduled" : "joining",
+          });
+        }
+      } else if (confirmation) {
+        return Response.json({
+          code: "existing_bot_ended",
+          error: "The other bot has left this call. Select Add meeting bot again to send a new one. Your link is still filled in.",
+        }, { status: 409 });
+      }
+
+      return createAndDispatchMeetingBot({
+        choice: confirmation ? { meetingUrl, createSeparateMeeting: true } : result.data,
+        hasMeetingChoice: Boolean(confirmation) || hasMeetingChoice,
+        isRecovery,
+        meetingUrl,
+        organizationDomain,
+        platform,
+        roomClient: client,
+        user,
+        workspace,
+      });
+    });
+  } catch (error) {
+    return handleMeetingCreationError(error, user.id, platform);
+  }
+}
+
+async function createAndDispatchMeetingBot({
+  choice, hasMeetingChoice, isRecovery, meetingUrl, organizationDomain, platform, roomClient, user, workspace,
+}: {
+  choice: z.infer<typeof requestSchema>;
+  hasMeetingChoice: boolean;
+  isRecovery: boolean;
+  meetingUrl: string;
+  organizationDomain?: string;
+  platform: NonNullable<ReturnType<typeof detectBotSupportedMeetingPlatform>>;
+  roomClient: PoolClient;
+  user: NonNullable<Awaited<ReturnType<typeof getCurrentUser>>>;
+  workspace: Awaited<ReturnType<typeof getOrCreateWorkspaceForSessionUser>>;
+}) {
+  let scheduledMeeting: {
+    meetingId: string;
+    teamId: string;
+    startAt?: string;
+    recallBotId?: string;
+    reusedBot?: ActiveMeetingBot;
+    reusedBotStatus?: "scheduled" | "joining";
+    resumeRecording?: boolean;
+    continued?: boolean;
+  };
+  let skipUnconfirmedCalendarMatch = false;
+  let scheduledRecallBotId: string | null = null;
+
+  try {
     if (!hasMeetingChoice) {
       const now = new Date();
       const [calendarMeetings, recentMeetings] = await Promise.all([
@@ -164,52 +246,48 @@ export async function POST(request: Request) {
       }
     }
 
-    scheduledMeeting = result.data.recoveryMeetingId
+    scheduledMeeting = choice.recoveryMeetingId
       ? await prepareMeetingBotRecovery({
-          meetingId: result.data.recoveryMeetingId,
+          meetingId: choice.recoveryMeetingId,
           meetingUrl,
           platform,
           sessionUser: user,
           workspace,
         })
       : await createScheduledMeetingBot({
-          ...(result.data.calendarEventId
-            ? { calendarEventId: result.data.calendarEventId }
+          ...(choice.calendarEventId
+            ? { calendarEventId: choice.calendarEventId }
             : {}),
           sessionUser: user,
           workspace,
           organizationDomain,
+          roomClient,
           meetingUrl,
           platform,
-          ...(result.data.createSeparateMeeting || skipUnconfirmedCalendarMatch
+          ...(choice.createSeparateMeeting || skipUnconfirmedCalendarMatch
             ? { skipCalendarMatch: true }
             : {}),
         });
   } catch (error) {
-    console.error("meeting_link_scheduling_failure", {
-      errorMessage: getErrorMessage(error),
-      phase: "create_meeting",
-      platform,
-      telemetry: createTelemetryErrorContext({
-        error,
-        eventName: "meeting_link_scheduling_failure",
-        handled: true,
-        operation: "meeting.bot.create",
-        source: "server",
-      }),
-      userId: user.id,
-    });
-    if (error instanceof MeetingCompositionError) return Response.json({ error: error.message }, { status: error.status });
-    const response = handleMeetingLinkError(error);
-
-    if (response) {
-      return response;
-    }
-
-    return Response.json({ error: "Meeting unavailable" }, { status: 500 });
+    return handleMeetingCreationError(error, user.id, platform);
   }
 
   if (scheduledMeeting.continued) return Response.json({ meetingId: scheduledMeeting.meetingId, status: "joining", meetingUrl, platform });
+
+  if (scheduledMeeting.reusedBotStatus) {
+    // A bot found only after calendar matching is shown the same way as one
+    // found by room, so the requester can open it instead of being moved.
+    if (choice.showExistingBot && scheduledMeeting.reusedBot) {
+      return existingMeetingBotResponse(scheduledMeeting.reusedBot, workspace.userId);
+    }
+    return Response.json({
+      botId: scheduledMeeting.recallBotId,
+      meetingId: scheduledMeeting.meetingId,
+      meetingUrl,
+      platform,
+      status: scheduledMeeting.reusedBotStatus,
+    });
+  }
 
   if (scheduledMeeting.recallBotId) {
     try {
@@ -312,6 +390,54 @@ export async function POST(request: Request) {
 
     return Response.json({ error: "Meeting bot unavailable" }, { status: 502 });
   }
+}
+
+function existingMeetingBotResponse(bot: ActiveMeetingBot, userId: string) {
+  // A scheduled bot has not joined yet, and a room that already has more than
+  // one bot should not gain another from this shortcut.
+  const addAnotherUnavailable = bot.starts_later
+    ? "scheduled" as const
+    : bot.hasOtherBot
+      ? "multiple_bots" as const
+      : null;
+
+  return Response.json({
+    code: "existing_meeting_bot",
+    activeBot: {
+      meetingId: bot.id,
+      status: bot.bot_status,
+      canAddAnother: addAnotherUnavailable === null,
+      access: bot.owner_user_id === userId ? "owner" : "shared",
+      ...(addAnotherUnavailable ? { addAnotherUnavailable } : {}),
+    },
+  }, { status: 409 });
+}
+
+function handleMeetingCreationError(error: unknown, userId: string, platform: string) {
+  // Expected room outcomes, not scheduling failures.
+  if (error instanceof MeetingBotRoomBusyError) return meetingBotRoomBusyResponse(error);
+  if (error instanceof MeetingBotAccessDeniedError) return meetingBotAccessDeniedResponse();
+  console.error("meeting_link_scheduling_failure", {
+    errorMessage: getErrorMessage(error),
+    phase: "create_meeting",
+    platform,
+    telemetry: createTelemetryErrorContext({
+      error,
+      eventName: "meeting_link_scheduling_failure",
+      handled: true,
+      operation: "meeting.bot.create",
+      source: "server",
+    }),
+    userId,
+  });
+  if (error instanceof MeetingCompositionError) return Response.json({ error: error.message }, { status: error.status });
+  const response = handleMeetingLinkError(error);
+
+  if (response) {
+    return response;
+  }
+
+  return Response.json({ error: "Meeting unavailable" }, { status: 500 });
 }
 
 type PotentialMeeting = {
