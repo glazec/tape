@@ -67,6 +67,21 @@ for url in [computer, microphone] {
     try writer.finish()
     precondition(LocalAudioLevelMeter.captureLevel(from: buffer, writer: writer) == 0)
 }
+let resumed = directory.appendingPathComponent("resumed.m4a")
+let resumedWriter = try CompressedAudioWriter(outputURL: resumed)
+let now = Date()
+resumedWriter.write(buffer, at: now)
+resumedWriter.write(buffer, at: now.addingTimeInterval(4.1))
+try resumedWriter.finish()
+let resumedFile = try AVAudioFile(forReading: resumed)
+let rate = resumedFile.processingFormat.sampleRate
+precondition(abs(Double(resumedFile.length) / rate - 4.2) < 0.1)
+let pcm = AVAudioPCMBuffer(pcmFormat: resumedFile.processingFormat, frameCapacity: AVAudioFrameCount(resumedFile.length))!
+try resumedFile.read(into: pcm)
+let decodedGap = UnsafeBufferPointer(start: pcm.floatChannelData![0], count: Int(pcm.frameLength))
+precondition(decodedGap.prefix(4800).contains { abs($0) > 0.02 })
+precondition(decodedGap[48000..<144000].allSatisfy { abs($0) < 0.001 })
+precondition(decodedGap.suffix(6000).contains { abs($0) > 0.02 })
 let interrupted = directory.appendingPathComponent("interrupted.m4a")
 let recorder = try SystemAudioTrackRecorder(outputURL: interrupted, onAudioLevel: { _ in })
 let stream = SCStream(filter: SCContentFilter(), configuration: SCStreamConfiguration(), delegate: nil)

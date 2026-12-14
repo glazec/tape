@@ -146,6 +146,7 @@ async function main() {
   input.on("line", (line) => {
     try {
       const message = JSON.parse(line);
+      if (message?.type === "resume_audio") void lifecycle?.resumeAudio();
       if (message?.type === "stop") void stop();
       if (message?.type === "shutdown") {
         cancelParentProcessMonitor();
@@ -163,6 +164,7 @@ async function main() {
     helperExited = true;
     lifecycle?.helperExited();
   });
+  RecallAiSdk.addEventListener("media-capture-status", event => lifecycle?.audioStatus(event));
   addSdkEventListeners(() => {
     void stop();
   }, (event) => {

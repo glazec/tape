@@ -54,3 +54,31 @@ test("a crashed SDK helper still lets stop and shutdown finish", async () => {
   await lifecycle.shutdown();
   assert.deepEqual(calls, ["stopped", "shutdown", "exit:0"]);
 });
+
+test("only target audio loss resumes, and only a capture event clears the outage", async () => {
+  const events = []
+  const calls = []
+  const lifecycle = createRecordingLifecycle({
+    sdk: {
+      resumeRecording: async ({ windowId }) => { calls.push(windowId); throw new Error("busy") },
+      stopRecording: async () => {},
+    },
+    windowId: "a", send: event => events.push(event), exit: () => {},
+  })
+  const loss = { window: { id: "a" }, type: "audio", capturing: false }
+  lifecycle.audioStatus({ ...loss, type: "video" })
+  lifecycle.audioStatus({ ...loss, window: { id: "b" } })
+  await lifecycle.resumeAudio()
+  assert.deepEqual(calls, [])
+  lifecycle.audioStatus(loss)
+  lifecycle.audioStatus(loss)
+  await Promise.all([lifecycle.resumeAudio(), lifecycle.resumeAudio()])
+  await lifecycle.resumeAudio()
+  lifecycle.audioStatus({ ...loss, capturing: true })
+  await lifecycle.resumeAudio()
+  assert.deepEqual(events.map(event => event.capturing), [false, true])
+  lifecycle.audioStatus(loss)
+  await lifecycle.stop()
+  await lifecycle.resumeAudio()
+  assert.deepEqual(calls, ["a", "a"])
+})

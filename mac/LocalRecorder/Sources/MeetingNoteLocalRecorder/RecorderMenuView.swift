@@ -205,6 +205,26 @@ struct RecorderMenuView: View {
             .foregroundStyle(TapePalette.ash)
             .frame(height: 14)
 
+            if let notice = model.audioNotice {
+                Text(notice)
+                    .font(.callout)
+                    .foregroundStyle(TapePalette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 8)
+            } else if !model.isRecording && !model.audioGaps.isEmpty {
+                DisclosureGroup("Audio gaps in last recording (\(model.audioGaps.count))") {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(model.audioGaps.indices, id: \.self) { index in
+                                Text(model.audioGaps[index].description).monospacedDigit()
+                            }
+                        }
+                    }.frame(maxHeight: 110)
+                }
+                .font(.caption)
+                .padding(.top, 8)
+            }
+
             if model.isRecording {
                 // Full width like the ready card: the toolbar overlay ends above the card's top edge.
                 RecordingDestinationCard(model: model, togglePicker: toggleMeetingPicker)
@@ -629,8 +649,8 @@ struct RecorderMenuView: View {
         }
         if model.isRecording {
             return RecorderSummaryState(
-                eyebrow: model.captureNaturallyEnded ? "Capture ended" : "Recording",
-                tone: TapePalette.coral,
+                eyebrow: model.captureNaturallyEnded ? "Capture ended" : (model.audioReconnecting ? "Reconnecting" : "Recording"),
+                tone: model.audioReconnecting ? TapePalette.amber : TapePalette.coral,
                 title: title,
                 detail: "",
                 actionTitle: "Stop",

@@ -192,6 +192,20 @@ enum LocalRecorderSnapshot {
         recording.meterLevels.microphone = 0.55
         recording.meterLevels.systemAudio = 0.32
 
+        let interrupted = RecorderAppModel(snapshotBearerToken: "token")
+        interrupted.permissionChecklist = granted
+        interrupted.isRecording = true
+        interrupted.recordingStartedAt = recording.recordingStartedAt
+        interrupted.activeRecordingTitle = recording.activeRecordingTitle
+        interrupted.audioReconnecting = true
+        interrupted.audioNotice = "Microphone interrupted. Reconnecting…"
+
+        let gaps = RecorderAppModel(snapshotBearerToken: "token")
+        gaps.permissionChecklist = granted
+        var mic = AudioContinuity(.microphone)
+        _ = mic.check(now: 12, lastWrite: 12)
+        gaps.audioGaps = [mic.unfinishedGap(at: 22)!]
+
         let picker = RecorderAppModel(snapshotBearerToken: "token")
         picker.permissionChecklist = granted
         picker.isRecording = true
@@ -310,6 +324,7 @@ enum LocalRecorderSnapshot {
 
         return [
             ("signed-out", signedOut), ("upcoming", upcoming), ("recording", recording),
+            ("interrupted", interrupted), ("audio-gaps", gaps),
             ("upload-issue", uploadIssue), ("settings", settings), ("permissions", permissions),
             ("meeting-picker", picker), ("end-prompt", prompt),
             ("upload-receipt", receipt), ("recording-conflict", conflict),

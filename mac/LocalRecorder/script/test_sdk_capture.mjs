@@ -20,12 +20,19 @@ const controlFile = process.argv[process.argv.indexOf("--control-file") + 1];
 const mode = controlFile.endsWith("/second.control") ? "during-stop" : process.env.TAPE_TEST_SDK_EXIT_MODE;
 if (mode === "pipe-race") closeSync(0);
 process.stdout.write(JSON.stringify({ type: "started", windowId: "window" }) + "\\n");
+if (mode === "audio-loss") {
+  process.stdout.write(JSON.stringify({ type: "audio_status", windowId: "window", capturing: false }) + "\\n");
+  process.stdout.write(JSON.stringify({ type: "audio_status", windowId: "other", capturing: true }) + "\\n");
+}
 if (process.env.TAPE_TEST_SDK_EXIT_MODE === "startup-exit") process.exit(9);
 if (["before-stop", "pipe-race"].includes(mode)) setInterval(() => {
   if (readFileSync(controlFile, "utf8") === "exit") process.exit(9);
 }, 10);
 if (mode !== "pipe-race") readline.createInterface({input: process.stdin}).on("line", line => {
   const command = JSON.parse(line);
+  if (command.type === "resume_audio") {
+    process.stdout.write(JSON.stringify({ type: "audio_status", windowId: "window", capturing: true }) + "\\n");
+  }
   if (command.type === "stop") process.exit(8); // Deliberately no stopped ack.
   if (command.type === "shutdown") process.exit(0);
 });
@@ -66,6 +73,15 @@ enum LocalRecorderFileLocations {
     }
     let controlFile = LocalRecorderFileLocations.uploadQueueDirectoryURL()
       .deletingLastPathComponent().appendingPathComponent("sdk-controls/first.control")
+    if mode == "audio-loss" {
+      let deadline = Date().addingTimeInterval(3)
+      while !controller.audioInterrupted && Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+      precondition(controller.audioInterrupted)
+      controller.resumeAudio()
+      precondition(controller.audioInterrupted)
+      while controller.audioInterrupted && Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+      precondition(!controller.audioInterrupted)
+    }
     if mode == "before-stop" {
       try Data("exit".utf8).write(to: controlFile, options: .atomic)
       let deadline = Date().addingTimeInterval(5)
@@ -95,7 +111,7 @@ enum LocalRecorderFileLocations {
   execFileSync("xcrun", ["swiftc", "-swift-version", "6", "-parse-as-library", join(directory, "Probe.swift"), "-o", join(directory, "probe")]);
 });
 after(() => { if (directory) rmSync(directory, { recursive: true, force: true }); });
-for (const mode of ["before-stop", "during-stop", "startup-exit", "pipe-race"]) {
+for (const mode of ["before-stop", "during-stop", "startup-exit", "pipe-race", "audio-loss"]) {
   test(`SDK process exits ${mode} without a stopped acknowledgment`, () => {
     const output = execFileSync(join(directory, "probe"), [], {
       encoding: "utf8", timeout: 15_000,

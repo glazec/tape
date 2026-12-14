@@ -138,6 +138,7 @@ extension RecorderAppModel {
         recallSDKController.onLifecycleEvent = { [weak self] id, event in
             guard let self, self.captureSessionID == id, self.isRecording, !self.isFinishingRecording else { return }
             if event == .recordingEnded {
+                self.endAudioWatch()
                 self.captureNaturallyEnded = true
                 self.statusText = "Meeting capture ended"
                 Task { await self.stopRecallSDKLevelMetering() }
@@ -365,6 +366,7 @@ extension RecorderAppModel {
             isFinishingRecording = false
             return
         }
+        endAudioWatch()
         let backend = activeRecordingBackend
         var sdkRecordingID: String?
         var sdkHadCapture = true
@@ -382,7 +384,7 @@ extension RecorderAppModel {
                 if let retainedStoppedPayload { payload = retainedStoppedPayload }
                 else {
                     if !continueNatively { statusText = "Saving audio to this Mac" }
-                    let result = try await captureController.stop()
+                    let result = try await captureController.stop(gaps: audioGaps)
                     payload = result.payload
                     retainedStoppedPayload = payload
                 }

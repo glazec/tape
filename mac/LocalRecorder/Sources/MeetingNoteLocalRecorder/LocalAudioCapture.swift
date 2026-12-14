@@ -161,7 +161,7 @@ enum LocalRecordingCaptureError: LocalizedError {
 
 @MainActor
 final class LocalRecordingCaptureController {
-    private var activeSession: LocalRecordingCaptureSession?
+    private(set) var activeSession: LocalRecordingCaptureSession?
 
     func start(
         fallbackIntentId: String,
@@ -189,13 +189,13 @@ final class LocalRecordingCaptureController {
         activeSession = session
     }
 
-    func stop() async throws -> LocalRecordingCaptureResult {
+    func stop(gaps: [AudioGap]) async throws -> LocalRecordingCaptureResult {
         guard let activeSession else {
             throw LocalRecordingCaptureError.noActiveRecording
         }
 
         self.activeSession = nil
-        return try await activeSession.stop()
+        return try await activeSession.stop(gaps: gaps)
     }
 }
 
@@ -209,7 +209,7 @@ final class LocalRecordingCaptureSession {
     private let fallbackIntentId: String
     private let microphoneAudioURL: URL
     private let microphoneRecorder: MicrophoneTrackRecorder
-    private let startedAt: Date
+    let startedAt: Date
     private let synthesizedAudioURL: URL
     private var isSystemAudioRecording = false
     private let systemRecorder: SystemAudioTrackRecorder
@@ -261,6 +261,8 @@ final class LocalRecordingCaptureSession {
     func start() async throws {
         do {
             try await screenshots.start()
+            microphoneRecorder.writer?.begin(at: startedAt)
+            systemRecorder.writer?.begin(at: startedAt)
             try microphoneRecorder.start()
             try await systemRecorder.start()
             isSystemAudioRecording = true
@@ -272,7 +274,25 @@ final class LocalRecordingCaptureSession {
         }
     }
 
-    func stop() async throws -> LocalRecordingCaptureResult {
+    private var restartingSystem: Task<Void, Never>?
+
+    func lastWrite(_ track: AudioGap.Track) -> Date? {
+        (track == .microphone ? microphoneRecorder.writer : systemRecorder.writer)?.lastWrite
+    }
+
+    func reconnect(_ track: AudioGap.Track) {
+        if track == .microphone {
+            try? microphoneRecorder.restart()
+        } else if restartingSystem == nil {
+            restartingSystem = Task { [weak self, systemRecorder] in
+                defer { self?.restartingSystem = nil }
+                try? await systemRecorder.restart()
+            }
+        }
+    }
+
+    func stop(gaps: [AudioGap]) async throws -> LocalRecordingCaptureResult {
+        restartingSystem?.cancel()
         let stoppedAt = Date()
         let capturedScreenshots = await screenshots.stop()
         if isSystemAudioRecording {
@@ -312,7 +332,8 @@ final class LocalRecordingCaptureSession {
                 container: "m4a",
                 firstSampleTime: 0
             ),
-            activityWindows: activitySampler.snapshot(stoppedAt: stoppedAt)
+            activityWindows: activitySampler.snapshot(stoppedAt: stoppedAt),
+            audioGaps: gaps.isEmpty ? nil : gaps
         )
         let payload = LocalRecordingUploadPayload(
             fallbackIntentId: fallbackIntentId,
@@ -570,7 +591,7 @@ final class MicrophoneTrackRecorder {
     private var hasInputTap = false
     private let usesVoiceProcessing: Bool
     private let onAudioLevel: @Sendable (Float) -> Void
-    private let writer: CompressedAudioWriter?
+    fileprivate let writer: CompressedAudioWriter?
 
     init(
         outputURL: URL,
@@ -661,6 +682,11 @@ final class MicrophoneTrackRecorder {
         engine = AVAudioEngine()
     }
 
+    func restart() throws {
+        resetEngine()
+        try start()
+    }
+
     func stop() {
         resetEngine()
         writer?.close()
@@ -690,7 +716,7 @@ final class MicrophoneTrackRecorder {
 final class SystemAudioTrackRecorder: NSObject, @unchecked Sendable, SCStreamOutput, SCStreamDelegate {
     private let onAudioLevel: @Sendable (Float) -> Void
     private let queue = DispatchQueue(label: "tech.inevitable.meeting-note.local-recorder.system-audio")
-    private let writer: CompressedAudioWriter?
+    fileprivate let writer: CompressedAudioWriter?
     private var stream: SCStream?
 
     init(
@@ -732,18 +758,35 @@ final class SystemAudioTrackRecorder: NSObject, @unchecked Sendable, SCStreamOut
         let filter = SCContentFilter(display: display, excludingWindows: [])
         let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
         try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: queue)
+        try Task.checkCancellation()
         try await stream.startCapture()
+        if Task.isCancelled {
+            try? stream.removeStreamOutput(self, type: .audio)
+            try? await stream.stopCapture()
+            throw CancellationError()
+        }
         self.stream = stream
     }
 
-    func stop() async {
-        guard let stream else {
-            writer?.close()
-            return
+    @MainActor
+    func restart() async throws {
+        try Task.checkCancellation()
+        if let previous = stream {
+            stream = nil
+            try? previous.removeStreamOutput(self, type: .audio)
+            try? await previous.stopCapture()
         }
+        try Task.checkCancellation()
+        try await start()
+    }
 
-        try? await stream.stopCapture()
-        self.stream = nil
+    @MainActor
+    func stop() async {
+        if let previous = stream {
+            stream = nil
+            try? previous.removeStreamOutput(self, type: .audio)
+            try? await previous.stopCapture()
+        }
         writer?.close()
     }
 
@@ -777,6 +820,10 @@ final class CompressedAudioWriter: @unchecked Sendable {
     private var file: AVAudioFile?
     private let lock = NSLock()
     private var error: Error?
+    private var captureStart: Date?
+    private var lastBufferAt: Date?
+    func begin(at start: Date) { lock.withLock { captureStart = start } }
+    var lastWrite: Date? { lock.withLock { lastBufferAt } }
 
     init(outputURL: URL) throws {
         file = try AVAudioFile(forWriting: outputURL, settings: [
@@ -790,17 +837,33 @@ final class CompressedAudioWriter: @unchecked Sendable {
     }
 
     @discardableResult
-    func write(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+    func write(_ buffer: AVAudioPCMBuffer, at now: Date? = nil) -> AVAudioPCMBuffer? {
         lock.lock()
         defer { lock.unlock() }
-        guard let file, error == nil else { return nil }
+        guard let file else { return nil }
         do {
             let converted = try LocalAudioBufferConverter.convert(buffer, to: file.processingFormat)
+            guard converted.frameLength > 0 else { return nil }
+            if let now, let previous = lastBufferAt ?? captureStart, now.timeIntervalSince(previous) >= 3 {
+                // The other source keeps recording. Preserve its position in the mix.
+                let rate = file.processingFormat.sampleRate
+                var missing = Int((now.timeIntervalSince(previous) * rate).rounded()) - Int(converted.frameLength)
+                guard let silence = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(rate)),
+                      let channel = silence.floatChannelData?[0] else { throw LocalRecordingCaptureError.audioBufferUnavailable }
+                channel.update(repeating: 0, count: Int(rate))
+                while missing > 0 {
+                    silence.frameLength = AVAudioFrameCount(min(missing, Int(rate)))
+                    try file.write(from: silence)
+                    missing -= Int(silence.frameLength)
+                }
+            }
             try file.write(from: converted)
+            error = nil
+            lastBufferAt = now
             return converted
         } catch {
+            if self.error == nil { LocalRecorderTelemetry.capture(error, operation: .audioWrite) }
             self.error = error
-            LocalRecorderTelemetry.capture(error, operation: .audioWrite)
             return nil
         }
     }
@@ -941,7 +1004,7 @@ enum LocalAudioLevelMeter {
     static func captureLevel(from buffer: AVAudioPCMBuffer, writer: CompressedAudioWriter?) -> Float {
         let converted: AVAudioPCMBuffer?
         if let writer {
-            converted = writer.write(buffer)
+            converted = writer.write(buffer, at: Date())
         } else {
             converted = try? LocalAudioBufferConverter.convert(buffer, to: LocalTrackAudioFormat.processingFormat)
         }

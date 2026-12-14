@@ -96,6 +96,12 @@ func check(enable: Bool, start: Bool, plain: Bool, meter: Bool = false) throws {
     precondition(engines.filter { !$0.running }.allSatisfy { !$0.inputNode.tapped })
     precondition(selectedDevices.allSatisfy { $0 == 42 })
     if !meter && (enable || start) { precondition(selectedDevices.count >= 2) }
+    let originalWriter = recorder.writer
+    failEnable = false; failStart = false; failPlain = false
+    try recorder.restart()
+    precondition(engines.filter { $0.running }.count == 1)
+    precondition(engines.dropLast().allSatisfy { !$0.running && !$0.inputNode.tapped })
+    precondition(recorder.writer === originalWriter && originalWriter?.closed != true)
     recorder.stop(); recorder.stop()
     precondition(engines.allSatisfy { !$0.running && !$0.inputNode.tapped })
 }

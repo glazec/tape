@@ -234,11 +234,13 @@ struct MeetingNoteLocalRecorderApp: App {
 private struct RecorderMenuBarLabel: View {
     let model: RecorderAppModel
     @State private var isRecording = false
+    @State private var reconnecting = false
 
     var body: some View {
         // Keep the app scene independent of recorder status, uploads and other panel updates.
-        Label(LocalRecorderAppIdentity.name, systemImage: isRecording ? "record.circle.fill" : "waveform")
+        Label(LocalRecorderAppIdentity.name, systemImage: reconnecting ? "exclamationmark.triangle.fill" : (isRecording ? "record.circle.fill" : "waveform"))
             .labelStyle(.iconOnly)
+            .onReceive(model.$audioReconnecting.removeDuplicates()) { reconnecting = $0 }
             .onReceive(model.$isRecording.removeDuplicates()) { isRecording = $0 }
     }
 }
@@ -283,6 +285,12 @@ final class RecorderAppModel: NSObject, ObservableObject, UNUserNotificationCent
             if !isRecording { recordingStoppedAt = nil }
         }
     }
+    @Published var audioReconnecting = false
+    @Published var audioNotice: String?
+    @Published var audioGaps: [AudioGap] = []
+    var audioWatchTask: Task<Void, Never>?
+    var audioTracks: [AudioContinuity] = []
+    var audioNoticeUntil = Date.distantPast
     @Published var recordingStartedAt: Date?
     /// When Stop was pressed, so the clock freezes while the file is saved.
     @Published var recordingStoppedAt: Date?
@@ -1132,6 +1140,7 @@ final class RecorderAppModel: NSObject, ObservableObject, UNUserNotificationCent
         fallbackNotificationNextDatesByIntentId.removeValue(forKey: fallbackIntentId)
         persistPendingMeetings()
         isRecording = true
+        if !captureStateUnknown && !recallSDKController.activeCaptureEnded { beginAudioWatch() }
         statusText = captureStateUnknown ? "Capture state is unconfirmed. Use Stop before recording again." : "Recording \(confirmedTitle)"
         if startedWithRecallSDK && !captureStateUnknown && !recallSDKController.activeRawMedia {
             statusText = "Recording with local capture. Background shared content capture is unavailable for this call."
@@ -1279,6 +1288,7 @@ final class RecorderAppModel: NSObject, ObservableObject, UNUserNotificationCent
         isFinishingRecording = true
         _ = try? await recallSDKController.stop()
         await stopRecallSDKLevelMetering()
+        endAudioWatch()
         // The SDK process is gone. Its token may already be terminal, so a
         // replacement capture always receives its own attempt on this meeting.
         startSDKDrain(client: client, target: target, recordingID: recordingID)

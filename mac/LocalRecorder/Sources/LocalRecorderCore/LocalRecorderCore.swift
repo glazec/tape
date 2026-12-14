@@ -1539,23 +1539,28 @@ public struct RecordingManifest: Codable, Equatable, Sendable {
     public var microphoneAudio: TrackMetadata
     public var activityWindows: [LocalRecorderActivityWindow]
 
+    public var audioGaps: [AudioGap]?
+
     private enum CodingKeys: String, CodingKey {
         case appVersion
         case computerAudio
         case microphoneAudio
         case activityWindows
+        case audioGaps
     }
 
     public init(
         appVersion: String,
         computerAudio: TrackMetadata,
         microphoneAudio: TrackMetadata,
-        activityWindows: [LocalRecorderActivityWindow] = []
+        activityWindows: [LocalRecorderActivityWindow] = [],
+        audioGaps: [AudioGap]? = nil
     ) {
         self.appVersion = appVersion
         self.computerAudio = computerAudio
         self.microphoneAudio = microphoneAudio
         self.activityWindows = activityWindows
+        self.audioGaps = audioGaps
     }
 
     public init(from decoder: Decoder) throws {
@@ -1563,6 +1568,7 @@ public struct RecordingManifest: Codable, Equatable, Sendable {
         self.appVersion = try container.decode(String.self, forKey: .appVersion)
         self.computerAudio = try container.decode(TrackMetadata.self, forKey: .computerAudio)
         self.microphoneAudio = try container.decode(TrackMetadata.self, forKey: .microphoneAudio)
+        self.audioGaps = try container.decodeIfPresent([AudioGap].self, forKey: .audioGaps)
         self.activityWindows =
             try container.decodeIfPresent([LocalRecorderActivityWindow].self, forKey: .activityWindows) ?? []
     }

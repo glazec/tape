@@ -46,6 +46,14 @@ final class RecallDesktopSDKRecordingController {
     func didCaptureStart(_ id: String) -> Bool { sessions[id]?.started ?? false }
     var activeCaptureEnded: Bool { activeID.flatMap { sessions[$0]?.stopped } ?? false }
     var activeRawMedia: Bool { activeID.flatMap { sessions[$0]?.rawMedia } ?? false }
+    var audioInterrupted: Bool { activeID.flatMap { sessions[$0]?.audioInterrupted } ?? false }
+
+    func resumeAudio() {
+        guard let activeID, let session = sessions[activeID], session.started, session.audioInterrupted,
+              !session.stopRequested, !session.stopped else { return }
+        try? send("resume_audio", to: session)
+    }
+
     var onLifecycleEvent: ((String, RecorderSDKEvent) -> Void)?
 
     func configureMeetingAutomation(permission: String) async throws -> String {
@@ -227,6 +235,10 @@ final class RecallDesktopSDKRecordingController {
                 session.lifecycle = RecorderSDKLifecycle(windowID: windowID)
                 session.lifecycle?.explicitStopRequested = session.stopRequested
             }
+        case "audio_status":
+            guard activeID == id, let capturing = message.capturing, let windowID = message.windowId,
+                  session.windowID == windowID, !session.stopRequested, !session.stopped else { return }
+            session.audioInterrupted = !capturing
         case "prepared":
             session.windowID = message.windowId
             if let windowID = message.windowId, session.lifecycle == nil {
@@ -350,6 +362,7 @@ private final class RecallDesktopSDKRecordingSession {
     var lifecycle: RecorderSDKLifecycle?
     var stopped = false
     var started = false
+    var audioInterrupted = false
     var rawMedia = false
     var stopRequested = false
     var error: String?
@@ -366,6 +379,7 @@ private struct RecallDesktopSDKNodeInvocation {
 
 private struct RecallDesktopSDKSidecarMessage: Decodable {
     var type: String
+    var capturing: Bool?
     var rawMedia: Bool?
     var status: String?
     var windowId: String?

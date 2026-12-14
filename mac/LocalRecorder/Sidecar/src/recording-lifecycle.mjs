@@ -5,7 +5,26 @@ export function createRecordingLifecycle({ sdk, send, windowId, exit }) {
   let helperGone = false;
   let stopping;
   let shuttingDown;
+  let audioInterrupted = false;
+  let resuming = false;
   return {
+    audioStatus(event) {
+      if (stopped || stopping || event?.window?.id !== windowId || event.type !== "audio" ||
+          typeof event.capturing !== "boolean" || audioInterrupted === !event.capturing) return;
+      audioInterrupted = !event.capturing;
+      send({ type: "audio_status", windowId, capturing: event.capturing });
+    },
+    async resumeAudio() {
+      if (stopped || stopping || resuming || !audioInterrupted) return;
+      resuming = true;
+      try {
+        await sdk.resumeRecording({ windowId });
+      } catch {
+        // Keep the original upload alive. Only a new capture event confirms recovery.
+      } finally {
+        resuming = false;
+      }
+    },
     ended() { stopped = true; },
     // The SDK's native helper exited (crash or normal close). Capture cannot
     // continue, and every SDK command now rejects, so stop and shutdown must
