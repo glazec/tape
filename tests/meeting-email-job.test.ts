@@ -28,7 +28,7 @@ const payload = { from: "Tape <tape@inevitable.tech>", to: ["owner@example.com"]
 const recipientEmails = ["owner@example.com", "frank@iosg.vc", "guest@iosf.vc"];
 const ready = () => ({
   action: "ready", meetingId, anchorId: transcriptJobId, jobIds: [transcriptJobId],
-  title: "Meeting", recipientEmail: "owner@example.com", recipientEmails,
+  title: "Meeting", recipientEmail: "owner@example.com", recipientEmails, ownerInternal: true,
   segments: [{ startMs: 0, speaker: "Jocy", text: "We ship on Monday." }],
   delivery: null,
 });
@@ -47,7 +47,7 @@ beforeEach(() => {
   mocks.loadMeetingEmailSnapshot.mockResolvedValue(ready());
   mocks.generateMeetingNotes.mockResolvedValue("Ship Monday.");
   mocks.prepareMeetingEmail.mockImplementation(async (snapshot, email) => {
-    const delivery = prepared({ payload: email, jobIds: snapshot.jobIds });
+    const delivery = prepared({ payload: email, jobIds: snapshot.jobIds, grouped: !snapshot.delivery });
     mocks.loadMeetingEmailSnapshot.mockResolvedValue({ ...snapshot, delivery });
     return delivery;
   });
@@ -81,6 +81,12 @@ describe("automatic meeting email", () => {
   });
 
   it("sends both attachments separately to the owner and each team participant", async () => {
+    const legacy = prepared();
+    mocks.prepareMeetingEmail.mockImplementationOnce(async (snapshot, email) => {
+      const delivery = { ...legacy, payload: email };
+      mocks.loadMeetingEmailSnapshot.mockResolvedValue({ ...snapshot, delivery });
+      return delivery;
+    });
     await execute();
     const email = mocks.sendResendEmail.mock.calls[0][0];
     expect(email.to).toEqual(["owner@example.com"]);
@@ -91,6 +97,51 @@ describe("automatic meeting email", () => {
     expect(new Set(mocks.sendResendEmail.mock.calls.map(([, key]) => key)).size).toBe(recipientEmails.length);
     expect(mocks.generateMeetingNotes).toHaveBeenCalledOnce();
     expect(mocks.markMeetingEmailSent).toHaveBeenCalledWith(transcriptJobId, "provider-id");
+  });
+
+  it("sends one completion email to the owner with both internal participants copied", async () => {
+    expect(await execute()).toEqual({ action: "sent", recipientCount: 3 });
+    expect(mocks.sendResendEmail).toHaveBeenCalledOnce();
+    const [message, key] = mocks.sendResendEmail.mock.calls[0];
+    expect(message.to).toEqual([recipientEmails[0]]);
+    expect(message.cc).toEqual(recipientEmails.slice(1));
+    expect(message.bcc).toBeUndefined();
+    expect(message.attachments).toHaveLength(2);
+    expect(key).toBe(`meeting-email/${transcriptJobId}`);
+    expect(mocks.markMeetingEmailRecipientSent).not.toHaveBeenCalled();
+    expect(mocks.markMeetingEmailSent).toHaveBeenCalledWith(transcriptJobId, "provider-id");
+  });
+
+  it("hides internal addresses from an external owner", async () => {
+    mocks.loadMeetingEmailSnapshot.mockResolvedValue({ ...ready(), ownerInternal: false });
+    await execute();
+    expect(mocks.sendResendEmail).toHaveBeenCalledOnce();
+    const [message] = mocks.sendResendEmail.mock.calls[0];
+    expect(message.to).toEqual([recipientEmails[0]]);
+    expect(message.cc).toBeUndefined();
+    expect(message.bcc).toEqual(recipientEmails.slice(1));
+  });
+
+  it("retries the grouped request with one stable key and omits removed and newly added recipients", async () => {
+    mocks.loadMeetingEmailSnapshot.mockResolvedValue({
+      ...ready(), recipientEmails: [recipientEmails[0], recipientEmails[1], "new@example.com"],
+      delivery: prepared({ grouped: true }),
+    });
+    mocks.sendResendEmail.mockRejectedValueOnce(new ResendRateLimitError("9"));
+    await expect(execute()).rejects.toMatchObject({ name: "RetryAfterError", retryAfter: "9" });
+    expect(mocks.markMeetingEmailSent).not.toHaveBeenCalled();
+    expect(await execute()).toEqual({ action: "sent", recipientCount: 2 });
+    expect(mocks.sendResendEmail.mock.calls).toEqual(Array(2).fill([
+      { ...payload, cc: [recipientEmails[1]] }, `meeting-email/${transcriptJobId}`,
+    ]));
+  });
+
+  it("omits copy headers when only the owner is eligible", async () => {
+    mocks.loadMeetingEmailSnapshot.mockResolvedValue({
+      ...ready(), recipientEmails: [recipientEmails[0]], delivery: prepared({ grouped: true }),
+    });
+    expect(await execute()).toEqual({ action: "sent", recipientCount: 1 });
+    expect(mocks.sendResendEmail).toHaveBeenCalledWith(payload, `meeting-email/${transcriptJobId}`);
   });
 
   it("waits for every audio part before generating notes", async () => {
@@ -125,6 +176,7 @@ describe("automatic meeting email", () => {
   });
 
   it("does not mark a rejected email as sent", async () => {
+    mocks.loadMeetingEmailSnapshot.mockResolvedValue({ ...ready(), delivery: prepared() });
     mocks.sendResendEmail.mockRejectedValueOnce(new Error("provider unavailable"));
     await expect(execute()).rejects.toThrow("provider unavailable");
     expect(mocks.sendResendEmail).toHaveBeenCalledTimes(3);
@@ -133,6 +185,7 @@ describe("automatic meeting email", () => {
   });
 
   it("stops the batch on a rate limit and resumes with the same unsent recipient key", async () => {
+    mocks.loadMeetingEmailSnapshot.mockResolvedValue({ ...ready(), delivery: prepared() });
     mocks.sendResendEmail.mockResolvedValueOnce("owner-receipt")
       .mockRejectedValueOnce(new ResendRateLimitError("12"));
     await expect(execute()).rejects.toMatchObject({ name: "RetryAfterError", retryAfter: "12" });

@@ -16,6 +16,7 @@ export type MeetingEmailSnapshot = {
   jobIds: string[];
   title: string;
   recipientEmail: string;
+  ownerInternal: boolean;
   recipientEmails: string[];
   segments: MeetingEmailSegment[];
   delivery: PreparedMeetingEmail | null;
@@ -26,7 +27,15 @@ export async function loadMeetingEmailSnapshot(input: {
   transcriptJobId?: string;
   eventTimestamp?: number;
 }): Promise<MeetingEmailSnapshot | { action: "waiting" } | { action: "skipped"; reason: string }> {
-  const [meeting] = await db.select({ title: meetings.title, recipientEmail: users.email, teamId: meetings.teamId, userId: meetings.ownerUserId })
+  const [meeting] = await db.select({
+    title: meetings.title, recipientEmail: users.email, teamId: meetings.teamId, userId: meetings.ownerUserId,
+    ownerInternal: sql<boolean>`exists (
+      select 1 from team_memberships member
+      join allowed_domains domain on domain.team_id = member.team_id
+      where member.team_id = ${meetings.teamId} and member.user_id = ${meetings.ownerUserId}
+        and member.role <> 'external' and lower(trim(domain.domain)) = split_part(lower(trim(${users.email})), '@', 2)
+    )`,
+  })
     .from(meetings).innerJoin(users, eq(meetings.ownerUserId, users.id))
     .where(eq(meetings.id, input.meetingId)).limit(1);
   if (!meeting) return { action: "skipped", reason: "meeting_deleted" };
@@ -66,7 +75,7 @@ export async function loadMeetingEmailSnapshot(input: {
   });
   return {
     action: "ready", meetingId: input.meetingId, anchorId: anchor.id, jobIds,
-    title: meeting.title, recipientEmail: meeting.recipientEmail,
+    title: meeting.title, recipientEmail: meeting.recipientEmail, ownerInternal: meeting.ownerInternal,
     recipientEmails: [meeting.recipientEmail, ...participantEmails.sort()],
     segments: (await attachSpeakerIdentities(input.meetingId, segments, { workspace: meeting })).map(({ startMs, speaker, text }) => ({ startMs, speaker, text })),
     delivery: anchor.payload && anchor.preparedAt
@@ -85,7 +94,7 @@ export async function prepareMeetingEmail(snapshot: MeetingEmailSnapshot, payloa
   const stored = transcriptJobs.completionEmailPayload;
   const [delivery] = await db.update(transcriptJobs).set({
     completionEmailPayload: sql`case
-      when ${stored} is null then ${JSON.stringify({ payload, jobIds: snapshot.jobIds, recipientEmails: snapshot.recipientEmails })}::jsonb
+      when ${stored} is null then ${JSON.stringify({ payload, jobIds: snapshot.jobIds, recipientEmails: snapshot.recipientEmails, grouped: true })}::jsonb
       when not (${stored} ? 'recipientEmails') then ${stored} || jsonb_build_object('recipientEmails', ${JSON.stringify(snapshot.recipientEmails)}::jsonb)
       else ${stored}
     end`,
