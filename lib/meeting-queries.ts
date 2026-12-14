@@ -1805,7 +1805,8 @@ export async function getMeetingTranscriptForWorkspace(
     audioUrl:
       recordingParts.length > 1
         ? null
-        : meeting.audioObjectKey || meeting.recallRecordingId
+        : meeting.audioObjectKey ||
+            (meeting.recallRecordingId && meeting.status !== "recording")
           ? `/api/meetings/${meeting.id}/audio`
           : null,
     recordingParts: recordingParts.map((recording) => ({

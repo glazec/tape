@@ -294,6 +294,44 @@ describe("getWorkspaceMeetingTranscript", () => {
     });
   });
 
+  it.each([
+    { audioObjectKey: null, playable: false },
+    { audioObjectKey: "saved.mp3", playable: true },
+  ])("only offers stored audio during live Recall capture ($audioObjectKey)", async ({ audioObjectKey, playable }) => {
+    const id = "11111111-1111-4111-8111-111111111111";
+    getWorkspace.mockResolvedValue({ teamId: "team_123", userId: "user_123" });
+    select.mockReturnValueOnce({
+      from: () => ({
+        leftJoin: () => ({
+          leftJoin: () => ({
+            where: () => ({
+              orderBy: () => ({
+                limit: async () => [{
+                  id,
+                  title: "Live call",
+                  platform: "zoom",
+                  status: "recording",
+                  recallRecordingId: "recording_123",
+                  audioObjectKey,
+                  calendarAttendeeEmails: [],
+                }],
+              }),
+            }),
+          }),
+        }),
+      }),
+    }).mockReturnValue({
+      from: () => ({ where: () => ({ orderBy: async () => [] }) }),
+    });
+    const { getWorkspaceMeetingTranscript } = await import("@/lib/meeting-queries");
+    const meeting = await getWorkspaceMeetingTranscript(
+      { id: "user_123", email: "user@example.com", name: null },
+      id,
+    );
+
+    expect(meeting?.audioUrl).toBe(playable ? `/api/meetings/${id}/audio` : null);
+  });
+
   it("exposes the audio route for Recall recordings without an R2 asset", async () => {
     const segmentWhere = vi.fn((condition: SQL) => {
       void condition;
