@@ -410,7 +410,7 @@ describe("meeting recovery uploads", () => {
   });
 
   const databaseUrl = process.env.SPEAKER_TEST_DATABASE_URL;
-  it.skipIf(!databaseUrl).each(["unchanged", "edited text", "renamed speaker", "replaced", "retry"])(
+  it.skipIf(!databaseUrl).each(["unchanged", "edited text", "renamed speaker", "replaced", "retry", "timed out"])(
     "checks background transcript writeback under the authenticated role when %s",
     async (change) => {
       if (!["localhost", "127.0.0.1"].includes(new URL(databaseUrl!).hostname)) {
@@ -454,6 +454,20 @@ describe("meeting recovery uploads", () => {
         const readSegments = async () => (await client.query(
           "select s.text,g.display_name as speaker from transcript_segments s join meeting_speakers g on g.id=s.meeting_speaker_id where s.meeting_id=$1 order by s.id", [meetingId],
         )).rows;
+        if (change === "timed out") {
+          expect(await retryManualTranscriptSpeakerInference(input)).toBeNull();
+          await client.query("update transcript_jobs set updated_at = now() - interval '76 seconds' where id=$1", [result.transcriptJobId]);
+          const retry = await retryManualTranscriptSpeakerInference(input);
+          expect(retry).toBeTypeOf("function");
+          expect(await retryManualTranscriptSpeakerInference(input)).toBeNull();
+          createOpenRouterChatCompletion.mockResolvedValue('{"turns":[{"start":0,"speaker":1},{"start":1,"speaker":2}]}');
+          await expect(result.inferSpeakers?.()).resolves.toBe(false);
+          expect(await readStatus()).toBe("recognizing");
+          expect(await readSegments()).toEqual([{ text: transcriptText, speaker: "Speaker 1" }]);
+          await expect(retry?.()).resolves.toBe(true);
+          expect(await readStatus()).toBe("completed");
+          return;
+        }
         if (change === "retry") {
           await client.query("update transcript_jobs set speaker_inference_status = null, created_at = now() - interval '1 day' where id=$1", [result.transcriptJobId]);
           await client.query("update transcript_segments set translated_text='saved translation' where job_id=$1 and text='This looks good.'", [result.transcriptJobId]);

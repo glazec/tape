@@ -16,6 +16,8 @@ export {
   MeetingRecoveryUploadError,
 } from "@/lib/meeting-management";
 
+export const SPEAKER_INFERENCE_TIMEOUT_SECONDS = 75;
+
 export async function completeMeetingAudioUpload(input: {
   durationMs?: number;
   fileSizeBytes?: number;
@@ -130,7 +132,7 @@ export async function completeManualTranscriptUpload(input: {
     segmentCount: parsed.length,
     transcriptJobId,
     inferSpeakers: recognizeSpeakers
-      ? () => inferSavedTranscriptSpeakers(input, transcriptJobId, parsed, JSON.stringify(savedVersions))
+      ? () => inferSavedTranscriptSpeakers(input, transcriptJobId, parsed, JSON.stringify(savedVersions), now)
       : undefined,
   };
 }
@@ -140,16 +142,18 @@ export async function retryManualTranscriptSpeakerInference(input: { meetingId: 
 
   const [rows] = await databaseSql.transaction(txn => [txn`
     with latest as (
-      select id, provider, status, speaker_inference_status from transcript_jobs
+      select id, provider, status, speaker_inference_status, updated_at, xmin::text as job_version from transcript_jobs
       where meeting_id = ${input.meetingId}::uuid and mode = 'replace'
       order by created_at desc, id desc limit 1
     )
-    select j.id as job_id, s.id, s.text, s.speaker, s.start_ms, s.end_ms, s.xmin::text as version,
+    select j.id as job_id, j.job_version, s.id, s.text, s.speaker, s.start_ms, s.end_ms, s.xmin::text as version,
       s.translation_edited_at, g.revision, g.person_id
     from latest j join transcript_segments s on s.job_id = j.id
     join meeting_speakers g on g.id = s.meeting_speaker_id
     where j.provider = 'manual' and j.status = 'completed'
-      and (j.speaker_inference_status is null or j.speaker_inference_status = 'failed')
+      and (j.speaker_inference_status is null or j.speaker_inference_status = 'failed'
+        or (j.speaker_inference_status = 'recognizing'
+          and j.updated_at < now() - make_interval(secs => ${SPEAKER_INFERENCE_TIMEOUT_SECONDS})))
     order by s.start_ms, s.id
   `]);
   if (!rows.length || rows.some(row => row.revision !== 0 || row.person_id || row.translation_edited_at)) return null;
@@ -168,16 +172,16 @@ export async function retryManualTranscriptSpeakerInference(input: { meetingId: 
     txn`
       update transcript_jobs set speaker_inference_status = 'recognizing', updated_at = now()
       where id = ${transcriptJobId}::uuid
-        and (speaker_inference_status is null or speaker_inference_status = 'failed')
+        and xmin::text = ${rows[0].job_version}
         and id = (select id from transcript_jobs where meeting_id = ${input.meetingId}::uuid
           and mode = 'replace' order by created_at desc, id desc limit 1)
-      returning id
+      returning updated_at::text as claimed_at
     `,
   ]);
   if (!claimed.length) return null;
 
   const versions = rows.map(row => ({ id: row.id, version: row.version }));
-  return () => inferSavedTranscriptSpeakers(input, transcriptJobId, parsed, JSON.stringify(versions));
+  return () => inferSavedTranscriptSpeakers(input, transcriptJobId, parsed, JSON.stringify(versions), claimed[0].claimed_at);
 }
 
 async function inferSavedTranscriptSpeakers(
@@ -185,6 +189,7 @@ async function inferSavedTranscriptSpeakers(
   transcriptJobId: string,
   parsed: ManualTranscriptSegmentInput[],
   savedVersions: string,
+  claimedAt: Date | string,
 ) {
   return withDatabaseWorkspace(input.workspace, async () => {
     try {
@@ -219,6 +224,7 @@ async function inferSavedTranscriptSpeakers(
                 and exists (
                   select 1 from transcript_jobs where id = ${transcriptJobId}::uuid
                     and speaker_inference_status = 'recognizing'
+                    and updated_at = ${claimedAt}::timestamptz
                 )
               returning s.id, s.start_ms, s.end_ms, s.text, s.polished_text, s.translated_text, s.translation_copies
             ), inserted as (
@@ -257,6 +263,7 @@ async function inferSavedTranscriptSpeakers(
     await databaseSql.transaction((txn) => [txn`
       update transcript_jobs set speaker_inference_status = 'failed', updated_at = now()
       where id = ${transcriptJobId}::uuid and speaker_inference_status = 'recognizing'
+        and updated_at = ${claimedAt}::timestamptz
     `]).catch(() => console.warn("manual_transcript_speaker_status_write_failed", { transcriptJobId }));
     return false;
   });
