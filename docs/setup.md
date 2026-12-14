@@ -237,6 +237,18 @@ from the repository Actions variable `SENTRY_DSN` and sets the environment to
 version, without raw error descriptions, meeting content, tokens, or user identity.
 Native startup runs on the main actor before the recorder model starts.
 
+### Operation success rates in Sentry Logs
+
+Use **Explore → Logs**, select the Tape project and the same environment and time window for all queries. Set `NEXT_PUBLIC_SENTRY_DSN` at browser build time and on the web and image-worker runtimes. Without it that runtime is absent, not 100% successful. The existing `enableLogs` setting must stay enabled. No additional analytics key is needed.
+
+* **Playback starts:** `severity:info tape.operation:audio_playback` with `count()` grouped by `tape.result`. Divide successes by successes plus failures. Add `tape.retry:true` for explicit retry starts. Success means the play promise resolved, not that playback finished. Aborts, seeks during playback and automatic playlist transitions do not count as starts. Query `tape.operation:audio_preload` or `tape.operation:audio_interruption` separately; waveform actions remain in Amplitude.
+* **Processing:** `severity:info tape.operation:transcription tape.result:[success,failure]` with `count_unique(tape.operation_key)` gives total observed jobs **T**. Repeat with `tape.result:failure` for **F**. Use `(T − F) / T` when T is nonzero. Substitute `translation` for enrichment runs that commit translation status, or `meeting_email` for generations reaching the send step. A sent email is recorded provider acceptance, not inbox delivery; recipients and CCs do not multiply the count.
+* **Retries and reasons:** for example `tape.operation:meeting_email tape.result:retry` with `count_unique(tape.operation_key)` counts retryable send-step failures. Other processing retries include translation and transcription step retries and empty-transcript recovery. Filter `tape.result:failure` and group by `tape.reason` to investigate causes.
+
+These are informational logs, not issues or sampled traces. Logs retain replayed rows. Server keys are hashed per operation, with separate retry keys. Distinct counts are estimates within the chosen window; never add distinct counts across time buckets or reasons. A generation that exhausts retries and later recovers counts once as a failure in the combined window. To measure eventual success instead, divide distinct successful keys by T. Skipped operations are excluded.
+
+Log ingestion is best effort: check the project's Logs quota, retention, filters and dropped volume before comparing rates. Trace and Replay sampling do not gate these logs, but browser blocking, buffering on shutdown or rate limits can still skew them. Operation attributes omit raw errors, content, addresses, user IDs and URLs. Sentry still correlates logs with trace IDs.
+
 ## Database
 
 Apply every committed migration to the configured database. For local setup, explicitly load `.env.local`; `npm run db:migrate` reads the process environment and does not load that file:

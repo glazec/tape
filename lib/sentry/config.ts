@@ -151,6 +151,18 @@ export function sanitizeSentryEvent(event: ErrorEvent): ErrorEvent {
 }
 
 export function sanitizeSentryLog(log: SentryLog): SentryLog {
+  if (log.message === "tape.operation") {
+    const allowed = new Set([
+      "tape.operation", "tape.operation_key", "tape.result", "tape.retry", "tape.reason",
+      "sentry.release", "sentry.environment", "sentry.sdk.name", "sentry.sdk.version",
+    ]);
+    return {
+      ...log,
+      attributes: sanitizeTelemetryAttributes(Object.fromEntries(
+        Object.entries(log.attributes ?? {}).filter(([key]) => allowed.has(key)),
+      )),
+    };
+  }
   return {
     ...log,
     attributes: log.attributes

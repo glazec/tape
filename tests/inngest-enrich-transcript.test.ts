@@ -477,4 +477,19 @@ describe("enrich transcript", () => {
     expect(translateTranscriptSegments).not.toHaveBeenCalled();
   });
 
+  it("reports only the first failure that actually transitions an active translation", async () => {
+    const analytics = await import("@/lib/telemetry/processing-outcomes");
+    const capture = vi.spyOn(analytics, "captureProcessingOutcome").mockReturnValue(undefined);
+    const { enrichTranscript } = await import("@/inngest/functions");
+    const input = {
+      error: new Error("translation timeout"),
+      event: { data: { run_id: "run", event: { data: { meetingId, transcriptJobId, translateTranscript: true } } } },
+    };
+    markMeetingTranslationFailedIfActive.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    const job = enrichTranscript as unknown as RunnableInngestFunction;
+    await job.onFailureFn(input);
+    await job.onFailureFn(input);
+    expect(capture).toHaveBeenCalledExactlyOnceWith("translation", "run", "failure", input.error);
+    capture.mockRestore();
+  });
 });

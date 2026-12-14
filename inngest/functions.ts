@@ -5,6 +5,7 @@ import { z } from "zod";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 
 import { db } from "@/db/client";
+import { captureProcessingOutcome } from "@/lib/telemetry/processing-outcomes";
 import { transcriptJobs, transcriptSegments } from "@/db/schema";
 import { inngest } from "./client";
 import { reconcileMeetingEmails, sendMeetingEmail } from "./meeting-email";
@@ -352,17 +353,18 @@ export const enrichTranscript = inngest.createFunction(
         data.translateTranscript ?? data.translateToChinese ?? true;
 
       if (shouldTranslate && data.transcriptJobId) {
-        await markMeetingTranslationFailedIfActive(
+        const failed = await markMeetingTranslationFailedIfActive(
           data.meetingId,
           error,
           data.transcriptJobId,
         );
+        if (failed) captureProcessingOutcome("translation", event.data.run_id, "failure", error);
       }
     },
     retries: ENRICH_TRANSCRIPT_RETRIES,
     triggers: [{ event: "meeting/enrich.transcript" }],
   },
-  async ({ event, step, attempt = 0 }) => {
+  async ({ event, step, runId, attempt = 0 }) => {
     const data = enrichTranscriptDataSchema.parse(event.data);
     const shouldTranslate =
       data.translateTranscript ?? data.translateToChinese ?? true;
@@ -589,11 +591,12 @@ export const enrichTranscript = inngest.createFunction(
               );
             }
 
-            await markMeetingTranslationCompleted(
+            const completed = await markMeetingTranslationCompleted(
               data.meetingId,
               translationLanguage,
               transcriptJobId,
             );
+            if (completed) captureProcessingOutcome("translation", runId, "success");
             return completedCount;
           },
         );
@@ -718,18 +721,20 @@ export const enrichTranscript = inngest.createFunction(
     } catch (error) {
       if (error instanceof ProviderCreditExhaustedError) {
         if (shouldTranslate) {
-          await markMeetingTranslationFailed(data.meetingId, error, transcriptJobId);
+          const failed = await markMeetingTranslationFailed(data.meetingId, error, transcriptJobId);
+          if (failed) captureProcessingOutcome("translation", runId, "failure", error);
         }
 
         return { action: "skipped", reason: "credit_exhausted" };
       }
 
       if (shouldTranslate && attempt >= ENRICH_TRANSCRIPT_RETRIES) {
-        await markMeetingTranslationFailedIfActive(
+        const failed = await markMeetingTranslationFailedIfActive(
           data.meetingId,
           error,
           transcriptJobId,
         );
+        if (failed) captureProcessingOutcome("translation", runId, "failure", error);
       }
       throw error;
     }
@@ -916,7 +921,7 @@ async function markTranscriptJobFailedAfterFinalAttempt(input: {
     return;
   }
 
-  await db
+  const failed = await db
     .update(transcriptJobs)
     .set({
       errorMessage: getErrorMessage(input.error),
@@ -924,13 +929,14 @@ async function markTranscriptJobFailedAfterFinalAttempt(input: {
       updatedAt: new Date(),
     })
     .where(eq(transcriptJobs.id, input.transcriptJobId));
+  if (failed?.rowCount) captureProcessingOutcome("transcription", input.transcriptJobId, "failure", input.error);
 }
 
 async function markTranscriptJobCreditExhausted(
   transcriptJobId: string,
   error: ProviderCreditExhaustedError,
 ) {
-  await db
+  const failed = await db
     .update(transcriptJobs)
     .set({
       errorMessage: error.message,
@@ -938,6 +944,7 @@ async function markTranscriptJobCreditExhausted(
       updatedAt: new Date(),
     })
     .where(eq(transcriptJobs.id, transcriptJobId));
+  if (failed?.rowCount) captureProcessingOutcome("transcription", transcriptJobId, "failure", error);
 }
 
 function getErrorMessage(error: unknown) {

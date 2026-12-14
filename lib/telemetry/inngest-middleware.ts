@@ -1,4 +1,5 @@
 import { Middleware } from "inngest";
+import { captureProcessingOutcome } from "@/lib/telemetry/processing-outcomes";
 
 import {
   createTelemetryErrorContext,
@@ -11,6 +12,19 @@ import {
 
 export class TapeTelemetryMiddleware extends Middleware.BaseMiddleware {
   readonly id = "tape-telemetry";
+
+  onStepError({ ctx, error, isFinalAttempt, stepInfo }: Middleware.OnStepErrorArgs) {
+    if (isFinalAttempt || stepInfo.memoized) return;
+    const step = stepInfo.options.id;
+    const key = `${ctx.runId}:${stepInfo.hashedId}:${ctx.attempt}`;
+    if (step === "send-team-meeting-email") {
+      captureProcessingOutcome("meeting_email", key, "retry", error);
+    } else if (/^(prepare-transcript-translation|translate-transcript-batch-\d+|complete-transcript-translation)$/.test(step)) {
+      captureProcessingOutcome("translation", key, "retry", error);
+    } else if (/^(create-elevenlabs-transcript-job|prepare-empty-transcript-recovery|prepare-audio-chunks|transcribe-audio-chunk-\d+|persist-chunked-transcript)$/.test(step)) {
+      captureProcessingOutcome("transcription", key, "retry", error);
+    }
+  }
 
   async onRunError({
     ctx,

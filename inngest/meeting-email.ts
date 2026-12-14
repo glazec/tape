@@ -6,6 +6,8 @@ import { inngest } from "@/inngest/client";
 import { buildMeetingEmail, formatEmailTranscript, splitTranscriptForNotes, type MeetingEmail } from "@/lib/meeting-email";
 import { listPendingMeetingEmails, loadMeetingEmailSnapshot, markMeetingEmailRecipientSent, markMeetingEmailsQueued, markMeetingEmailSent, prepareMeetingEmail } from "@/lib/meeting-email-records";
 import { assertMeetingHasProviderCredit } from "@/lib/provider-credit";
+import { StepError } from "inngest";
+import { captureProcessingOutcome } from "@/lib/telemetry/processing-outcomes";
 import { generateMeetingNotes } from "@/lib/vendors/openrouter";
 import { ResendRateLimitError, sendResendEmail } from "@/lib/vendors/resend";
 
@@ -113,7 +115,15 @@ export const sendMeetingEmail = inngest.createFunction({
       const ownerProviderId = providerIds[current.recipientEmail];
       await markMeetingEmailSent(snapshot.anchorId, ownerProviderId);
       return { action: "sent", recipientCount: Object.keys(providerIds).length };
+    }).catch((error: unknown) => {
+      if (error instanceof StepError) {
+        captureProcessingOutcome("meeting_email", snapshot.anchorId, "failure", error);
+      }
+      throw error;
     });
+    if (result.action === "sent") {
+      captureProcessingOutcome("meeting_email", snapshot.anchorId, "success");
+    }
     return result;
   }
   throw new NonRetriableError("Meeting email timed out waiting for all audio parts to finish");

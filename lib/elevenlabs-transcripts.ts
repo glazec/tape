@@ -27,6 +27,7 @@ import {
 } from "@/lib/meeting-intelligence";
 import { getPreferredParticipantSpeakerName } from "@/lib/speaker-labels";
 import { recordElevenLabsTranscriptUsage } from "@/lib/provider-usage";
+import { captureProcessingOutcome } from "@/lib/telemetry/processing-outcomes";
 import { inngest } from "@/inngest/client";
 import {
   buildEmptyTranscriptRecoveryEvent,
@@ -298,6 +299,7 @@ export async function applyElevenLabsTranscriptEvent(
         .returning({ id: transcriptJobs.id });
 
       if (recoveryJob) {
+        captureProcessingOutcome("transcription", persistence.transcriptJobId, "retry", "empty transcript");
         await db
           .update(meetings)
           .set({ status: "processing", updatedAt: now })
@@ -318,7 +320,7 @@ export async function applyElevenLabsTranscriptEvent(
       };
     }
 
-    await db
+    const failed = await db
       .update(transcriptJobs)
       .set({
         ...(persistence.errorMessage
@@ -332,6 +334,9 @@ export async function applyElevenLabsTranscriptEvent(
       })
       .where(eq(transcriptJobs.id, persistence.transcriptJobId));
 
+    if (failed?.rowCount) {
+      captureProcessingOutcome("transcription", persistence.transcriptJobId, "failure", persistence.errorMessage);
+    }
     await recordElevenLabsTranscriptUsage(usage);
 
     if (meetingId) {
@@ -490,6 +495,7 @@ export async function applyElevenLabsTranscriptEvent(
     txn.query(timelineRebase.sql, timelineRebase.params),
   ]);
 
+  captureProcessingOutcome("transcription", persistence.transcriptJobId, "success");
   await recordElevenLabsTranscriptUsage({
     ...usage,
     fallbackDurationMs: transcriptDurationMs,

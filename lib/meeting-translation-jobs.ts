@@ -70,7 +70,7 @@ export async function markMeetingTranslationCompleted(
   translationLanguage?: TranslationLanguage,
   transcriptJobId?: string,
 ) {
-  await db
+  const result = await db
     .update(meetings)
     .set({
       translationCompletedAt: new Date(),
@@ -85,6 +85,7 @@ export async function markMeetingTranslationCompleted(
         translationGenerationCondition(meetingId, transcriptJobId),
       ),
     );
+  return Boolean(result?.rowCount);
 }
 
 export async function markMeetingTranslationFailed(
@@ -92,7 +93,7 @@ export async function markMeetingTranslationFailed(
   error: unknown,
   transcriptJobId?: string,
 ) {
-  await db
+  const result = await db
     .update(meetings)
     .set({
       translationErrorMessage: getTranslationErrorMessage(error),
@@ -105,6 +106,7 @@ export async function markMeetingTranslationFailed(
         translationGenerationCondition(meetingId, transcriptJobId),
       ),
     );
+  return Boolean(result?.rowCount);
 }
 
 export async function markMeetingTranslationFailedIfActive(
@@ -112,7 +114,7 @@ export async function markMeetingTranslationFailedIfActive(
   error: unknown,
   transcriptJobId?: string,
 ) {
-  await db
+  const result = await db
     .update(meetings)
     .set({
       translationErrorMessage: getTranslationErrorMessage(error),
@@ -126,6 +128,7 @@ export async function markMeetingTranslationFailedIfActive(
         translationGenerationCondition(meetingId, transcriptJobId),
       ),
     );
+  return Boolean(result?.rowCount);
 }
 
 function translationGenerationCondition(
