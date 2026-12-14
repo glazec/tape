@@ -202,7 +202,6 @@ final class LocalRecordingCaptureController {
 @MainActor
 final class LocalRecordingCaptureSession {
     private let screenshots: MeetingWindowScreenshots
-    private let windowFilter: SCContentFilter
     private let appVersion: String
     private let activitySampler: LocalRecorderActivitySampler
     private let clientRecordingId: String
@@ -231,7 +230,6 @@ final class LocalRecordingCaptureSession {
             withIntermediateDirectories: true
         )
 
-        self.windowFilter = windowFilter
         self.appVersion = appVersion
         self.clientRecordingId = UUID().uuidString
         self.computerAudioURL = directoryURL.appending(path: "computer.m4a")
@@ -264,7 +262,7 @@ final class LocalRecordingCaptureSession {
         do {
             try await screenshots.start()
             try microphoneRecorder.start()
-            try await systemRecorder.start(filter: windowFilter)
+            try await systemRecorder.start()
             isSystemAudioRecording = true
         } catch {
             _ = await screenshots.stop()
@@ -712,7 +710,7 @@ final class SystemAudioTrackRecorder: NSObject, @unchecked Sendable, SCStreamOut
     }
 
     @MainActor
-    func start(filter selectedFilter: SCContentFilter? = nil) async throws {
+    func start() async throws {
         let content = try await SCShareableContent.excludingDesktopWindows(
             false,
             onScreenWindowsOnly: true
@@ -731,7 +729,7 @@ final class SystemAudioTrackRecorder: NSObject, @unchecked Sendable, SCStreamOut
         configuration.channelCount = LocalTrackAudioFormat.channelCount
         configuration.excludesCurrentProcessAudio = true
 
-        let filter = selectedFilter ?? SCContentFilter(display: display, excludingWindows: [])
+        let filter = SCContentFilter(display: display, excludingWindows: [])
         let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
         try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: queue)
         try await stream.startCapture()

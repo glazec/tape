@@ -143,7 +143,7 @@ struct RecorderWindowChooser: View {
                         .foregroundStyle(TapePalette.coralInk)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
-                    Text("Tape records this window's sound and your mic. Keep the meeting visible for screenshots.")
+                    Text("Tape records audio from your Mac and mic. Keep the selected window visible for screenshots.")
                         .font(TapeType.sans(11))
                         .foregroundStyle(TapePalette.muted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -229,7 +229,7 @@ struct RecorderWindowChooser: View {
         .onHover { hoveredID = $0 ? choice.id : (hoveredID == choice.id ? nil : hoveredID) }
         .help(choice.title)
         .accessibilityLabel("\(choice.title), \(choice.appName)")
-        .accessibilityHint("Record this window")
+        .accessibilityHint("Use this window for screenshots and start recording")
     }
 
     private var listHeight: CGFloat {
