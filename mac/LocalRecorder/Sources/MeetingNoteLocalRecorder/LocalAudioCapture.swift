@@ -844,7 +844,9 @@ final class CompressedAudioWriter: @unchecked Sendable {
         do {
             let converted = try LocalAudioBufferConverter.convert(buffer, to: file.processingFormat)
             guard converted.frameLength > 0 else { return nil }
-            if let now, let previous = lastBufferAt ?? captureStart, now.timeIntervalSince(previous) >= 3 {
+            if let now, let previous = lastBufferAt ?? captureStart,
+               lastBufferAt == nil || now.timeIntervalSince(previous) >= 3 {
+                // The manifest clock starts before the audio devices finish opening.
                 // The other source keeps recording. Preserve its position in the mix.
                 let rate = file.processingFormat.sampleRate
                 var missing = Int((now.timeIntervalSince(previous) * rate).rounded()) - Int(converted.frameLength)
