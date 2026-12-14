@@ -1,15 +1,26 @@
 import { createHash } from "node:crypto";
-import { NonRetriableError } from "inngest";
+import { NonRetriableError, RetryAfterError } from "inngest";
 import { z } from "zod";
 
 import { inngest } from "@/inngest/client";
-import { buildMeetingEmail, formatEmailTranscript, splitTranscriptForNotes } from "@/lib/meeting-email";
+import { buildMeetingEmail, formatEmailTranscript, splitTranscriptForNotes, type MeetingEmail } from "@/lib/meeting-email";
 import { listPendingMeetingEmails, loadMeetingEmailSnapshot, markMeetingEmailRecipientSent, markMeetingEmailsQueued, markMeetingEmailSent, prepareMeetingEmail } from "@/lib/meeting-email-records";
 import { assertMeetingHasProviderCredit } from "@/lib/provider-credit";
 import { generateMeetingNotes } from "@/lib/vendors/openrouter";
-import { sendResendEmail } from "@/lib/vendors/resend";
+import { ResendRateLimitError, sendResendEmail } from "@/lib/vendors/resend";
 
 const dataSchema = z.object({ meetingId: z.uuid(), transcriptJobId: z.uuid().optional(), sendCompletionEmail: z.boolean().optional() });
+
+async function deliver(email: MeetingEmail, key: string) {
+  try {
+    return await sendResendEmail(email, key);
+  } catch (error) {
+    if (error instanceof ResendRateLimitError && error.retryAfterMs) {
+      throw new RetryAfterError(error.message, error.retryAfterMs);
+    }
+    throw error;
+  }
+}
 
 export const sendMeetingEmail = inngest.createFunction({
   id: "send-meeting-email",
@@ -68,6 +79,19 @@ export const sendMeetingEmail = inngest.createFunction({
       const allowed = new Set(current.recipientEmails);
       const providerIds = { ...prepared.providerIds };
       const ownerKey = `meeting-email/${snapshot.anchorId}`;
+      if (prepared.grouped) {
+        const participants = prepared.recipientEmails.filter(email =>
+          email !== current.recipientEmail && allowed.has(email));
+        const message = { ...prepared.payload };
+        if (participants.length) {
+          if (current.ownerInternal) message.cc = participants;
+          else message.bcc = participants;
+        }
+        const providerId = await deliver(message, ownerKey);
+        await markMeetingEmailSent(snapshot.anchorId, providerId);
+        return { action: "sent", recipientCount: 1 + participants.length };
+      }
+
       let sendError: Error | undefined;
       for (const email of prepared.recipientEmails) {
         if (!allowed.has(email) || providerIds[email]) continue;
@@ -76,8 +100,9 @@ export const sendMeetingEmail = inngest.createFunction({
           : `${ownerKey}/${createHash("sha256").update(email).digest("hex")}`;
         let providerId: string;
         try {
-          providerId = await sendResendEmail({ ...prepared.payload, to: [email] }, key);
+          providerId = await deliver({ ...prepared.payload, to: [email] }, key);
         } catch (error) {
+          if (error instanceof ResendRateLimitError || error instanceof RetryAfterError) throw error;
           sendError ??= error instanceof Error ? error : new Error("Meeting email send failed");
           continue;
         }

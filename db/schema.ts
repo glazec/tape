@@ -922,6 +922,7 @@ export const transcriptJobs = pgTable(
     completionEmailPayload: jsonb("completion_email_payload").$type<{
       payload: import("@/lib/meeting-email").MeetingEmail;
       jobIds: string[];
+      grouped?: boolean;
       recipientEmails?: string[];
       providerIds?: Record<string, string>;
     }>(),

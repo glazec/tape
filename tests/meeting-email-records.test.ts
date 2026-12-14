@@ -103,7 +103,7 @@ describe("meeting email records", () => {
     const snapshot = await loadMeetingEmailSnapshot({ meetingId, transcriptJobId: jobId });
     if (snapshot.action !== "ready") throw new Error("expected ready snapshot");
     mockRows([meeting], [job()], segments);
-    const stored = { payload, jobIds: [jobId], recipientEmails: snapshot.recipientEmails };
+    const stored = { payload, jobIds: [jobId], recipientEmails: snapshot.recipientEmails, grouped: true };
     const returning = vi.fn().mockResolvedValue([{ payload: stored, preparedAt: new Date("2026-10-22T00:00:00Z") }]);
     const set = vi.fn().mockReturnValue({ where: () => ({ returning }) });
     update.mockReturnValue({ set });

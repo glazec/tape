@@ -163,7 +163,7 @@ Sync calendar also queues a background check of Google Calendar events, includin
 
 Meeting owners can rename meetings, correct speakers, start or repair translation, review images at their transcript timestamps, copy transcript text, and export any available combination of transcript text, MP3 audio, and meeting images. Image export returns a ZIP archive.
 
-When Resend is configured, Tape emails AI generated notes and the full original transcript with speakers and timestamps as two UTF8 TXT attachments. The meeting owner and eligible participants from the workspace's configured domains each receive a separate email after all audio parts finish. See [setup](docs/setup.md#meeting-email) for activation and delivery verification.
+When Resend is configured, Tape emails AI generated notes and the full original transcript with speakers and timestamps as two UTF8 TXT attachments. After all audio parts finish, Tape sends one message to the meeting owner and copies eligible internal participants, using BCC instead of CC if the owner is external. See [setup](docs/setup.md#meeting-email) for activation and delivery verification.
 
 ### Share safely
 

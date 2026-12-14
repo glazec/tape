@@ -1,6 +1,8 @@
 export type MeetingEmail = {
   from: string;
   to: string[];
+  cc?: string[];
+  bcc?: string[];
   subject: string;
   text: string;
   attachments: Array<{ filename: string; content: string; content_type: string }>;
