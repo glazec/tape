@@ -12,11 +12,15 @@ const mocks = vi.hoisted(() => ({
   assertMeetingHasProviderCredit: vi.fn(),
 }));
 vi.mock("@/lib/meeting-email-records", () => mocks);
-vi.mock("@/lib/vendors/resend", () => mocks);
+vi.mock("@/lib/vendors/resend", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/vendors/resend")>(),
+  sendResendEmail: mocks.sendResendEmail,
+}));
 vi.mock("@/lib/vendors/openrouter", () => mocks);
 vi.mock("@/lib/provider-credit", () => mocks);
 
 import { reconcileMeetingEmails, sendMeetingEmail } from "@/inngest/meeting-email";
+import { ResendRateLimitError } from "@/lib/vendors/resend";
 
 const meetingId = "11111111-1111-4111-8111-111111111111";
 const transcriptJobId = "22222222-2222-4222-8222-222222222222";
@@ -125,6 +129,31 @@ describe("automatic meeting email", () => {
     await expect(execute()).rejects.toThrow("provider unavailable");
     expect(mocks.sendResendEmail).toHaveBeenCalledTimes(3);
     expect(mocks.markMeetingEmailRecipientSent).not.toHaveBeenCalledWith(transcriptJobId, recipientEmails[0], expect.anything());
+    expect(mocks.markMeetingEmailSent).not.toHaveBeenCalled();
+  });
+
+  it("stops the batch on a rate limit and resumes with the same unsent recipient key", async () => {
+    mocks.sendResendEmail.mockResolvedValueOnce("owner-receipt")
+      .mockRejectedValueOnce(new ResendRateLimitError("12"));
+    await expect(execute()).rejects.toMatchObject({ name: "RetryAfterError", retryAfter: "12" });
+    expect(mocks.sendResendEmail).toHaveBeenCalledTimes(2);
+    expect(mocks.markMeetingEmailRecipientSent).toHaveBeenCalledOnce();
+    expect(mocks.markMeetingEmailSent).not.toHaveBeenCalled();
+
+    mocks.loadMeetingEmailSnapshot.mockResolvedValue({
+      ...ready(), delivery: prepared({ providerIds: { [recipientEmails[0]]: "owner-receipt" } }),
+    });
+    await execute();
+    expect(mocks.sendResendEmail.mock.calls[2][1]).toBe(mocks.sendResendEmail.mock.calls[1][1]);
+    expect(mocks.sendResendEmail).toHaveBeenCalledTimes(4);
+    expect(mocks.markMeetingEmailSent).toHaveBeenCalledWith(transcriptJobId, "owner-receipt");
+  });
+
+  it("uses normal Inngest backoff without sending more mail when the cooldown is absent", async () => {
+    const error = new ResendRateLimitError(null);
+    mocks.sendResendEmail.mockRejectedValueOnce(error);
+    await expect(execute()).rejects.toBe(error);
+    expect(mocks.sendResendEmail).toHaveBeenCalledOnce();
     expect(mocks.markMeetingEmailSent).not.toHaveBeenCalled();
   });
 

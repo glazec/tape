@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { NonRetriableError } from "inngest";
+import { NonRetriableError, RetryAfterError } from "inngest";
 import { z } from "zod";
 
 import { inngest } from "@/inngest/client";
@@ -7,7 +7,7 @@ import { buildMeetingEmail, formatEmailTranscript, splitTranscriptForNotes } fro
 import { listPendingMeetingEmails, loadMeetingEmailSnapshot, markMeetingEmailRecipientSent, markMeetingEmailsQueued, markMeetingEmailSent, prepareMeetingEmail } from "@/lib/meeting-email-records";
 import { assertMeetingHasProviderCredit } from "@/lib/provider-credit";
 import { generateMeetingNotes } from "@/lib/vendors/openrouter";
-import { sendResendEmail } from "@/lib/vendors/resend";
+import { ResendRateLimitError, sendResendEmail } from "@/lib/vendors/resend";
 
 const dataSchema = z.object({ meetingId: z.uuid(), transcriptJobId: z.uuid().optional(), sendCompletionEmail: z.boolean().optional() });
 
@@ -78,6 +78,10 @@ export const sendMeetingEmail = inngest.createFunction({
         try {
           providerId = await sendResendEmail({ ...prepared.payload, to: [email] }, key);
         } catch (error) {
+          if (error instanceof ResendRateLimitError) {
+            if (error.retryAfterMs) throw new RetryAfterError(error.message, error.retryAfterMs);
+            throw error;
+          }
           sendError ??= error instanceof Error ? error : new Error("Meeting email send failed");
           continue;
         }

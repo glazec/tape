@@ -60,4 +60,13 @@ describe("meeting email", () => {
     await expect(sendResendEmail({ from: "tape@inevitable.tech", to: ["owner@example.com"], subject: "Meeting", text: "Ready", attachments: [] }, "meeting-email/job-id"))
       .rejects.toThrow("Resend email failed with 429");
   });
+
+  it("passes the provider cooldown to the delivery job without including the response body", async () => {
+    vi.stubEnv("RESEND_API_KEY", "test-key");
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("private recipient", {
+      status: 429, headers: { "Retry-After": "12" },
+    })));
+    await expect(sendResendEmail({ from: "sender@example.com", to: ["owner@example.com"], subject: "Meeting", text: "Ready", attachments: [] }, "meeting-email/job-id"))
+      .rejects.toMatchObject({ message: "Resend email failed with 429", retryAfterMs: 12000 });
+  });
 });
