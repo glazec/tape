@@ -197,7 +197,7 @@ export async function POST(
       }
     }
     return Response.json(
-      { error: "Could not identify one calendar series. Clear the related meetings option to share this meeting alone." },
+      { code: "series_unavailable", error: "Could not identify one calendar series. Clear the related meetings option to share this meeting alone." },
       { status: 400 },
     );
   }
