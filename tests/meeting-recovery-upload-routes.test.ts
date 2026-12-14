@@ -53,6 +53,7 @@ vi.mock("@/lib/r2", async (importOriginal) => {
 class MeetingRecoveryUploadError extends Error {}
 
 vi.mock("@/lib/meeting-recovery-uploads", () => ({
+  SPEAKER_INFERENCE_TIMEOUT_SECONDS: 75,
   assertCanManageMeeting,
   completeManualTranscriptUpload,
   completeMeetingAudioUpload,

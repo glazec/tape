@@ -12,6 +12,7 @@ import {
   completeManualTranscriptUpload,
   MeetingRecoveryUploadError,
   retryManualTranscriptSpeakerInference,
+  SPEAKER_INFERENCE_TIMEOUT_SECONDS,
 } from "@/lib/meeting-recovery-uploads";
 import {
   assertRequestRateLimit,
@@ -38,7 +39,7 @@ export async function GET(
     status: sql<typeof transcriptJobs.$inferSelect.speakerInferenceStatus>`case
       when ${transcriptJobs.provider} <> 'manual' then null
       when ${transcriptJobs.speakerInferenceStatus} = 'recognizing'
-        and ${transcriptJobs.updatedAt} < now() - interval '75 seconds' then 'failed'
+        and ${transcriptJobs.updatedAt} < now() - make_interval(secs => ${SPEAKER_INFERENCE_TIMEOUT_SECONDS}) then 'failed'
       else ${transcriptJobs.speakerInferenceStatus} end`,
   }).from(meetings)
     .leftJoin(transcriptJobs, and(eq(transcriptJobs.meetingId, meetings.id), eq(transcriptJobs.mode, "replace")))
