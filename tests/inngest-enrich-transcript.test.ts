@@ -60,10 +60,12 @@ function mockSegments(
   overrides: Partial<{
     polishedText: string | null;
     translatedText: string | null;
+    recognizing: boolean;
   }> = {},
 ) {
   const segment = {
     id: "segment_1",
+    recognizing: overrides.recognizing ?? false,
     jobId: transcriptJobId,
     polishedText: overrides.polishedText ?? null,
     text: "Um, hello team.",
@@ -110,13 +112,41 @@ function mockSegments(
       async (_name: string, handler: () => Promise<unknown>) => handler(),
     );
 
-  return { run, set };
+  return { run, set, segment };
 }
 
 describe("enrich transcript", () => {
   afterEach(() => {
     vi.resetAllMocks();
     vi.resetModules();
+  });
+
+  it("translates the new turns when manual speaker recognition replaces rows within the same job", async () => {
+    const { run, segment } = mockSegments({ recognizing: true });
+    const replaceTurns = () => {
+      segment.id = "inferred_turn";
+      segment.text = "A split turn.";
+      segment.recognizing = false;
+    };
+    const sleep = vi.fn(async () => replaceTurns());
+    translateTranscriptSegments.mockImplementation(async ([row], options) => {
+      replaceTurns();
+      const translations = [{ id: row.id, text: "翻译" }];
+      if (row.id === segment.id) await options.onTranslated(translations);
+      return translations;
+    });
+    polishTranscriptSegmentsInOriginalLanguage.mockImplementation(async (rows) => rows);
+    const { enrichTranscript } = await import("@/inngest/functions");
+    const result = await (enrichTranscript as unknown as RunnableInngestFunction).fn({
+      event: { data: { meetingId, transcriptJobId, translateTranscript: true } },
+      step: { run, sleep },
+    });
+    expect(result).toEqual({ translatedCount: 1, polishedCount: 1 });
+    expect(sleep).toHaveBeenCalledOnce();
+    expect(translateTranscriptSegments).toHaveBeenCalledWith(
+      [{ id: "inferred_turn", text: "A split turn." }], expect.anything(),
+    );
+    expect(markMeetingTranslationCompleted).toHaveBeenCalledOnce();
   });
 
   it(
