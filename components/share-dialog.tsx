@@ -51,7 +51,27 @@ type ShareDialogProps = {
   teamMembers: ShareRecipient[];
 };
 
-type ShareState = "idle" | "loading" | "success" | "error";
+type ShareState = "idle" | "loading" | "success" | "error" | "series-error";
+
+const recipientAddress = z.email().max(320);
+
+function shareError(status?: number, detail?: string) {
+  switch (status) {
+    case 401:
+      return "Sign in again to share this meeting.";
+    case 403:
+    case 404:
+      return "You may no longer have access. Ask the meeting owner to check your permissions.";
+    case 409:
+      return "The owner removed this person’s access. Ask the owner to restore it.";
+    case 400:
+      return detail ?? "Check the recipient and sharing options.";
+    case 429:
+      return "Too many requests. Wait a moment before trying again.";
+    default:
+      return detail ? `${detail} Try again in a moment.` : "Could not share right now. Try again.";
+  }
+}
 
 type SharePreview = {
   meetingId: string;
@@ -145,6 +165,8 @@ export function ShareDialog({
   const [message, setMessage] = useState<string | null>(null);
   const [preview, setPreview] = useState<SharePreview | null>(null);
   const [shares, setShares] = useState<ActiveMeetingShare[]>(initialShares);
+  const [listState, setListState] = useState<"idle" | "loading" | "error">("idle");
+  const busy = state === "loading" || listState === "loading";
   const encodedMeetingId = encodeURIComponent(meetingId);
   const titleId = `${instanceId}-share-title`;
   const emailId = `${instanceId}-share-email`;
@@ -159,23 +181,30 @@ export function ShareDialog({
   }, [message, state]);
 
   async function loadShares() {
-    const response = await fetch(`/api/meetings/${encodedMeetingId}/share`);
-
-    if (!response.ok) {
-      return;
+    setListState("loading");
+    try {
+      const response = await fetch(`/api/meetings/${encodedMeetingId}/share`);
+      const body = response.ok ? await response.json() : null;
+      if (!Array.isArray(body?.shares)) {
+        setListState("error");
+        return;
+      }
+      setShares(body.shares);
+      setListState("idle");
+    } catch {
+      setListState("error");
     }
-
-    const body = (await response.json()) as { shares?: ActiveMeetingShare[] };
-    setShares(body.shares ?? []);
   }
 
   async function submitShare(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy) return;
     const submittedRecipient = getSubmittedRecipient(
       event.currentTarget,
       email,
     );
 
+    setEmail(submittedRecipient);
     const audience = getSelectedAudience(submittedRecipient, customAudience);
 
     if (audience) {
@@ -183,6 +212,11 @@ export function ShareDialog({
       return;
     }
 
+    if (!recipientAddress.safeParse(submittedRecipient.trim()).success) {
+      setState("error");
+      setMessage("Enter a valid email address or choose a colleague or group from the list.");
+      return;
+    }
     await requestShare(scope === "related", submittedRecipient);
   }
 
@@ -202,6 +236,7 @@ export function ShareDialog({
       });
       const body = (await response.json().catch(() => null)) as {
         email?: string;
+        code?: string;
         error?: string;
         calendarMeetingId?: string;
         futureMeetings?: boolean;
@@ -216,8 +251,16 @@ export function ShareDialog({
 
       if (!response.ok || !body?.email) {
         captureClientAction("meeting_share_failed");
+        if (scope === "related" && (response.status === 403 || body?.code === "series_unavailable")) {
+          setPreview(null);
+          setState("series-error");
+          setMessage(response.status === 403
+            ? "Only the meeting owner or a workspace administrator can share the whole series."
+            : "We couldn’t identify a single calendar series for this meeting.");
+          return;
+        }
         setState("error");
-        setMessage(body?.error ?? "Could not share this meeting.");
+        setMessage(shareError(response.status, body?.error));
         return;
       }
 
@@ -251,7 +294,7 @@ export function ShareDialog({
     } catch {
       captureClientAction("meeting_share_failed");
       setState("error");
-      setMessage("Could not share right now. Try again.");
+      setMessage(shareError());
     }
   }
 
@@ -332,10 +375,10 @@ export function ShareDialog({
       recipientCount?: number;
     } | null;
 
-    if (!response?.ok) {
+    if (!response?.ok || typeof body?.recipientCount !== "number") {
       captureClientAction("meeting_share_failed");
       setState("error");
-      setMessage(body?.error ?? "Could not update access right now.");
+      setMessage(shareError(response?.status, body?.error));
       return;
     }
 
@@ -378,8 +421,12 @@ export function ShareDialog({
       <CardContent className="flex flex-col gap-4">
         {preview ? (
           <SharePreviewPanel
-            busy={state === "loading"}
-            onBack={() => setPreview(null)}
+            busy={busy}
+            onBack={() => {
+              setPreview(null);
+              setMessage(null);
+              setState("idle");
+            }}
             calendarSeriesOnly={preview.meetingId !== meetingId}
             onConfirm={() => void requestShare(false, preview.email, preview.meetingId)}
             preview={preview}
@@ -390,6 +437,7 @@ export function ShareDialog({
               <Label htmlFor={emailId}>Colleague or group</Label>
               <Combobox
                 autoHighlight
+                disabled={busy}
                 filter={(option, query) =>
                   [option.value, option.label, option.description].some(
                     (text) =>
@@ -468,12 +516,14 @@ export function ShareDialog({
               <label className="flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2.5 text-sm">
                 <input
                   checked={scope === "related"}
+                  disabled={busy}
                   className="size-4"
                   onChange={(event) => {
                     setScope(
                       event.currentTarget.checked ? "related" : "single",
                     );
                     setMessage(null);
+                    setState("idle");
                   }}
                   type="checkbox"
                 />
@@ -484,7 +534,7 @@ export function ShareDialog({
             <Button
               className="min-h-10 w-full"
               data-telemetry-action="meeting_share_submitted"
-              disabled={state === "loading"}
+              disabled={busy}
               type="submit"
             >
               <Send data-icon="inline-start" />
@@ -505,7 +555,29 @@ export function ShareDialog({
           )
         ) : null}
 
+        {state === "series-error" ? (
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => {
+              setScope("single");
+              setState("idle");
+              setMessage(null);
+            }}
+          >
+            Use this meeting only
+          </Button>
+        ) : null}
+
         <div className="border-t pt-3">
+          {listState === "error" ? (
+            <div role="alert" className="mb-2 flex items-center justify-between gap-2 text-xs">
+              The access list may be out of date.
+              <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void loadShares()}>
+                Refresh list
+              </Button>
+            </div>
+          ) : null}
           <p className="text-xs font-medium text-muted-foreground">
             Participants and recipients · {peopleWithAccess.length}
           </p>
@@ -528,7 +600,7 @@ export function ShareDialog({
                   {canRemoveAccess ? (
                     <Button
                       aria-label={`Remove ${person.email}`}
-                      disabled={state === "loading"}
+                      disabled={busy}
                       data-telemetry-action="meeting_access_remove_clicked"
                       onClick={() => void removeRecipient(person.email)}
                       size="icon-sm"
@@ -657,7 +729,7 @@ function buildRecipientOptions(
 ): ShareRecipientOption[] {
   const address = draft.trim().toLowerCase();
   return [
-    ...(z.email().max(320).safeParse(address).success &&
+    ...(recipientAddress.safeParse(address).success &&
     !teamMembers.some((member) => member.email.toLowerCase() === address)
       ? [{
           description: "Anyone with this email can sign in to view",
@@ -774,7 +846,7 @@ function ShareMessage({
   message: string;
   state: ShareState;
 }) {
-  const failed = state === "error";
+  const failed = state === "error" || state === "series-error";
 
   return (
     <div

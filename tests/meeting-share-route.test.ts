@@ -761,6 +761,7 @@ describe("POST /api/meetings/[meetingId]/share", () => {
     });
 
     expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ code: "series_unavailable" });
     expect(createMeetingSharePolicy).not.toHaveBeenCalled();
   });
 

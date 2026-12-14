@@ -30,6 +30,74 @@ describe("ShareDialog interactions", () => {
 
   afterEach(() => vi.unstubAllGlobals());
 
+  it("retries only the access list when refresh fails after a saved share", async () => {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(response({ email: "guest@example.com" }))
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce(response({ shares: [] }));
+    render(<ShareDialog {...props} />);
+    changeRecipient("guest@example.com");
+    fireEvent.click(screen.getByRole("button", { name: "Share meeting" }));
+
+    const refresh = await screen.findByRole("button", { name: "Refresh list" });
+    expect(screen.getByRole("status").textContent).toContain("Shared with guest@example.com");
+    fireEvent.click(refresh);
+    await waitFor(() => expect(screen.queryByText("Refresh list")).toBeNull());
+    expect(vi.mocked(fetch).mock.calls.map(([, init]) => init?.method ?? "GET"))
+      .toEqual(["POST", "GET", "GET"]);
+  });
+
+  it("validates the address without losing the related scope or sending a request", async () => {
+    render(<ShareDialog {...props} />);
+    changeRecipient("guest@");
+    const scope = screen.getByRole("checkbox") as HTMLInputElement;
+    fireEvent.click(scope);
+    fireEvent.click(screen.getByRole("button", { name: "Review share" }));
+    expect(screen.getByRole("alert").textContent).toContain("valid email");
+    expect(fetch).not.toHaveBeenCalled();
+    expect(scope.checked).toBe(true);
+    expect((screen.getByRole("combobox") as HTMLInputElement).value).toBe("guest@");
+  });
+
+  it.each([400, 403])("requires an explicit scope change after a series rejection (%i)", async (status) => {
+    vi.mocked(fetch).mockResolvedValueOnce(response(
+      status === 400 ? { code: "series_unavailable" } : {}, status,
+    ));
+    render(<ShareDialog {...props} />);
+    changeRecipient("guest@example.com");
+    const scope = screen.getByRole("checkbox") as HTMLInputElement;
+    fireEvent.click(scope);
+    fireEvent.click(screen.getByRole("button", { name: "Review share" }));
+    const action = await screen.findByRole("button", { name: "Use this meeting only" });
+    expect(scope.checked).toBe(true);
+    expect(screen.getByRole("alert").textContent).toContain(status === 400 ? "series" : "owner");
+    fireEvent.click(action);
+    expect(scope.checked).toBe(false);
+    expect((screen.getByRole("combobox") as HTMLInputElement).value).toBe("guest@example.com");
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Share meeting" })).toBeTruthy();
+  });
+
+  it("keeps the reviewed target for a manual retry after a server failure", async () => {
+    const email = "guest@example.com";
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(response({ calendarMeetingId: "calendar" }))
+      .mockResolvedValueOnce(response({ email, meetingCount: 2 }))
+      .mockResolvedValueOnce(new Response(null, { status: 500 }))
+      .mockResolvedValueOnce(response({ email, futureMeetings: true, meetingCount: 2 }))
+      .mockResolvedValueOnce(response({ shares: [] }));
+    render(<ShareDialog {...props} />);
+    changeRecipient(email);
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(screen.getByRole("button", { name: "Review share" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Confirm" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Try again");
+    expect(fetch).toHaveBeenCalledTimes(3);
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    await screen.findByRole("status");
+    expect(vi.mocked(fetch).mock.calls[3]).toEqual(vi.mocked(fetch).mock.calls[2]);
+  });
+
   it("offers an explicit selectable address for an unregistered external recipient", async () => {
     vi.mocked(fetch)
       .mockResolvedValueOnce(response({ email: "molly@iosg.vc", pending: true }))
