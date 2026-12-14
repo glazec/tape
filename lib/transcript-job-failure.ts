@@ -30,7 +30,7 @@ export async function markTranscriptJobFailedSafely(input: {
     return { jobUpdated: false, meetingFinalized: false };
   }
 
-  await captureProcessingOutcome("transcription", failedJob.id, "failure", input.errorMessage);
+  captureProcessingOutcome("transcription", failedJob.id, "failure", input.errorMessage);
   return {
     jobUpdated: true,
     meetingFinalized: await finalizeMeetingTranscriptGeneration(

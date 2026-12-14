@@ -90,14 +90,14 @@ export const sendMeetingEmail = inngest.createFunction({
       const ownerProviderId = providerIds[current.recipientEmail];
       await markMeetingEmailSent(snapshot.anchorId, ownerProviderId);
       return { action: "sent", recipientCount: Object.keys(providerIds).length };
-    }).catch(async (error: unknown) => {
+    }).catch((error: unknown) => {
       if (error instanceof StepError) {
-        await captureProcessingOutcome("meeting_email", snapshot.anchorId, "failure", error);
+        captureProcessingOutcome("meeting_email", snapshot.anchorId, "failure", error);
       }
       throw error;
     });
     if (result.action === "sent") {
-      await captureProcessingOutcome("meeting_email", snapshot.anchorId, "success");
+      captureProcessingOutcome("meeting_email", snapshot.anchorId, "success");
     }
     return result;
   }

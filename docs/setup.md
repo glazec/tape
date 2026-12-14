@@ -127,7 +127,6 @@ validates configuration values; it does not test provider credentials or databas
 | OneSignal reminders | `NEXT_PUBLIC_ONESIGNAL_APP_ID`, `NEXT_PUBLIC_ONESIGNAL_ALLOWED_ORIGINS`, `ONESIGNAL_REST_API_KEY` |
 | Twenty CRM vocabulary | `TWENTY_API_BASE_URL`, `TWENTY_API_KEY`; restricted to the team owning `iosg.vc` |
 | Amplitude browser analytics | No environment variable; the public project key is initialized in `instrumentation-client.ts` |
-| Amplitude processing analytics | Optional `AMPLITUDE_SERVER_API_KEY` (same US project API key on web and image worker); disabled when absent |
 | SigNoz telemetry | `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_HEADERS`, `OTEL_SERVICE_NAME` |
 | Sentry errors, traces, and logs | `NEXT_PUBLIC_SENTRY_DSN`; optional source maps via `SENTRY_AUTH_TOKEN` |
 | Cloudflare tunnel | `CLOUDFLARED_TOKEN` |
@@ -138,10 +137,6 @@ semantic product events. Session Replay samples all sessions while usage is
 low. Its conservative privacy mode masks all text, form values, accessible
 labels, and titles. It blocks images, audio, video, canvases, iframes, and
 elements marked with `data-amplitude-block`.
-
-For `tape_operation_outcome`, divide successful event counts by successful plus failed event counts **per operation**, not by users. `audio_playback` measures play starts (resolved play promises), with `retry` marking explicit retries. Exclude `audio_preload` and `audio_interruption` diagnostics; neither counts as a failed start. Waveform errors remain separate.
-
-Server reporting is best effort. Count one `transcription` per transcript job, `translation` per enrichment run that records translation status, and `meeting_email` per generation reaching the send step (provider acceptance recorded, not inbox delivery). Skips are excluded. `tape_operation_retry` tracks retryable step errors and empty-transcript recovery separately. Server events use one synthetic device and hashed insert IDs for Amplitude deduplication; the first terminal result within its seven-day deduplication window wins, including when a later reconciliation recovers an exhausted send. No meeting content, raw errors, addresses, or user IDs are sent by the server.
 
 Leave optional variables empty when their feature is not used. `NEON_AUTH_BASE_URL` can remain empty when `NEON_AUTH_JWKS_URL` ends with `/.well-known/jwks.json`.
 
@@ -241,6 +236,18 @@ from the repository Actions variable `SENTRY_DSN` and sets the environment to
 `coverage-verification`. Reports include operation, error type, code, and app
 version, without raw error descriptions, meeting content, tokens, or user identity.
 Native startup runs on the main actor before the recorder model starts.
+
+### Operation success rates in Sentry Logs
+
+Use **Explore → Logs**, select the Tape project and the same environment and time window for all queries. Set `NEXT_PUBLIC_SENTRY_DSN` at browser build time and on the web and image-worker runtimes. Without it that runtime is absent, not 100% successful. The existing `enableLogs` setting must stay enabled. No additional analytics key is needed.
+
+* **Playback starts:** `severity:info tape.operation:audio_playback` with `count()` grouped by `tape.result`. Divide successes by successes plus failures. Add `tape.retry:true` for explicit retry starts. Success means the play promise resolved, not that playback finished. Aborts, seeks during playback and automatic playlist transitions do not count as starts. Query `tape.operation:audio_preload` or `tape.operation:audio_interruption` separately; waveform actions remain in Amplitude.
+* **Processing:** `severity:info tape.operation:transcription tape.result:[success,failure]` with `count_unique(tape.operation_key)` gives total observed jobs **T**. Repeat with `tape.result:failure` for **F**. Use `(T − F) / T` when T is nonzero. Substitute `translation` for enrichment runs that commit translation status, or `meeting_email` for generations reaching the send step. A sent email is recorded provider acceptance, not inbox delivery; recipients and CCs do not multiply the count.
+* **Retries and reasons:** for example `tape.operation:meeting_email tape.result:retry` with `count_unique(tape.operation_key)` counts retryable send-step failures. Other processing retries include translation and transcription step retries and empty-transcript recovery. Filter `tape.result:failure` and group by `tape.reason` to investigate causes.
+
+These are informational logs, not issues or sampled traces. Logs retain replayed rows. Server keys are hashed per operation, with separate retry keys. Distinct counts are estimates within the chosen window; never add distinct counts across time buckets or reasons. A generation that exhausts retries and later recovers counts once as a failure in the combined window. To measure eventual success instead, divide distinct successful keys by T. Skipped operations are excluded.
+
+Log ingestion is best effort: check the project's Logs quota, retention, filters and dropped volume before comparing rates. Trace and Replay sampling do not gate these logs, but browser blocking, buffering on shutdown or rate limits can still skew them. Operation attributes omit raw errors, content, addresses, user IDs and URLs. Sentry still correlates logs with trace IDs.
 
 ## Database
 

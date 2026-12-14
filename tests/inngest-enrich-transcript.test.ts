@@ -449,7 +449,7 @@ describe("enrich transcript", () => {
 
   it("reports only the first failure that actually transitions an active translation", async () => {
     const analytics = await import("@/lib/telemetry/processing-outcomes");
-    const capture = vi.spyOn(analytics, "captureProcessingOutcome").mockResolvedValue(undefined);
+    const capture = vi.spyOn(analytics, "captureProcessingOutcome").mockReturnValue(undefined);
     const { enrichTranscript } = await import("@/inngest/functions");
     const input = {
       error: new Error("translation timeout"),

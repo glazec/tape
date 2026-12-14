@@ -358,7 +358,7 @@ export const enrichTranscript = inngest.createFunction(
           error,
           data.transcriptJobId,
         );
-        if (failed) await captureProcessingOutcome("translation", event.data.run_id, "failure", error);
+        if (failed) captureProcessingOutcome("translation", event.data.run_id, "failure", error);
       }
     },
     retries: ENRICH_TRANSCRIPT_RETRIES,
@@ -582,7 +582,7 @@ export const enrichTranscript = inngest.createFunction(
               translationLanguage,
               transcriptJobId,
             );
-            if (completed) await captureProcessingOutcome("translation", runId, "success");
+            if (completed) captureProcessingOutcome("translation", runId, "success");
             return completedCount;
           },
         );
@@ -708,7 +708,7 @@ export const enrichTranscript = inngest.createFunction(
       if (error instanceof ProviderCreditExhaustedError) {
         if (shouldTranslate) {
           const failed = await markMeetingTranslationFailed(data.meetingId, error, transcriptJobId);
-          if (failed) await captureProcessingOutcome("translation", runId, "failure", error);
+          if (failed) captureProcessingOutcome("translation", runId, "failure", error);
         }
 
         return { action: "skipped", reason: "credit_exhausted" };
@@ -720,7 +720,7 @@ export const enrichTranscript = inngest.createFunction(
           error,
           transcriptJobId,
         );
-        if (failed) await captureProcessingOutcome("translation", runId, "failure", error);
+        if (failed) captureProcessingOutcome("translation", runId, "failure", error);
       }
       throw error;
     }
@@ -915,7 +915,7 @@ async function markTranscriptJobFailedAfterFinalAttempt(input: {
       updatedAt: new Date(),
     })
     .where(eq(transcriptJobs.id, input.transcriptJobId));
-  if (failed?.rowCount) await captureProcessingOutcome("transcription", input.transcriptJobId, "failure", input.error);
+  if (failed?.rowCount) captureProcessingOutcome("transcription", input.transcriptJobId, "failure", input.error);
 }
 
 async function markTranscriptJobCreditExhausted(
@@ -930,7 +930,7 @@ async function markTranscriptJobCreditExhausted(
       updatedAt: new Date(),
     })
     .where(eq(transcriptJobs.id, transcriptJobId));
-  if (failed?.rowCount) await captureProcessingOutcome("transcription", transcriptJobId, "failure", error);
+  if (failed?.rowCount) captureProcessingOutcome("transcription", transcriptJobId, "failure", error);
 }
 
 function getErrorMessage(error: unknown) {

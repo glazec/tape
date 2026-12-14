@@ -299,7 +299,7 @@ export async function applyElevenLabsTranscriptEvent(
         .returning({ id: transcriptJobs.id });
 
       if (recoveryJob) {
-        await captureProcessingOutcome("transcription", persistence.transcriptJobId, "retry", "empty transcript");
+        captureProcessingOutcome("transcription", persistence.transcriptJobId, "retry", "empty transcript");
         await db
           .update(meetings)
           .set({ status: "processing", updatedAt: now })
@@ -335,7 +335,7 @@ export async function applyElevenLabsTranscriptEvent(
       .where(eq(transcriptJobs.id, persistence.transcriptJobId));
 
     if (failed?.rowCount) {
-      await captureProcessingOutcome("transcription", persistence.transcriptJobId, "failure", persistence.errorMessage);
+      captureProcessingOutcome("transcription", persistence.transcriptJobId, "failure", persistence.errorMessage);
     }
     await recordElevenLabsTranscriptUsage(usage);
 
@@ -495,7 +495,7 @@ export async function applyElevenLabsTranscriptEvent(
     txn.query(timelineRebase.sql, timelineRebase.params),
   ]);
 
-  await captureProcessingOutcome("transcription", persistence.transcriptJobId, "success");
+  captureProcessingOutcome("transcription", persistence.transcriptJobId, "success");
   await recordElevenLabsTranscriptUsage({
     ...usage,
     fallbackDurationMs: transcriptDurationMs,
