@@ -2,6 +2,7 @@ import { and, eq, ne } from "drizzle-orm";
 
 import { databaseSql, db } from "@/db/client";
 import { transcriptJobs } from "@/db/schema";
+import { captureProcessingOutcome } from "@/lib/telemetry/processing-outcomes";
 
 export async function markTranscriptJobFailedSafely(input: {
   errorMessage: string;
@@ -29,6 +30,7 @@ export async function markTranscriptJobFailedSafely(input: {
     return { jobUpdated: false, meetingFinalized: false };
   }
 
+  await captureProcessingOutcome("transcription", failedJob.id, "failure", input.errorMessage);
   return {
     jobUpdated: true,
     meetingFinalized: await finalizeMeetingTranscriptGeneration(

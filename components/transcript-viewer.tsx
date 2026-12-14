@@ -36,6 +36,7 @@ import { Button } from "@/components/ui/button";
 import { SPEAKER_LABELS_CHANGED } from "@/lib/meeting-connections";
 import { normalizeAudioPeaks, resampleAudioPeaks } from "@/lib/audio-waveform";
 import { captureClientAction } from "@/lib/telemetry/client";
+import { captureAudioError, playWithTelemetry } from "@/lib/telemetry/audio-outcomes";
 import {
   getAudioPlaylistDurationSeconds,
   getAudioPlaylistPartOffsetSeconds,
@@ -454,6 +455,7 @@ export function TranscriptViewer({
   const pendingPlaybackRef = useRef<{
     localTimeSeconds: number;
     shouldPlay: boolean;
+    continuation?: boolean;
   } | null>(null);
   const playbackRetryRef = useRef<{ audioUrl: string; resumeAt: number | null } | null>(null);
   const [activeAudioPartIndex, setActiveAudioPartIndex] = useState(0);
@@ -738,6 +740,7 @@ export function TranscriptViewer({
       pendingPlaybackRef.current = {
         localTimeSeconds: position.localTimeSeconds,
         shouldPlay: options.shouldPlay,
+        continuation: !audio.paused,
       };
       setActiveAudioPartIndex(position.partIndex);
       return;
@@ -761,7 +764,7 @@ export function TranscriptViewer({
     }
 
     try {
-      await audio.play();
+      await playWithTelemetry(audio);
       setIsPlaying(true);
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") return;
@@ -794,7 +797,7 @@ export function TranscriptViewer({
     }
 
     try {
-      await audio.play();
+      await playWithTelemetry(audio, false, pendingPlayback.continuation);
       setIsPlaying(true);
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") return;
@@ -819,11 +822,10 @@ export function TranscriptViewer({
           playbackRetryRef.current = retry;
           audio.load();
         }
-        await audio.play();
+        await playWithTelemetry(audio, Boolean(retry));
         setIsPlaying(true);
       } catch (error) {
         if (error instanceof DOMException && error.name === "AbortError") return;
-        captureClientAction("recording_playback_request_failed");
         setFailedPlaybackAudioUrl(activeAudioUrl);
         setIsPlaying(false);
       } finally {
@@ -862,6 +864,7 @@ export function TranscriptViewer({
       pendingPlaybackRef.current = {
         localTimeSeconds: 0,
         shouldPlay: true,
+        continuation: true,
       };
       setCurrentTime(
         getAudioPlaylistPartOffsetSeconds(playbackParts, nextPartIndex),
@@ -1741,7 +1744,9 @@ export function TranscriptViewer({
           }}
           onEnded={handleAudioEnded}
           onPlaybackRateChange={changePlaybackRate}
-          onPlaybackError={() => {
+          onPlaybackError={(audio) => {
+            const pending = pendingPlaybackRef.current;
+            captureAudioError(audio, pending?.shouldPlay ? pending.continuation ? "continuation" : "play" : "preload");
             setFailedPlaybackAudioUrl(activeAudioUrl);
             setIsPlaying(false);
           }}
@@ -2313,7 +2318,7 @@ function TranscriptAudioPlayer({
   onDurationChange: (duration: number) => void;
   onEnded: () => void;
   onPlaybackRateChange: (playbackRate: number) => void;
-  onPlaybackError: () => void;
+  onPlaybackError: (audio: HTMLAudioElement) => void;
   onPlaybackReady: (audio: HTMLAudioElement) => void;
   onSeek: (timeSecond: number) => void;
   onSkipBy: (seconds: number) => void;
@@ -2584,10 +2589,7 @@ function TranscriptAudioPlayer({
         }
         onEnded={onEnded}
         onPause={() => setIsPlaying(false)}
-        onError={() => {
-          captureClientAction("recording_playback_failed");
-          onPlaybackError();
-        }}
+        onError={(event) => onPlaybackError(event.currentTarget)}
         onPlay={(event) => {
           event.currentTarget.playbackRate = playbackRate;
           void onPlaybackReady(event.currentTarget);

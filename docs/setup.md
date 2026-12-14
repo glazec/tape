@@ -127,6 +127,7 @@ validates configuration values; it does not test provider credentials or databas
 | OneSignal reminders | `NEXT_PUBLIC_ONESIGNAL_APP_ID`, `NEXT_PUBLIC_ONESIGNAL_ALLOWED_ORIGINS`, `ONESIGNAL_REST_API_KEY` |
 | Twenty CRM vocabulary | `TWENTY_API_BASE_URL`, `TWENTY_API_KEY`; restricted to the team owning `iosg.vc` |
 | Amplitude browser analytics | No environment variable; the public project key is initialized in `instrumentation-client.ts` |
+| Amplitude processing analytics | Optional `AMPLITUDE_SERVER_API_KEY` (same US project API key on web and image worker); disabled when absent |
 | SigNoz telemetry | `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_HEADERS`, `OTEL_SERVICE_NAME` |
 | Sentry errors, traces, and logs | `NEXT_PUBLIC_SENTRY_DSN`; optional source maps via `SENTRY_AUTH_TOKEN` |
 | Cloudflare tunnel | `CLOUDFLARED_TOKEN` |
@@ -137,6 +138,10 @@ semantic product events. Session Replay samples all sessions while usage is
 low. Its conservative privacy mode masks all text, form values, accessible
 labels, and titles. It blocks images, audio, video, canvases, iframes, and
 elements marked with `data-amplitude-block`.
+
+For `tape_operation_outcome`, divide successful event counts by successful plus failed event counts **per operation**, not by users. `audio_playback` measures play starts (resolved play promises), with `retry` marking explicit retries. Exclude `audio_preload` and `audio_interruption` diagnostics; neither counts as a failed start. Waveform errors remain separate.
+
+Server reporting is best effort. Count one `transcription` per transcript job, `translation` per enrichment run that records translation status, and `meeting_email` per generation reaching the send step (provider acceptance recorded, not inbox delivery). Skips are excluded. `tape_operation_retry` tracks retryable step errors and empty-transcript recovery separately. Server events use one synthetic device and hashed insert IDs for Amplitude deduplication; the first terminal result within its seven-day deduplication window wins, including when a later reconciliation recovers an exhausted send. No meeting content, raw errors, addresses, or user IDs are sent by the server.
 
 Leave optional variables empty when their feature is not used. `NEON_AUTH_BASE_URL` can remain empty when `NEON_AUTH_JWKS_URL` ends with `/.well-known/jwks.json`.
 
