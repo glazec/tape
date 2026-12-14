@@ -290,6 +290,44 @@ describe("TranscriptViewer interactions", () => {
     expect(payload.participantEmail).toBeUndefined();
   });
 
+  it("hands off an accepted retry to server progress and restores recovery on failure", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ queued: true }));
+    const summary = { hasTranslations: false, status: "failed" as const, totalSegments: 2, translatedSegments: 0 };
+    const viewer = (status: "failed" | "running" | "completed") => (
+      <TranscriptViewer meetingId="meeting" segments={segments} translationSummary={{ ...summary, status }} />
+    );
+    const { rerender } = render(viewer("failed"));
+    fireEvent.click(screen.getByRole("button", { name: "Retry translation" }));
+    expect(await screen.findByText("Translation queued")).toBeTruthy();
+    rerender(viewer("failed"));
+    expect(screen.getByText(/Waiting for translation to start/)).toBeTruthy();
+    rerender(viewer("running"));
+    expect(screen.getByText("Translation in progress")).toBeTruthy();
+    rerender(viewer("failed"));
+    expect(screen.getByRole("button", { name: "Retry translation" })).toBeTruthy();
+    rerender(viewer("completed"));
+    expect(screen.queryByText(/Translation queued|Translation did not finish/)).toBeNull();
+  });
+
+  it("keeps checking an accepted retry but does not hide unchanged failures indefinitely", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(fetch).mockResolvedValueOnce(Response.json({ queued: true }));
+      const summary = { hasTranslations: false, status: "failed" as const, totalSegments: 2, translatedSegments: 0 };
+      render(<TranscriptViewer meetingId="meeting" segments={segments} translationSummary={summary} />);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Retry translation" }));
+      });
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+      expect(refresh).toHaveBeenCalledTimes(2);
+      await act(async () => { await vi.advanceTimersByTimeAsync(85000); });
+      expect(screen.getByText(/No translation update yet/)).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Retry translation" })).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("queues translation and reports service failures", async () => {
     vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 200 }));
     const summary = { hasTranslations: false, status: "failed" as const, totalSegments: 2, translatedSegments: 0 };

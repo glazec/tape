@@ -59,6 +59,7 @@ function getStatusDotClassName(status: string) {
     case "In waiting room":
     case "Wait speaker label":
     case "Processing":
+    case "Preparing recording":
     case "Queued":
     case "Transcribing":
       return "bg-amber-500 tape-working-dot";

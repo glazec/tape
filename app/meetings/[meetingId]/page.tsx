@@ -143,6 +143,12 @@ export default async function MeetingPage({
       : primaryDisplayStatus
     : primaryDisplayStatus;
   const recordingParts = meeting.recordingParts ?? [];
+  const headerStatus =
+    displayStatus === "scheduled" && composition.sources.some(source => source.kind === "continuation" && source.status === "scheduled")
+      ? "Waiting to join"
+      : !isComposed && displayStatus === "processing" && !meeting.audioUrl && recordingParts.length < 2
+        ? "Preparing recording"
+        : formatStatus(displayStatus);
   const continuousVisualAssets =
     recordingParts.length > 1
       ? meeting.visualAssets.map((asset) => ({
@@ -258,6 +264,7 @@ export default async function MeetingPage({
           recordingParts.length > 1 ? recordingParts : undefined
         }
         audioUrl={meeting.audioUrl}
+        meetingStatus={displayStatus}
         key={getTranscriptViewerRenderKey({
           displayStatus,
           meetingId,
@@ -354,12 +361,18 @@ export default async function MeetingPage({
             endedAt={meeting.endedAt}
             platform={formatPlatform(meeting.platform)}
             startedAt={meeting.startedAt}
-            status={displayStatus === "scheduled" && composition.sources.some(source => source.kind === "continuation" && source.status === "scheduled") ? "Waiting to join" : formatStatus(displayStatus)}
+            status={headerStatus}
           />
           </div>
           {parts.some(part => part.transcriptQuotaExhausted) ? (
             <p className="order-3 mt-2 basis-full text-sm text-muted-foreground">
               Ask an admin to top up transcription credits.
+            </p>
+          ) : !isComposed && displayStatus === "failed" ? (
+            <p className="order-3 mt-2 basis-full text-sm text-muted-foreground" role="status">
+              {canManage
+                ? "Add a recording or transcript below to recover this meeting."
+                : "Ask the meeting owner to add a recording or transcript."}
             </p>
           ) : null}
           {participants.length > 0 || relatedMeetings.length > 0 || canEditRelations ? (
@@ -562,4 +575,3 @@ function ParticipantList({
     </div>
   );
 }
-

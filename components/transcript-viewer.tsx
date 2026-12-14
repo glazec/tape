@@ -1,6 +1,7 @@
 "use client";
 
 import { appLabelClassName } from "@/components/app-label";
+import type { MeetingDisplayStatus } from "@/lib/meeting-display-status";
 import {
   type ChangeEvent,
   type MouseEvent,
@@ -160,6 +161,7 @@ const TRANSCRIPT_CJK_CHARACTER_PATTERN = /[\u3400-\u9fff\uf900-\ufaff]/g;
 type TranscriptViewerProps = {
   audioParts?: AudioPlaylistPart[];
   audioUrl?: string | null;
+  meetingStatus?: MeetingDisplayStatus;
   meetingId?: string | null;
   navigationMeetingId?: string;
   mobileAfterSpeakers?: ReactNode;
@@ -260,6 +262,23 @@ function formatTimestamp(startMs: number) {
   return `${minutes}:${seconds.toString().padStart(2, "0")}`;
 }
 
+function emptyTranscriptMessage(status: MeetingDisplayStatus | undefined, hasAudio: boolean) {
+  switch (status) {
+    case "recording":
+      return "Recording in progress. The transcript will appear here after processing.";
+    case "queued":
+      return "Transcription queued. The transcript will appear here automatically.";
+    case "transcribing":
+      return "Transcribing the recording. The transcript will appear here automatically.";
+    case "processing":
+      return hasAudio ? "Preparing transcript…" : "Preparing recording…";
+    case "failed":
+      return "Transcript unavailable.";
+    default:
+      return "No transcript text yet.";
+  }
+}
+
 function shouldShowTranslationPanel(
   summary: MeetingTranslationSummary,
   translationTargetChanged: boolean,
@@ -277,6 +296,7 @@ function shouldShowTranslationAction(
   return (
     translationTargetChanged ||
     summary.status === "not_started" ||
+    summary.status === "partial" ||
     summary.status === "not_needed" ||
     summary.status === "failed"
   );
@@ -311,7 +331,7 @@ function getTranslationStatusBody(
   translationLanguageLabel: string,
 ) {
   if (summary.status === "queued") {
-    return ` ${translationLanguageLabel} translation will start shortly.`;
+    return " Waiting for translation to start. You can read the original now.";
   }
 
   if (summary.status === "running") {
@@ -319,7 +339,7 @@ function getTranslationStatusBody(
   }
 
   if (summary.status === "partial") {
-    return " You can read translated lines now while the rest is prepared.";
+    return " You can read the translated lines or switch to the original.";
   }
 
   if (summary.status === "failed") {
@@ -396,6 +416,7 @@ export function getVisualAssetPlacements(
 export function TranscriptViewer({
   audioParts,
   audioUrl,
+  meetingStatus,
   meetingId,
   navigationMeetingId,
   mobileAfterSpeakers,
@@ -444,11 +465,23 @@ export function TranscriptViewer({
   const [savingSpeakerKey, setSavingSpeakerKey] = useState<string | null>(null);
   const [errorSpeakerKey, setErrorSpeakerKey] = useState<string | null>(null);
   const [isRequestingTranslation, setIsRequestingTranslation] = useState(false);
-  const [translationRequestQueued, setTranslationRequestQueued] =
-    useState(false);
-  const [translationRequestError, setTranslationRequestError] = useState<
-    string | null
-  >(null);
+  const [translationRequest, setTranslationRequest] = useState<{
+    snapshot: string;
+    error: string | null;
+  } | null>(null);
+  const translationSnapshot = JSON.stringify([
+    translationMeetingId ?? meetingId,
+    translationLanguage,
+    preferredTranslationLanguage,
+    translationSummary?.status,
+    translationSummary?.translatedSegments,
+    translationSummary?.errorMessage,
+  ]);
+  if (translationRequest && translationRequest.snapshot !== translationSnapshot) {
+    setTranslationRequest(null);
+  }
+  const translationRequestQueued = translationRequest?.error === null;
+  const translationRequestError = translationRequest?.error;
   const audioRef = useRef<HTMLAudioElement>(null);
   const segmentRefs = useRef(new Map<string, HTMLLIElement>());
   const pendingPlaybackRef = useRef<{
@@ -502,6 +535,7 @@ export function TranscriptViewer({
       displayTranslationSummary.hasTranslations &&
       displayTranslationSummary.status !== "queued" &&
       displayTranslationSummary.status !== "running" &&
+      displayTranslationSummary.status !== "failed" &&
       translationLanguage !== effectivePreferredTranslationLanguage,
   );
   const translationNotNeeded =
@@ -509,8 +543,7 @@ export function TranscriptViewer({
     displayTranslationSummary.totalSegments > 0 &&
     !translationTargetChanged;
   const activeTranslationLanguageLabel =
-    displayTranslationSummary?.status === "queued" ||
-    displayTranslationSummary?.status === "running"
+    translationRequestQueued
       ? preferredTranslationLanguageLabel
       : storedTranslationLanguageLabel;
   const transcriptLanguageOptions = [
@@ -1010,20 +1043,30 @@ export function TranscriptViewer({
     router.refresh();
   }
 
+  const hasTranslationSource = Boolean(translationSummary?.totalSegments);
   useEffect(() => {
-    if ((translationMeetingId ?? meetingId) && displayTranslationSummary && !translationRequestError && !translationRequestQueued &&
+    if ((translationMeetingId ?? meetingId) && hasTranslationSource && displayTranslationSummary && !translationRequestError && !translationRequestQueued &&
       (translationTargetChanged || ["not_started", "partial"].includes(displayTranslationSummary.status))) {
       void requestTranslation();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [translationMeetingId, meetingId, effectivePreferredTranslationLanguage, translationTargetChanged]);
+  }, [translationMeetingId, meetingId, effectivePreferredTranslationLanguage, translationTargetChanged, hasTranslationSource]);
 
   useEffect(() => {
-    if (!translationRequestQueued || translationSummary?.status === "completed" || translationSummary?.status === "failed") return;
+    if (!translationRequestQueued) return;
     // The event may still be waiting for a worker when the first refresh arrives.
     const timer = setInterval(() => router.refresh(), 5000);
-    return () => clearInterval(timer);
-  }, [router, translationRequestQueued, translationSummary?.status]);
+    const timeout = setTimeout(() => {
+      setTranslationRequest({
+        snapshot: translationSnapshot,
+        error: "No translation update yet. Refresh to check before trying again.",
+      });
+    }, 90_000);
+    return () => {
+      clearInterval(timer);
+      clearTimeout(timeout);
+    };
+  }, [router, translationRequestQueued, translationSnapshot]);
 
   async function requestTranslation() {
     if (!(translationMeetingId ?? meetingId) || isRequestingTranslation) {
@@ -1031,7 +1074,7 @@ export function TranscriptViewer({
     }
 
     setIsRequestingTranslation(true);
-    setTranslationRequestError(null);
+    setTranslationRequest(null);
 
     try {
       const response = await fetch(
@@ -1040,14 +1083,14 @@ export function TranscriptViewer({
       );
 
       if (!response.ok) {
-        setTranslationRequestError("Could not start translation.");
+        setTranslationRequest({ snapshot: translationSnapshot, error: "Could not start translation." });
         return;
       }
 
-      setTranslationRequestQueued(true);
+      setTranslationRequest({ snapshot: translationSnapshot, error: null });
       router.refresh();
     } catch {
-      setTranslationRequestError("Could not start translation.");
+      setTranslationRequest({ snapshot: translationSnapshot, error: "Could not start translation." });
     } finally {
       setIsRequestingTranslation(false);
     }
@@ -1227,8 +1270,8 @@ export function TranscriptViewer({
               onOpenGallery={() => setIsGalleryOverviewOpen(true)}
               visualAssets={visualAssets}
             />
-            <p className="py-8 text-sm text-muted-foreground">
-              No transcript text yet.
+            <p className="py-8 text-sm text-muted-foreground" role="status">
+              {emptyTranscriptMessage(meetingStatus, playbackParts.length > 0)}
             </p>
           </>
         ) : (
@@ -1257,9 +1300,15 @@ export function TranscriptViewer({
               ) : (
               <div className="mb-5 rounded-lg border bg-muted/30 p-4">
                 <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                  <div className="min-w-0">
+                  <div className="min-w-0" role="status">
                     <p className="flex items-center gap-2 text-sm font-semibold">
-                      <Languages className="size-4 text-muted-foreground" />
+                      {displayTranslationSummary.status === "running" ? (
+                        <LoaderCircle aria-hidden="true" className="size-4 shrink-0 motion-safe:animate-spin" />
+                      ) : displayTranslationSummary.status === "failed" ? (
+                        <CircleAlert aria-hidden="true" className="size-4 shrink-0 text-destructive" />
+                      ) : (
+                        <Languages aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+                      )}
                       {translationTargetChanged
                         ? "Translation language changed"
                         : getTranslationStatusTitle(displayTranslationSummary)}
@@ -1299,7 +1348,7 @@ export function TranscriptViewer({
                     >
                       {translationTargetChanged
                         ? `Translate to ${preferredTranslationLanguageLabel}`
-                        : displayTranslationSummary.status === "failed"
+                        : displayTranslationSummary.status === "failed" || translationRequestError
                         ? "Retry translation"
                         : displayTranslationSummary.status === "not_needed"
                           ? "Translate anyway"
@@ -1322,7 +1371,7 @@ export function TranscriptViewer({
                 {speakerInferenceStatus === "recognizing" ? (
                   <p
                     aria-live="polite"
-                    className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"
+                    className="inline-flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground"
                     role="status"
                   >
                     <LoaderCircle
@@ -1330,6 +1379,7 @@ export function TranscriptViewer({
                       className="size-3.5 shrink-0 motion-safe:animate-spin"
                     />
                     <span>Identifying speakers…</span>
+                    <span>You can read the transcript now.</span>
                   </p>
                 ) : null}
               </div>
