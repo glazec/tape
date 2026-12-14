@@ -621,6 +621,21 @@ describe("TranscriptViewer", () => {
     expect(html).not.toContain("Chinese");
   });
 
+  it.each([
+    ["recording", null, "Recording in progress"],
+    ["processing", null, "Preparing recording"],
+    ["processing", "/audio", "Preparing transcript"],
+    ["queued", null, "Transcription queued"],
+    ["transcribing", "/audio", "Transcribing the recording"],
+    ["failed", null, "Transcript unavailable"],
+  ] as const)("explains empty %s meetings with audio %s", (meetingStatus, audioUrl, message) => {
+    const html = renderToStaticMarkup(
+      <TranscriptViewer meetingStatus={meetingStatus} audioUrl={audioUrl} segments={[]} />,
+    );
+    expect(html).toContain(message);
+    expect(html).not.toContain("No transcript text yet.");
+  });
+
   it("shows translation progress when Chinese text is still being prepared", () => {
     const html = renderToStaticMarkup(
       <TranscriptViewer

@@ -188,6 +188,26 @@ describe("meeting page", () => {
     },
   );
 
+  it.each([
+    [true, "Add a recording or transcript below"],
+    [false, "Ask the meeting owner to add a recording or transcript"],
+  ] as const)("matches failed meeting recovery to manager access %s", async (canManage, message) => {
+    mocks.getMeeting.mockResolvedValue(meeting({ canManage }));
+    const html = renderToStaticMarkup(await MeetingPage({
+      params: Promise.resolve({ meetingId: "meeting_1" }),
+    }));
+    expect(html).toContain(message);
+    expect(html.includes("recovery panel")).toBe(canManage);
+  });
+
+  it("distinguishes a pending recording from a live meeting", async () => {
+    mocks.getMeeting.mockResolvedValue(meeting({ status: "processing", audioUrl: null, transcriptJobStatus: null, segments: [] }));
+    const html = renderToStaticMarkup(await MeetingPage({
+      params: Promise.resolve({ meetingId: "meeting_1" }),
+    }));
+    expect(html).toContain("Google Meet:Preparing recording");
+  });
+
   it.each([true, false])("shows top up guidance only for a quota failure (%s)", async (quotaExhausted) => {
     mocks.getMeeting.mockResolvedValue(meeting({ transcriptQuotaExhausted: quotaExhausted }));
     const html = renderToStaticMarkup(await MeetingPage({

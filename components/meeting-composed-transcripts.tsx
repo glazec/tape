@@ -106,7 +106,9 @@ export function MeetingComposedTranscripts({
                   )}
                   <div className="min-w-0">
                     <p className="text-sm font-medium" role="status">
-                      {emptyPartTitle(status)}
+                      {status === "processing" && !meeting.audioUrl && parts.length < 2
+                        ? "Preparing recording"
+                        : emptyPartTitle(status)}
                     </p>
                     <p className="mt-1 text-sm leading-6 text-muted-foreground">
                       {waiting
