@@ -368,12 +368,20 @@ export const enrichTranscript = inngest.createFunction(
       data.translateTranscript ?? data.translateToChinese ?? true;
     const translationLanguage =
       data.translationLanguage ?? DEFAULT_TRANSLATION_LANGUAGE;
-    const snapshot = await step.run("load-transcript-enrichment-generation", async () => {
+    const loadSnapshot = async () => {
       const rows = await db
         .select({
           id: transcriptSegments.id,
           jobId: transcriptSegments.jobId,
           text: transcriptSegments.text,
+          recognizing: sql<boolean>`exists (
+            select 1 from transcript_jobs manual_job
+            where manual_job.meeting_id = ${data.meetingId}
+              and manual_job.id = ${data.transcriptJobId ?? null}::uuid
+              and manual_job.provider = 'manual'
+              and manual_job.speaker_inference_status = 'recognizing'
+              and manual_job.updated_at >= now() - interval '75 seconds'
+          )`,
         })
         .from(transcriptSegments)
         .where(
@@ -400,11 +408,17 @@ export const enrichTranscript = inngest.createFunction(
           asc(transcriptSegments.endMs),
           asc(transcriptSegments.id),
         );
+      if (rows[0]?.recognizing) return null;
       return {
         transcriptJobId: data.transcriptJobId ?? rows[0]?.jobId ?? null,
         segments: rows.map(({ id, text }) => ({ id, text })),
       };
-    });
+    };
+    let snapshot = await step.run("load-transcript-enrichment-generation", loadSnapshot);
+    for (let poll = 0; !snapshot; poll += 1) {
+      await step.sleep(`wait-for-manual-speakers-${poll}`, "5s");
+      snapshot = await step.run(`reload-transcript-after-speakers-${poll}`, loadSnapshot);
+    }
     if (!snapshot.transcriptJobId || snapshot.segments.length === 0) {
       return { action: "skipped", reason: "transcript_superseded" };
     }
