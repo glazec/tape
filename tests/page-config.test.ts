@@ -1,3 +1,4 @@
+vi.mock("@/app/meetings/[meetingId]/start-transcription", () => ({ startTranscription: vi.fn() }));
 vi.mock("@/lib/people", () => ({ findPeopleByEmail: vi.fn(), isMeetingWorkspaceMember: vi.fn() }));
 vi.mock("@/lib/user-language", () => ({ getUserLanguage: vi.fn() }));
 vi.mock("@/lib/meeting-composition", () => ({ getMeetingCompositionForWorkspace: vi.fn(), composeMeetingForFollowup: vi.fn() }));

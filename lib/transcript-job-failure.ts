@@ -2,6 +2,7 @@ import { and, eq, ne } from "drizzle-orm";
 
 import { databaseSql, db } from "@/db/client";
 import { transcriptJobs } from "@/db/schema";
+import { SILENT_RECORDING } from "@/lib/silent-transcription";
 import { captureProcessingOutcome } from "@/lib/telemetry/processing-outcomes";
 
 export async function markTranscriptJobFailedSafely(input: {
@@ -30,7 +31,9 @@ export async function markTranscriptJobFailedSafely(input: {
     return { jobUpdated: false, meetingFinalized: false };
   }
 
-  captureProcessingOutcome("transcription", failedJob.id, "failure", input.errorMessage);
+  if (input.errorMessage !== SILENT_RECORDING) {
+    captureProcessingOutcome("transcription", failedJob.id, "failure", input.errorMessage);
+  }
   return {
     jobUpdated: true,
     meetingFinalized: await finalizeMeetingTranscriptGeneration(

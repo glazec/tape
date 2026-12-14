@@ -1,3 +1,4 @@
+vi.mock("@/app/meetings/[meetingId]/start-transcription", () => ({ startTranscription: vi.fn() }));
 import { isValidElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -198,6 +199,15 @@ describe("meeting page", () => {
     }));
     expect(html).toContain(message);
     expect(html.includes("recovery panel")).toBe(canManage);
+  });
+
+  it.each([true, false])("explains silence and limits manual transcription to managers (%s)", async canManage => {
+    mocks.getMeeting.mockResolvedValue(meeting({ canManage, silentJobId: "job" }));
+    const html = renderToStaticMarkup(await MeetingPage({
+      params: Promise.resolve({ meetingId: "meeting_1" }),
+    }));
+    expect(html).toContain("Automatic transcription was skipped");
+    expect(html.includes("Transcribe anyway")).toBe(canManage);
   });
 
   it("distinguishes a pending recording from a live meeting", async () => {

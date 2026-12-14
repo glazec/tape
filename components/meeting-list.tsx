@@ -69,6 +69,7 @@ type MeetingListBaseItem = {
   transcriptJobStatus?: TranscriptJobStatus | null;
   hasRecallBot?: boolean;
   canRecoverBot?: boolean;
+  silentRecording?: boolean;
   meetingUrl?: string | null;
   accessScope?: "workspace" | "shared";
   primaryEntity?: string | null;
@@ -392,7 +393,9 @@ function MeetingTableRow({
         />
       </TableCell>
       <TableCell className="w-28 pr-4 align-top pt-3 text-right">
-        {displayStatus === "failed" && meeting.canRecoverBot ? (
+        {displayStatus === "failed" && meeting.silentRecording ? (
+          <span className="text-sm text-muted-foreground">Silent recording</span>
+        ) : displayStatus === "failed" && meeting.canRecoverBot ? (
           <FailedMeetingAction meeting={meeting} />
         ) : displayStatus === "scheduled" &&
         meeting.hasRecallBot &&

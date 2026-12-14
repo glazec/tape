@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+const silence = vi.hoisted(() => ({ check: vi.fn(), skip: vi.fn() }));
+vi.mock("@/lib/recording-silence", () => ({ isSilentRecording: silence.check }));
+vi.mock("@/lib/transcript-job-failure", () => ({ markTranscriptJobFailedSafely: silence.skip }));
+
 const recallRecovery = vi.hoisted(() => ({ list: vi.fn(), reconcile: vi.fn() }));
 vi.mock("@/lib/recall-meeting-reconciliation", () => ({
   listRecallMeetingsToReconcile: recallRecovery.list,
@@ -151,6 +155,22 @@ type RunnableInngestFunction = {
 };
 
 describe("Inngest functions", () => {
+  it.each(["recall-transcription:", "local-recorder-transcribe-"])("skips silent %s before both provider paths", async prefix => {
+    const { transcribeAudio } = await import("@/inngest/functions");
+    const transcriptJobId = "22222222-2222-4222-8222-222222222222";
+    const meetingId = "11111111-1111-4111-8111-111111111111";
+    const source = prefix.startsWith("recall") ? { audioUrl: "https://example.com/audio.raw" } : { objectKey: "desktop.m4a" };
+    silence.check.mockResolvedValueOnce(true);
+    const sendEvent = vi.fn();
+    await (transcribeAudio as unknown as RunnableInngestFunction).fn({
+      event: { id: prefix + transcriptJobId, data: { meetingId, transcriptJobId, ...source } },
+      step: { run: (_name: string, fn: () => unknown) => fn(), sendEvent },
+    });
+    expect(silence.skip).toHaveBeenCalledWith({ meetingId, transcriptJobId, errorMessage: expect.stringContaining("silent recording") });
+    expect(createElevenLabsTranscriptJob).not.toHaveBeenCalled();
+    expect(sendEvent).not.toHaveBeenCalled();
+  });
+
   afterEach(() => {
     vi.clearAllMocks();
     assertMeetingHasProviderCredit.mockReset();

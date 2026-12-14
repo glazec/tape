@@ -1,3 +1,6 @@
+import { isSilentRecording } from "@/lib/recording-silence";
+import { SILENT_RECORDING } from "@/lib/silent-transcription";
+import { markTranscriptJobFailedSafely } from "@/lib/transcript-job-failure";
 import { runIntelSearch } from "@/inngest/intel-search";
 import { generateIntelOnTranscript, reconcileMeetingIntel } from "@/inngest/meeting-intel";
 import { listRecallMeetingsToReconcile, reconcileRecallMeeting } from "@/lib/recall-meeting-reconciliation";
@@ -186,6 +189,20 @@ export const transcribeAudio = inngest.createFunction(
     const data = transcribeAudioDataSchema.parse(event.data);
 
     try {
+      const jobId = data.transcriptJobId;
+      if (jobId && (event.id?.startsWith("recall-transcription:") || event.id?.startsWith("local-recorder-transcribe-"))) {
+        const silent = await step.run("check-recording-silence", async () => {
+          const url = "audioUrl" in data ? data.audioUrl : await createReadUrl({ key: data.objectKey });
+          return isSilentRecording(url, jobId);
+        });
+        if (silent) {
+          return step.run("skip-silent-recording", () => markTranscriptJobFailedSafely({
+            meetingId: data.meetingId,
+            transcriptJobId: jobId,
+            errorMessage: SILENT_RECORDING,
+          }));
+        }
+      }
       await assertMeetingHasProviderCredit(data.meetingId);
 
       const keyterms = await getMeetingVocabularyKeyterms(data.meetingId);

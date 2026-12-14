@@ -1,3 +1,4 @@
+import { silentTranscriptJobId } from "@/lib/silent-transcription";
 import { meetingStatusFields, speakerLabelCounts } from "@/lib/meeting-status-fields";
 import {
   currentAudioAssetPriority,
@@ -153,6 +154,7 @@ export type MeetingTranscript = {
   endedAt: string | null;
   updatedAt: string;
   durationMs: number | null;
+  silentJobId?: string | null;
   transcriptQuotaExhausted?: boolean;
   transcriptJobStatus: TranscriptJobStatus | null;
   translationLanguage: TranslationLanguage;
@@ -272,6 +274,7 @@ export type MeetingLibraryPageOptions = {
 };
 
 type MeetingLibraryBaseDetails = {
+  silentRecording?: boolean;
   needsSpeakerLabel?: boolean;
   attendeeEmails: unknown;
   canManage: boolean;
@@ -361,6 +364,8 @@ export async function prepareMeetingLibraryPage(
       externalEventId: calendarEvents.externalEventId,
       platform: meetings.platform,
       ...meetingStatusFields(),
+      silentRecording: sql<boolean>`case when ${meetings.status} = 'failed'
+        then ${silentTranscriptJobId(meetings.id)} is not null else false end`,
       speakerLabelCounts: filterBySpeakerLabels ? librarySpeakerCounts : sql<null>`null`,
       calendarAttendeeEmails: getMeetingAttendeeEmailsSnapshot(),
       recallBotId: meetings.recallBotId,
@@ -396,6 +401,7 @@ export async function prepareMeetingLibraryPage(
     );
 
     baseDetailsByMeetingId.set(meeting.id, {
+      silentRecording: meeting.silentRecording,
       attendeeEmails: meeting.calendarAttendeeEmails,
       canManage: Boolean(meeting.canManage),
       createdAt: meeting.createdAt,
@@ -1600,6 +1606,7 @@ export async function getMeetingTranscriptForWorkspace(
         order by ${transcriptJobs.createdAt} desc
         limit 1
       )`,
+      silentJobId: silentTranscriptJobId(meetings.id),
       transcriptQuotaExhausted: sql<boolean>`exists (
         select 1 from ${transcriptJobs}
         where ${transcriptJobs.id} in ${activeTranscriptJobIdsSubquery(meetings.id)}
@@ -1788,6 +1795,7 @@ export async function getMeetingTranscriptForWorkspace(
         : getTranscriptDurationMs(meeting.recordedDurationMs) ??
           getTranscriptDurationMs(meeting.transcriptDurationMs) ??
           null,
+    silentJobId: meeting.silentJobId,
     transcriptQuotaExhausted: meeting.transcriptQuotaExhausted,
     transcriptJobStatus: meeting.transcriptJobStatus,
     speakerLabelCounts: meeting.speakerLabelCounts,
@@ -2183,6 +2191,7 @@ function enrichMeetingLibraryItem({
 
   return {
     ...meeting,
+    ...(baseDetails.silentRecording ? { silentRecording: true } : {}),
     needsSpeakerLabel: baseDetails.needsSpeakerLabel ?? meeting.needsSpeakerLabel,
     ...(canRecoverBot
       ? { canRecoverBot: true, meetingUrl: baseDetails.meetingUrl }

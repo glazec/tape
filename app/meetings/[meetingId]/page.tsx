@@ -1,3 +1,4 @@
+import { SilentRecording } from "./silent-recording";
 import Link from "next/link";
 import { PersonLink } from "@/components/person-link";
 import { findPeopleByEmail, getMeetingTodoControls, isMeetingWorkspaceMember } from "@/lib/people";
@@ -143,7 +144,8 @@ export default async function MeetingPage({
       : primaryDisplayStatus
     : primaryDisplayStatus;
   const recordingParts = meeting.recordingParts ?? [];
-  const headerStatus =
+  const silentPart = parts.find(part => part.silentJobId);
+  const headerStatus = silentPart && displayStatus === "failed" ? "Transcription paused" :
     displayStatus === "scheduled" && composition.sources.some(source => source.kind === "continuation" && source.status === "scheduled")
       ? "Waiting to join"
       : !isComposed && displayStatus === "processing" && !meeting.audioUrl && recordingParts.length < 2
@@ -364,7 +366,10 @@ export default async function MeetingPage({
             status={headerStatus}
           />
           </div>
-          {parts.some(part => part.transcriptQuotaExhausted) ? (
+          {silentPart ? (
+            <SilentRecording key={silentPart.silentJobId} meetingId={silentPart.id}
+              jobId={silentPart.canManage ? silentPart.silentJobId ?? undefined : undefined} />
+          ) : parts.some(part => part.transcriptQuotaExhausted) ? (
             <p className="order-3 mt-2 basis-full text-sm text-muted-foreground">
               Ask an admin to top up transcription credits.
             </p>
