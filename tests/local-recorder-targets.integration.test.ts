@@ -5,7 +5,7 @@ import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { databaseSql, db } = vi.hoisted(() => ({ databaseSql: Object.assign(vi.fn(), { transaction: vi.fn() }), db: { insert: vi.fn(), select: vi.fn() } }));
+const { databaseSql, db } = vi.hoisted(() => ({ databaseSql: Object.assign(vi.fn(), { transaction: vi.fn() }), db: { execute: vi.fn(), insert: vi.fn(), select: vi.fn() } }));
 vi.mock("@/db/client", () => ({ databaseSql, db }));
 vi.mock("@/inngest/client", () => ({ inngest: { send: vi.fn() } }));
 vi.mock("@/lib/meeting-share-rules", () => ({ reconcileMeetingSharingForMeeting: vi.fn() }));
@@ -76,6 +76,11 @@ describe.skipIf(!dsn)("recording target PostgreSQL transactions", () => {
       create table transcript_segments (id uuid primary key default gen_random_uuid(), job_id uuid references transcript_jobs(id), start_ms integer, end_ms integer, text text, translated_text text);
       create unique index transcript_jobs_recording_unique on transcript_jobs(recording_id) where recording_id is not null;
     `);
+    db.execute.mockImplementation(async (statement: SQL) => {
+      const query = new PgDialect().sqlToQuery(statement);
+      const lines = await sql(query.sql.replace(/\$(\d+)/g, (_, i) => literal(query.params[Number(i) - 1])));
+      return { rows: lines.map(status => ({ status })) };
+    });
     databaseSql.mockImplementation(async (...args) => {
       const query = statement(...args as [TemplateStringsArray, ...unknown[]]);
       const lines = await sql(query);

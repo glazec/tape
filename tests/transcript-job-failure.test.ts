@@ -2,21 +2,20 @@ import type { SQL } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const { databaseSql, update } = vi.hoisted(() => ({
-  databaseSql: vi.fn(),
+const { execute, update } = vi.hoisted(() => ({
+  execute: vi.fn(),
   update: vi.fn(),
 }));
 
 vi.mock("@/db/client", () => ({
-  databaseSql,
-  db: { update },
+  db: { execute, update },
 }));
 
 const dialect = new PgDialect();
 
 describe("safe transcript job failure", () => {
   afterEach(() => {
-    databaseSql.mockReset();
+    execute.mockReset();
     update.mockReset();
     vi.resetModules();
   });
@@ -29,7 +28,7 @@ describe("safe transcript job failure", () => {
     });
     const jobSet = vi.fn(() => ({ where: jobWhere }));
     update.mockReturnValueOnce({ set: jobSet });
-    databaseSql.mockResolvedValue([{ status: "failed" }]);
+    execute.mockResolvedValue({ rows: [{ status: "failed" }] });
     const { markTranscriptJobFailedSafely } = await import(
       "@/lib/transcript-job-failure"
     );
@@ -46,8 +45,8 @@ describe("safe transcript job failure", () => {
     expect(jobCondition.sql).toContain('"transcript_jobs"."meeting_id" =');
     expect(jobCondition.sql).toContain('"transcript_jobs"."status" <>');
     expect(jobCondition.params).toContain("completed");
-    expect(databaseSql).toHaveBeenCalledOnce();
-    expect(databaseSql.mock.calls[0]?.[0]?.join(" ")).toContain(
+    expect(execute).toHaveBeenCalledOnce();
+    expect(dialect.sqlToQuery(execute.mock.calls[0][0]).sql).toContain(
       "active_generation",
     );
   });
@@ -68,6 +67,6 @@ describe("safe transcript job failure", () => {
         transcriptJobId: "22222222-2222-4222-8222-222222222222",
       }),
     ).resolves.toEqual({ jobUpdated: false, meetingFinalized: false });
-    expect(databaseSql).not.toHaveBeenCalled();
+    expect(execute).not.toHaveBeenCalled();
   });
 });

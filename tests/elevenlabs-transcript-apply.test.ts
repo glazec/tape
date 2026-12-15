@@ -242,6 +242,7 @@ describe("applyElevenLabsTranscriptEvent", () => {
           }),
         }),
       });
+    txn.query.mockReturnValueOnce([{ id: "writable" }]);
     transaction.mockImplementation(async (buildQueries) => buildQueries(txn));
     const { applyElevenLabsTranscriptEvent } =
       await import("@/lib/elevenlabs-transcripts");
@@ -264,11 +265,14 @@ describe("applyElevenLabsTranscriptEvent", () => {
     expect(transaction).toHaveBeenCalledOnce();
     expect(txn).toHaveBeenCalledTimes(6);
     expect(txn.mock.calls[0][0].join(" ")).toContain("pg_advisory_xact_lock");
-    expect(txn.query).toHaveBeenCalledTimes(2);
-    expect(txn.query.mock.calls[1][0]).toContain("recording_offset_ms");
-    expect(txn.query.mock.calls[1][0]).toContain("coalesce(started_at, created_at)");
-    const [entitySql, entityParams] = txn.query.mock.calls[0];
-    expect(entitySql).toContain("with latest_replace as");
+    expect(txn.query).toHaveBeenCalledTimes(4);
+    expect(txn.query.mock.calls[0][0]).toContain("for update");
+    expect(txn.query.mock.calls[0][0]).toContain("with latest_replace as");
+    expect(txn.query.mock.calls[3][0]).toContain("update meetings set status = result");
+    expect(txn.query.mock.calls[2][0]).toContain("recording_offset_ms");
+    expect(txn.query.mock.calls[2][0]).toContain("coalesce(started_at, created_at)");
+    const [entitySql, entityParams] = txn.query.mock.calls[1];
+    expect(entitySql).toContain("current_setting('tape.transcript_write'");
     expect(entitySql).toContain("insert into meeting_entities");
     expect(entityParams.every((value: unknown) => typeof value === "string")).toBe(true);
     expect(txn.mock.calls[2]?.[0].join(" ")).toContain(
@@ -320,9 +324,9 @@ describe("getTranscriptSegmentOffsetMs", () => {
 
 describe("finalizeMeetingTranscriptGeneration", () => {
   it("allows only the callback that observes every terminal job to finalize", async () => {
-    databaseSql
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([{ status: "ready" }]);
+    execute
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [{ status: "ready" }] });
     const { finalizeMeetingTranscriptGeneration } =
       await import("@/lib/elevenlabs-transcripts");
 
@@ -341,7 +345,7 @@ describe("finalizeMeetingTranscriptGeneration", () => {
   });
 
   it("does not report a failed generation as ready for enrichment", async () => {
-    databaseSql.mockResolvedValueOnce([{ status: "failed" }]);
+    execute.mockResolvedValueOnce({ rows: [{ status: "failed" }] });
     const { finalizeMeetingTranscriptGeneration } =
       await import("@/lib/elevenlabs-transcripts");
 

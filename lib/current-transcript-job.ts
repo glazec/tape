@@ -50,3 +50,31 @@ export function activeTranscriptJobIdsSubquery(meetingId: unknown) {
       )
   )`;
 }
+
+// The timeout sweep reads a pre-update snapshot. Treat jobs returned by its
+// UPDATE as failed, without mistaking a completed sibling for a live retry.
+export function transcriptGenerationStatus(meetingId: unknown, timedOut = sql`false`) {
+  return sql`(
+    select case
+      when count(*) = 0 then null
+      when bool_or(part.status in ('queued', 'running') and not (${timedOut})) then 'processing'
+      when bool_or(part.status = 'failed' or (${timedOut})) then 'failed'
+      else 'ready'
+    end::meeting_status
+    from transcript_jobs part
+    where part.id in ${activeTranscriptJobIdsSubquery(meetingId)}
+  )`;
+}
+
+export function finalizeTranscriptQuery(meetingId: string, now: Date, eligible = sql`true`) {
+  return sql`
+    with active_generation as (
+      select ${transcriptGenerationStatus(meetingId)} as result
+    )
+    update meetings set status = result, updated_at = ${now}
+    from active_generation
+    where id = ${meetingId}::uuid and status = 'processing'
+      and result in ('ready', 'failed') and ${eligible}
+    returning status
+  `;
+}

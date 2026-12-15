@@ -13,7 +13,7 @@ import {
 import { normalizeEmailDomain } from "@/lib/access";
 import { ELEVENLABS_BATCH_MODEL } from "@/lib/elevenlabs-model";
 import { recordingTimelineRebaseQuery } from "@/lib/recording-timeline";
-import { activeTranscriptJobIdsSubquery } from "@/lib/current-transcript-job";
+import { activeTranscriptJobIdsSubquery, finalizeTranscriptQuery } from "@/lib/current-transcript-job";
 import {
   listMeetingParticipantTimeline,
   type ParticipantTimelineEntry,
@@ -332,7 +332,11 @@ export async function applyElevenLabsTranscriptEvent(
         status: "failed",
         updatedAt: now,
       })
-      .where(eq(transcriptJobs.id, persistence.transcriptJobId));
+      .where(and(
+        eq(transcriptJobs.id, persistence.transcriptJobId),
+        ne(transcriptJobs.status, "completed"),
+        meetingId ? eq(transcriptJobs.meetingId, meetingId) : undefined,
+      ));
 
     if (failed?.rowCount) {
       captureProcessingOutcome("transcription", persistence.transcriptJobId, "failure", persistence.errorMessage);
@@ -390,7 +394,19 @@ export async function applyElevenLabsTranscriptEvent(
     0,
   );
 
-  const entityInsert = new PgDialect().sqlToQuery(sql`
+  // Eligibility may have changed while loading speakers and entities. Check it
+  // again under the same timeline lock used for manual imports and appends.
+  const dialect = new PgDialect();
+  const claim = dialect.sqlToQuery(sql`
+    select set_config('tape.transcript_write', id::text, true)
+    from transcript_jobs
+    where id = ${persistence.transcriptJobId}::uuid
+      and meeting_id = ${persistence.meetingId}::uuid and status <> 'completed'
+      and id in ${activeTranscriptJobIdsSubquery(persistence.meetingId)}
+    for update
+  `);
+  const claimed = sql`current_setting('tape.transcript_write', true) = ${persistence.transcriptJobId}`;
+  const entityInsert = dialect.sqlToQuery(sql`
       insert into meeting_entities (
         meeting_id,
         segment_id,
@@ -416,27 +432,28 @@ export async function applyElevenLabsTranscriptEvent(
         aliases jsonb,
         source text
       )
-      where ${persistence.transcriptJobId}::uuid in ${activeTranscriptJobIdsSubquery(persistence.meetingId)}
+      where ${claimed}
       on conflict (meeting_id, type, normalized_value) do nothing
     `);
 
-  const timelineRebase = new PgDialect().sqlToQuery(recordingTimelineRebaseQuery(persistence.meetingId));
-  await databaseSql.transaction((txn) => [
+  const timelineRebase = dialect.sqlToQuery(recordingTimelineRebaseQuery(persistence.meetingId, claimed));
+  const finalize = dialect.sqlToQuery(finalizeTranscriptQuery(persistence.meetingId, now, claimed));
+  const results = await databaseSql.transaction((txn) => [
     txn`select pg_advisory_xact_lock(hashtextextended(${`recording-timeline:${persistence.meetingId}`}, 0))`,
+    txn.query(claim.sql, claim.params),
     txn`
       delete from meeting_entities
-      where ${replaceMeetingTranscript}
+      where current_setting('tape.transcript_write', true) = ${persistence.transcriptJobId}
+        and ${replaceMeetingTranscript}
         and meeting_id = ${persistence.meetingId}::uuid
     `,
     txn`
       delete from transcript_segments
-      where (
-        ${replaceMeetingTranscript}
-        and meeting_id = ${persistence.meetingId}::uuid
-      ) or (
-        not ${replaceMeetingTranscript}
-        and job_id = ${persistence.transcriptJobId}::uuid
-      )
+      where current_setting('tape.transcript_write', true) = ${persistence.transcriptJobId}
+        and (
+          (${replaceMeetingTranscript} and meeting_id = ${persistence.meetingId}::uuid)
+          or (not ${replaceMeetingTranscript} and job_id = ${persistence.transcriptJobId}::uuid)
+        )
     `,
     txn`
       insert into transcript_segments (
@@ -469,6 +486,7 @@ export async function applyElevenLabsTranscriptEvent(
         emotion_label text,
         emotion_reason text
       )
+      where current_setting('tape.transcript_write', true) = ${persistence.transcriptJobId}
     `,
     txn.query(entityInsert.sql, entityInsert.params),
     txn`
@@ -477,6 +495,7 @@ export async function applyElevenLabsTranscriptEvent(
       where id = ${persistence.recordingId ?? null}::uuid
         and ${transcriptDurationMs} > 0
         and duration_ms is null
+        and current_setting('tape.transcript_write', true) = ${persistence.transcriptJobId}
     `,
     txn`
       update transcript_jobs
@@ -491,10 +510,15 @@ export async function applyElevenLabsTranscriptEvent(
         completion_email_ready_at = coalesce(completion_email_ready_at, ${now}),
         updated_at = ${now}
       where id = ${persistence.transcriptJobId}::uuid
+        and id::text = current_setting('tape.transcript_write', true)
     `,
     txn.query(timelineRebase.sql, timelineRebase.params),
+    txn.query(finalize.sql, finalize.params),
   ]);
 
+  if (!results[1].length) {
+    return { action: "skip", reason: "superseded_transcript_job" } as const;
+  }
   captureProcessingOutcome("transcription", persistence.transcriptJobId, "success");
   await recordElevenLabsTranscriptUsage({
     ...usage,
@@ -503,10 +527,7 @@ export async function applyElevenLabsTranscriptEvent(
 
   return {
     ...persistence,
-    meetingFinalized: await finalizeMeetingTranscriptGeneration(
-      persistence.meetingId,
-      now,
-    ),
+    meetingFinalized: results.at(-1)?.some((row) => row.status === "ready") ?? false,
   };
 }
 

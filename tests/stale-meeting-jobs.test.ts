@@ -55,10 +55,10 @@ describe("reconcileStaleMeetingJobs", () => {
     // Stale jobs are failed unconditionally (no newer-sibling exemption), so
     // zombies never block re-transcription; the meeting is only failed when no
     // live job remains.
-    expect(query).not.toContain("as newer");
-    expect(query).toContain("from transcript_jobs as alive");
+    expect(query).toContain("part.id in (select id from stale_transcript_jobs)");
+    expect(query).toContain("with latest_replace as");
     expect(query).toContain("meeting.updated_at <");
-    expect(query).toContain("from transcript_jobs as any_job");
+    expect(query).toContain("part.status in ('queued', 'running')");
     expect(query).toContain("meeting.recall_bot_id is not null");
     expect(query).toContain("meeting.recall_recording_id is not null");
     // The recording sweep keys off device liveness, not meetings.updated_at.

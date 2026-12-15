@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 
 import { db } from "@/db/client";
+import { transcriptGenerationStatus } from "@/lib/current-transcript-job";
 
 const STALE_MEETING_JOB_TIMEOUT_MS = 6 * 60 * 60 * 1_000;
 
@@ -45,7 +46,7 @@ export async function reconcileStaleMeetingJobs(
         updated_at = ${now}
       where status in ('queued', 'running')
         and updated_at < ${cutoff}
-      returning meeting_id
+      returning id, meeting_id
     ),
     stale_local_uploads as (
       update local_recording_attempts as attempt
@@ -76,31 +77,17 @@ export async function reconcileStaleMeetingJobs(
             and (
               meeting.recall_bot_id is not null
               or meeting.recall_recording_id is not null
-            )
-            and not exists (
-              select 1
-              from transcript_jobs as any_job
-              where any_job.meeting_id = meeting.id
-                and any_job.status in ('queued', 'running', 'completed')
+              or exists (
+                select 1 from transcript_jobs job
+                where job.meeting_id = meeting.id and job.status = 'failed'
+              )
             )
           )
         )
-        and not exists (
-          -- Keep the meeting processing while any job could still succeed:
-          -- a completed job, or a fresh (non-stale) queued/running retry.
-          -- CTEs read the pre-update snapshot, so the jobs being failed above
-          -- are correctly excluded here by the cutoff on updated_at.
-          select 1
-          from transcript_jobs as alive
-          where alive.meeting_id = meeting.id
-            and (
-              alive.status = 'completed'
-              or (
-                alive.status in ('queued', 'running')
-                and alive.updated_at >= ${cutoff}
-              )
-            )
-        )
+        and coalesce(${transcriptGenerationStatus(
+          sql`meeting.id`,
+          sql`part.id in (select id from stale_transcript_jobs)`,
+        )}, 'failed') = 'failed'
       returning meeting.id
     ),
     failed_translations as (
