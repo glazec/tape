@@ -159,11 +159,15 @@ Timed invitations with at least two distinct participant emails remain visible a
 
 Sync calendar also queues a background check of Google Calendar events, including events never imported, from the past 30 days that have no meeting record. It reads their latest Google details and restores eligible past meetings as missed, without scheduling recordings or reminders. Refresh the dashboard after the background check to see recovered meetings.
 
+When the owner deletes a meeting, Tape removes it from the workspace and remembers the calendar occurrence so sync cannot recreate it. Later dates in a recurring series remain eligible. Tape retries cancellation of the scheduled bot and cleanup of stored files if either service is unavailable.
+
 ### Review and export
 
 Meeting owners can rename meetings, correct speakers, start or repair translation, review images at their transcript timestamps, copy transcript text, and export any available combination of transcript text, MP3 audio, and meeting images. Image export returns a ZIP archive.
 
-When Resend is configured, Tape emails AI generated notes and the full original transcript with speakers and timestamps as two UTF8 TXT attachments. After all audio parts finish, Tape sends one message to the meeting owner and copies eligible internal participants, using BCC instead of CC if the owner is external. See [setup](docs/setup.md#meeting-email) for activation and delivery verification.
+Pasting a transcript or uploading a transcript file starts the same followup, translation, linked person updates, participant sharing and email workflow as a completed recording. Tape uses the existing calendar and call participant records to determine eligibility. A name or email written in the transcript alone never grants access. Existing imports are not replayed.
+
+When Resend is configured, Tape emails AI generated notes and the full original transcript with speakers and timestamps as two UTF8 TXT attachments. Once the transcript is ready and all audio parts have finished, Tape sends one message to the meeting owner and copies eligible internal participants, using BCC instead of CC if the owner is external. See [setup](docs/setup.md#meeting-email) for activation and delivery verification.
 
 ### Share safely
 
