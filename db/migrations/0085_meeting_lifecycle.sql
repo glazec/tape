@@ -54,6 +54,10 @@ create function app_private.calendar_occurrence_removed(
   select exists (
     select 1 from app_private.removed_calendar_occurrences
     where team_id = target_team and starts_at = event_start
+      -- Background sync uses the migration owner. A session, including
+      -- SET ROLE in a connection pool, must belong to the requested team.
+      and (coalesce(nullif(current_setting('role', true), 'none'), session_user::text) = current_user::text
+        or app_private.is_workspace_member(target_team))
       and (event_id = target_event or key_hash = md5(occurrence_key))
   )
 $$;

@@ -110,6 +110,17 @@ describe.skipIf(!database)("meeting lifecycle on migrated PostgreSQL", () => {
       app_private.calendar_occurrence_removed($1,gen_random_uuid(),now(),'key') as sibling,
       app_private.calendar_occurrence_removed($1,$2,now() + interval '7 days','key') as later`, [teamId, eventId]);
     expect(removed.rows[0]).toEqual({ event: true, sibling: true, later: false });
+    await client.query("set local role tape_authenticated");
+    const isRemoved = async () => (await client.query(
+      "select app_private.calendar_occurrence_removed($1,$2,now(),'key') as removed", [teamId, eventId],
+    )).rows[0].removed;
+    expect(await isRemoved()).toBe(true);
+    await client.query("select set_config('request.jwt.claims', $1, true)", [
+      JSON.stringify({ app_context_trusted: true, app_team_id: randomUUID(), app_user_id: randomUUID() }),
+    ]);
+    expect(await isRemoved()).toBe(false);
+    await client.query("reset role");
+    expect(await isRemoved()).toBe(true);
     removeMedia.mockRejectedValueOnce(new Error("R2 offline"));
     expect(await deliverMeetingTasks({ meetingId })).toEqual({ claimed: 2, deferred: 1 });
     expect(removeBot).toHaveBeenCalledWith({ botId: "bot" });
