@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { databaseSql } from "@/db/client";
 import { withDatabaseWorkspace } from "@/db/rls-context";
+import { SPEAKER_INFERENCE_TIMEOUT_SECONDS } from "@/lib/manual-transcript-speaker-labels";
 import { parseManualTranscriptText, type ManualTranscriptSegmentInput } from "@/lib/manual-transcript-parser";
 import { inferManualTranscriptSpeakers, shouldInferManualTranscriptSpeakers } from "@/lib/manual-transcript-speakers";
 import {
@@ -16,7 +17,7 @@ export {
   MeetingRecoveryUploadError,
 } from "@/lib/meeting-management";
 
-export const SPEAKER_INFERENCE_TIMEOUT_SECONDS = 75;
+export { SPEAKER_INFERENCE_TIMEOUT_SECONDS };
 
 export async function completeMeetingAudioUpload(input: {
   durationMs?: number;
@@ -71,6 +72,7 @@ export async function completeManualTranscriptUpload(input: {
         provider,
         status,
         speaker_inference_status,
+        completion_email_ready_at,
         created_at,
         updated_at
       )
@@ -80,6 +82,7 @@ export async function completeManualTranscriptUpload(input: {
         'manual',
         'completed',
         ${recognizeSpeakers ? "recognizing" : null},
+        now() + ${recognizeSpeakers ? SPEAKER_INFERENCE_TIMEOUT_SECONDS : 0} * interval '1 second',
         ${now},
         ${now}
       )

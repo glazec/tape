@@ -449,6 +449,10 @@ describe("meeting recovery uploads", () => {
         const transcriptText = "What do you think? This looks good.";
         const input = { meetingId, workspace: testWorkspace };
         const result = await completeManualTranscriptUpload({ ...input, transcriptText: change === "retry" ? "Speaker 1: What do you think?\n\nSpeaker 1: This looks good." : transcriptText });
+        const delivery = await client.query(`select kind, due_at = completion_email_ready_at as same_time,
+          due_at > now() as waits_for_speakers from app_private.meeting_outbox o
+          join transcript_jobs j on j.id = o.job_id where o.job_id = $1`, [result.transcriptJobId]);
+        expect(delivery.rows).toEqual([{ kind: "enrich_transcript", same_time: true, waits_for_speakers: true }]);
         const readStatus = async () => (await client.query("select speaker_inference_status from transcript_jobs where id=$1", [result.transcriptJobId])).rows[0].speaker_inference_status;
         expect(await readStatus()).toBe("recognizing");
         const readSegments = async () => (await client.query(

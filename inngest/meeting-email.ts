@@ -4,7 +4,7 @@ import { z } from "zod";
 
 import { inngest } from "@/inngest/client";
 import { buildMeetingEmail, formatEmailTranscript, splitTranscriptForNotes, type MeetingEmail } from "@/lib/meeting-email";
-import { listPendingMeetingEmails, loadMeetingEmailSnapshot, markMeetingEmailRecipientSent, markMeetingEmailsQueued, markMeetingEmailSent, prepareMeetingEmail } from "@/lib/meeting-email-records";
+import { beginMeetingEmailDelivery, listPendingMeetingEmails, loadMeetingEmailSnapshot, markMeetingEmailRecipientSent, markMeetingEmailsQueued, markMeetingEmailSent, prepareMeetingEmail } from "@/lib/meeting-email-records";
 import { assertMeetingHasProviderCredit } from "@/lib/provider-credit";
 import { StepError } from "inngest";
 import { captureProcessingOutcome } from "@/lib/telemetry/processing-outcomes";
@@ -44,6 +44,13 @@ export const sendMeetingEmail = inngest.createFunction({
     if (snapshot.action === "skipped") return snapshot;
 
     let delivery = snapshot.delivery;
+    if (delivery && delivery.jobIds.join(",") !== snapshot.jobIds.join(",")) {
+      if (delivery.dispatchState !== "prepared" || delivery.providerIds ||
+          delivery.payload.to[0] !== snapshot.recipientEmail) {
+        return { action: "skipped", reason: "recording_changed_after_preparation" };
+      }
+      delivery = null;
+    }
     if (!delivery) {
       await step.run("check-notes-credit", () => assertMeetingHasProviderCredit(data.meetingId));
       const chunks = splitTranscriptForNotes(formatEmailTranscript(snapshot.segments));
@@ -77,6 +84,9 @@ export const sendMeetingEmail = inngest.createFunction({
       // A retry may replay earlier steps long after the original provider request.
       if (Date.now() - new Date(prepared.preparedAt).getTime() >= 23 * 3600000) {
         throw new NonRetriableError("Meeting email delivery review required before retrying an expired idempotency key");
+      }
+      if (prepared.dispatchState === "prepared" && !await beginMeetingEmailDelivery(current)) {
+        return { action: "skipped", reason: "recording_changed_after_preparation" };
       }
       const allowed = new Set(current.recipientEmails);
       const providerIds = { ...prepared.providerIds };

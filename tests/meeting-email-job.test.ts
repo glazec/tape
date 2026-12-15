@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   listPendingMeetingEmails: vi.fn(),
   markMeetingEmailsQueued: vi.fn(),
   prepareMeetingEmail: vi.fn(),
+  beginMeetingEmailDelivery: vi.fn(),
   markMeetingEmailRecipientSent: vi.fn(),
   markMeetingEmailSent: vi.fn(),
   generateMeetingNotes: vi.fn(),
@@ -45,9 +46,10 @@ function execute() {
 beforeEach(() => {
   vi.stubEnv("RESEND_API_KEY", "test-key");
   mocks.loadMeetingEmailSnapshot.mockResolvedValue(ready());
+  mocks.beginMeetingEmailDelivery.mockResolvedValue(true);
   mocks.generateMeetingNotes.mockResolvedValue("Ship Monday.");
   mocks.prepareMeetingEmail.mockImplementation(async (snapshot, email) => {
-    const delivery = prepared({ payload: email, jobIds: snapshot.jobIds, grouped: !snapshot.delivery });
+    const delivery = prepared({ payload: email, jobIds: snapshot.jobIds, grouped: !snapshot.delivery || !!snapshot.delivery.dispatchState, dispatchState: "prepared" });
     mocks.loadMeetingEmailSnapshot.mockResolvedValue({ ...snapshot, delivery });
     return delivery;
   });
@@ -232,6 +234,40 @@ describe("automatic meeting email", () => {
   it("stops ambiguous retries before the provider deduplication window expires", async () => {
     mocks.loadMeetingEmailSnapshot.mockResolvedValue({ ...ready(), delivery: prepared({ preparedAt: new Date(Date.now() - 24 * 3600000).toISOString() }) });
     await expect(execute()).rejects.toThrow("review required");
+    expect(mocks.sendResendEmail).not.toHaveBeenCalled();
+  });
+
+  it("rebuilds unsent attachments once for the complete recording before contacting the provider", async () => {
+    const snapshot = {
+      ...ready(), jobIds: [transcriptJobId, "part-two"],
+      segments: [...ready().segments, { startMs: 5000, speaker: "Bob", text: "Additional audio." }],
+      delivery: prepared({ dispatchState: "prepared", grouped: true }),
+    };
+    mocks.loadMeetingEmailSnapshot.mockResolvedValue(snapshot);
+    expect(await execute()).toEqual({ action: "sent", recipientCount: 3 });
+    expect(mocks.generateMeetingNotes).toHaveBeenCalledOnce();
+    expect(mocks.beginMeetingEmailDelivery).toHaveBeenCalledBefore(mocks.sendResendEmail);
+    expect(mocks.sendResendEmail).toHaveBeenCalledOnce();
+    const [message, key] = mocks.sendResendEmail.mock.calls[0];
+    expect(key).toBe(`meeting-email/${transcriptJobId}`);
+    expect(Buffer.from(message.attachments[1].content, "base64").toString()).toContain("Additional audio.");
+  });
+
+  it("does not send when the generation changes while claiming a prepared email", async () => {
+    mocks.beginMeetingEmailDelivery.mockResolvedValueOnce(false);
+    expect(await execute()).toEqual({ action: "skipped", reason: "recording_changed_after_preparation" });
+    expect(mocks.sendResendEmail).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { dispatchState: "sending" },
+    { dispatchState: "prepared", providerIds: { "owner@example.com": "receipt" } },
+  ])("preserves an ambiguous or partially sent payload after an append (%j)", async state => {
+    mocks.loadMeetingEmailSnapshot.mockResolvedValue({
+      ...ready(), jobIds: [transcriptJobId, "part-two"], delivery: prepared(state),
+    });
+    expect(await execute()).toEqual({ action: "skipped", reason: "recording_changed_after_preparation" });
+    expect(mocks.generateMeetingNotes).not.toHaveBeenCalled();
     expect(mocks.sendResendEmail).not.toHaveBeenCalled();
   });
 

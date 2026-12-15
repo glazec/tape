@@ -111,7 +111,7 @@ describe("meeting email records", () => {
     const dialect = new PgDialect();
     const frozenSql = dialect.sqlToQuery(set.mock.calls[0][0].completionEmailPayload);
     expect(frozenSql.sql).toContain("when not");
-    expect(JSON.parse(frozenSql.params[0] as string)).toEqual(stored);
+    expect(JSON.parse(frozenSql.params[1] as string)).toEqual({ ...stored, dispatchState: "prepared" });
   });
 
   it("persists the receipt and removes the duplicate private attachment data", async () => {

@@ -89,20 +89,58 @@ export async function isMeetingEmailCurrent(snapshot: MeetingEmailSnapshot) {
     current.jobIds.join(",") === snapshot.jobIds.join(",");
 }
 
+// Check the whole generation at the write, including newly queued parts.
+function unchangedRecording(snapshot: MeetingEmailSnapshot) {
+  return and(
+    eq(transcriptJobs.id, snapshot.anchorId),
+    isNull(transcriptJobs.completionEmailSentAt),
+    sql`(select jsonb_agg(part.id order by part.created_at, part.id)
+        from transcript_jobs part
+        where part.id in ${activeTranscriptJobIdsSubquery(snapshot.meetingId)}
+        having bool_and(part.status = 'completed')
+      ) = ${JSON.stringify(snapshot.jobIds)}::jsonb`,
+  );
+}
+
 export async function prepareMeetingEmail(snapshot: MeetingEmailSnapshot, payload: MeetingEmail): Promise<PreparedMeetingEmail | null> {
   if (!await isMeetingEmailCurrent(snapshot)) return null;
   const stored = transcriptJobs.completionEmailPayload;
+  const previousRecipients = snapshot.delivery?.recipientEmails;
+  const recipientEmails = previousRecipients
+    ? snapshot.recipientEmails.filter(email => previousRecipients.includes(email))
+    : snapshot.recipientEmails;
+  const fresh = { payload, jobIds: snapshot.jobIds, recipientEmails, grouped: true, dispatchState: "prepared" };
+  // Absence of a receipt is not proof of non-delivery. Only replace a payload
+  // we know has never crossed the provider boundary, even on a concurrent retry.
+  const replaceable = sql`(
+    ${stored}->>'dispatchState' = 'prepared'
+    and ${stored}->'jobIds' <> ${JSON.stringify(snapshot.jobIds)}::jsonb
+    and not (${stored} ? 'providerIds')
+  )`;
   const [delivery] = await db.update(transcriptJobs).set({
     completionEmailPayload: sql`case
-      when ${stored} is null then ${JSON.stringify({ payload, jobIds: snapshot.jobIds, recipientEmails: snapshot.recipientEmails, grouped: true })}::jsonb
-      when not (${stored} ? 'recipientEmails') then ${stored} || jsonb_build_object('recipientEmails', ${JSON.stringify(snapshot.recipientEmails)}::jsonb)
+      when ${stored} is null or ${replaceable} then ${JSON.stringify(fresh)}::jsonb
+      when not (${stored} ? 'recipientEmails') then ${stored} || jsonb_build_object('recipientEmails', ${JSON.stringify(recipientEmails)}::jsonb)
       else ${stored}
     end`,
-    completionEmailPreparedAt: sql`coalesce(${transcriptJobs.completionEmailPreparedAt}, now())`,
-  }).where(and(eq(transcriptJobs.id, snapshot.anchorId), isNull(transcriptJobs.completionEmailSentAt)))
+    completionEmailPreparedAt: sql`case when ${replaceable} then now()
+      else coalesce(${transcriptJobs.completionEmailPreparedAt}, now()) end`,
+  }).where(unchangedRecording(snapshot))
     .returning({ payload: transcriptJobs.completionEmailPayload, preparedAt: transcriptJobs.completionEmailPreparedAt });
   return delivery?.payload && delivery.preparedAt
     ? { ...delivery.payload, preparedAt: delivery.preparedAt.toISOString() } : null;
+}
+
+export async function beginMeetingEmailDelivery(snapshot: MeetingEmailSnapshot) {
+  const stored = transcriptJobs.completionEmailPayload;
+  const [claimed] = await db.update(transcriptJobs).set({
+    completionEmailPayload: sql`jsonb_set(${stored}, '{dispatchState}', '"sending"'::jsonb)`,
+  }).where(and(
+    unchangedRecording(snapshot),
+    sql`${stored}->'jobIds' = ${JSON.stringify(snapshot.jobIds)}::jsonb`,
+    sql`${stored}->>'dispatchState' = 'prepared'`,
+  )).returning({ id: transcriptJobs.id });
+  return Boolean(claimed);
 }
 
 export async function markMeetingEmailRecipientSent(anchorId: string, email: string, providerId: string) {
@@ -128,6 +166,7 @@ export async function listPendingMeetingEmails() {
       eq(emailJobs.mode, "replace"),
       eq(emailJobs.status, "completed"),
       isNotNull(emailJobs.completionEmailReadyAt),
+      sql`${emailJobs.completionEmailReadyAt} <= now()`,
       isNull(emailJobs.completionEmailSentAt),
       sql`(${emailJobs.completionEmailPreparedAt} is null or ${emailJobs.completionEmailPreparedAt} > now() - interval '23 hours')`,
       inArray(emailJobs.id, activeTranscriptJobIdsSubquery(emailJobs.meetingId)),

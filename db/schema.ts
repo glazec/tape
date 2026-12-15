@@ -923,6 +923,7 @@ export const transcriptJobs = pgTable(
       payload: import("@/lib/meeting-email").MeetingEmail;
       jobIds: string[];
       grouped?: boolean;
+      dispatchState?: "prepared" | "sending";
       recipientEmails?: string[];
       providerIds?: Record<string, string>;
     }>(),

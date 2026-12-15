@@ -176,6 +176,21 @@ describe.skipIf(!database)("meeting lifecycle on migrated PostgreSQL", () => {
     expect(await status()).toBe("ready");
   });
 
+  it("dispatches the same completion for manual imports but never backfills older jobs", async () => {
+    const { deliverMeetingTasks } = await import("@/lib/meeting-outbox");
+    const { rows: [manual] } = await client.query(`insert into transcript_jobs
+      (meeting_id,provider,status,completion_email_ready_at,created_at)
+      values ($1,'manual','completed',now(),now() - interval '1 minute') returning id`, [meetingId]);
+    await client.query("update meetings set status='ready' where id=$1", [meetingId]);
+    const scope = { meetingId, transcriptJobId: manual.id };
+    expect(await deliverMeetingTasks(scope)).toEqual({ claimed: 1, deferred: 0 });
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({
+      name: "meeting/enrich.transcript", data: expect.objectContaining({ ...scope, sendCompletionEmail: true }),
+    }));
+    await client.query("update transcript_jobs set status='completed' where id=$1", [manual.id]);
+    expect((await deliverMeetingTasks(scope)).claimed).toBe(0);
+  });
+
   it("discards a pending event after replacement or deletion", async () => {
     const { deliverMeetingTasks } = await import("@/lib/meeting-outbox");
     const first = await job("replace", "running", 2);
@@ -189,6 +204,62 @@ describe.skipIf(!database)("meeting lifecycle on migrated PostgreSQL", () => {
     await client.query("delete from meetings where id=$1", [meetingId]);
     expect((await deliverMeetingTasks({ meetingId, transcriptJobId: next })).claimed).toBe(0);
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it("checks manual import email, access, revoked and external participants separately and refreshes only unsent attachments", async () => {
+    const { loadMeetingEmailSnapshot, prepareMeetingEmail, beginMeetingEmailDelivery, listPendingMeetingEmails } =
+      await import("@/lib/meeting-email-records");
+    const { shareMeetingWithRecognizedParticipants } = await import("@/lib/meeting-participant-access");
+    const { buildMeetingEmail } = await import("@/lib/meeting-email");
+    const recipient = randomUUID(), excluded = randomUUID(), guest = randomUUID();
+    await client.query("select set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: userId })]);
+    const domain = `${teamId}.test`;
+    const email = (id: string) => `${id}@${domain}`;
+    await client.query("insert into allowed_domains (team_id,domain) values ($1,$2)", [teamId, domain]);
+    for (const id of [recipient, excluded, guest]) {
+      await client.query("insert into users (id,auth_user_id,email) values ($1::uuid,$1::uuid::text,$2)", [id, email(id)]);
+      await client.query("insert into team_memberships (team_id,user_id,role) values ($1,$2,$3)",
+        [teamId,id,id === guest ? "external" : "member"]);
+      await client.query(`insert into meeting_participant_timeline
+        (meeting_id,recall_participant_id,email,start_ms) values ($1,$2,$3,0)`, [meetingId,id,email(id)]);
+    }
+    await client.query("insert into meeting_access_exclusions(meeting_id,recipient_email) values ($1,$2)", [meetingId,email(excluded)]);
+    await client.query("insert into meeting_attendees(meeting_id,email) values ($1,'unrelated@other.test')", [meetingId]);
+    const { rows: [manual] } = await client.query(`insert into transcript_jobs
+      (meeting_id,provider,status,completion_email_ready_at,created_at)
+      values ($1,'manual','completed',now(),now() - interval '2 hours') returning id`, [meetingId]);
+    await client.query("update meetings set status='ready' where id=$1", [meetingId]);
+    const addSegment = (id: string, start: number) => client.query(`insert into transcript_segments
+      (meeting_id,job_id,speaker,start_ms,text) values ($1,$2,'Speaker 1',$3,$4)`,
+    [meetingId,id,start,`Part ${start}`]);
+    await addSegment(manual.id, 0);
+    expect(await listPendingMeetingEmails()).toContainEqual({ meetingId, transcriptJobId: manual.id });
+    const load = async () => {
+      const snapshot = await loadMeetingEmailSnapshot({ meetingId, transcriptJobId: manual.id });
+      if (snapshot.action !== "ready") throw new Error("Missing email snapshot");
+      return snapshot;
+    };
+    const prepare = async () => {
+      const snapshot = await load();
+      return prepareMeetingEmail(snapshot, buildMeetingEmail({
+        ...snapshot, from: "test@invalid.test", notes: "Test",
+      }));
+    };
+    expect((await load()).recipientEmails).toEqual([`${userId}@test.invalid`, email(recipient)]);
+    expect((await shareMeetingWithRecognizedParticipants(meetingId)).sharedCount).toBe(1);
+    const grants = await client.query("select user_id from meeting_access where meeting_id=$1 and revoked_at is null", [meetingId]);
+    expect(grants.rows).toEqual([{ user_id: recipient }]);
+    expect(await prepare()).toMatchObject({ jobIds: [manual.id], dispatchState: "prepared" });
+    const before = await load();
+    const appended = await job("append", "completed", 1);
+    await addSegment(appended, 1000);
+    expect(await beginMeetingEmailDelivery(before)).toBe(false);
+    expect(await prepare()).toMatchObject({ jobIds: [manual.id, appended], dispatchState: "prepared" });
+    const latest = await load();
+    expect(await beginMeetingEmailDelivery(latest)).toBe(true);
+    expect(await beginMeetingEmailDelivery(latest)).toBe(false);
+    await addSegment(await job("append", "completed", 0), 2000);
+    expect(await prepare()).toMatchObject({ jobIds: [manual.id, appended], dispatchState: "sending" });
   });
 
   it("does not strand an appended recording when its sibling is complete", async () => {
