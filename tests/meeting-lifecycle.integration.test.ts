@@ -176,18 +176,43 @@ describe.skipIf(!database)("meeting lifecycle on migrated PostgreSQL", () => {
     expect(await status()).toBe("ready");
   });
 
-  it("dispatches the same completion for manual imports but never backfills older jobs", async () => {
+  it.each([
+    ["Ada: Hello everyone.", false],
+    ["Shall we begin? Yes, please.", true],
+  ] as const)("schedules an authenticated import once, with the speaker delay when needed (%s)", async (transcriptText, infer) => {
+    const { completeManualTranscriptUpload } = await import("@/lib/meeting-recovery-uploads");
     const { deliverMeetingTasks } = await import("@/lib/meeting-outbox");
-    const { rows: [manual] } = await client.query(`insert into transcript_jobs
-      (meeting_id,provider,status,completion_email_ready_at,created_at)
-      values ($1,'manual','completed',now(),now() - interval '1 minute') returning id`, [meetingId]);
-    await client.query("update meetings set status='ready' where id=$1", [meetingId]);
-    const scope = { meetingId, transcriptJobId: manual.id };
+    const { listPendingMeetingEmails } = await import("@/lib/meeting-email-records");
+    const { SPEAKER_INFERENCE_TIMEOUT_SECONDS } = await import("@/lib/manual-transcript-speaker-labels");
+    const historical = await job("replace", "completed", 2);
+    await client.query("update transcript_jobs set status='completed' where id=$1", [historical]);
+    expect((await client.query("select 1 from app_private.meeting_outbox where meeting_id=$1", [meetingId])).rowCount).toBe(0);
+    await client.query("set local role tape_authenticated");
+    await client.query("select set_config('request.jwt.claims', $1, true)", [
+      JSON.stringify({ app_context_trusted: true, app_team_id: teamId, app_user_id: userId }),
+    ]);
+    const manual = await completeManualTranscriptUpload({
+      workspace: { teamId, userId, domain: "test.invalid" }, meetingId, transcriptText,
+    });
+    expect(Boolean(manual.inferSpeakers)).toBe(infer);
+    expect(await status()).toBe("ready");
+    await client.query("reset role");
+    const scope = { meetingId, transcriptJobId: manual.transcriptJobId };
+    const queue = await client.query(`select job_id, extract(epoch from due_at - now())::int as delay
+        from app_private.meeting_outbox where meeting_id=$1`, [meetingId]);
+    expect(queue.rows).toEqual([{ job_id: manual.transcriptJobId, delay: infer ? SPEAKER_INFERENCE_TIMEOUT_SECONDS : 0 }]);
+    if (infer) {
+      expect(await listPendingMeetingEmails()).not.toContainEqual(scope);
+      expect((await deliverMeetingTasks(scope)).claimed).toBe(0);
+      await client.query("update app_private.meeting_outbox set due_at=now() where meeting_id=$1", [meetingId]);
+    } else {
+      expect(await listPendingMeetingEmails()).toContainEqual(scope);
+    }
     expect(await deliverMeetingTasks(scope)).toEqual({ claimed: 1, deferred: 0 });
     expect(send).toHaveBeenCalledWith(expect.objectContaining({
       name: "meeting/enrich.transcript", data: expect.objectContaining({ ...scope, sendCompletionEmail: true }),
     }));
-    await client.query("update transcript_jobs set status='completed' where id=$1", [manual.id]);
+    await client.query("update transcript_jobs set status='completed' where id=$1", [manual.transcriptJobId]);
     expect((await deliverMeetingTasks(scope)).claimed).toBe(0);
   });
 
