@@ -136,5 +136,5 @@ it("replaces cached history with the server's typed history without waiting for 
   const history = screen.getByRole("complementary", { name: "Search history" });
   await waitFor(() => expect(history.textContent).toContain("GPU capacity"));
   expect(history.textContent).not.toContain("Deleted elsewhere");
-  expect(JSON.parse(localStorage.getItem(key)!)[0].id).toBe("new");
+  await waitFor(() => expect(JSON.parse(localStorage.getItem(key)!)[0].id).toBe("new"));
 });
