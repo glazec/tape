@@ -7,7 +7,6 @@ import {
   meetings,
   teamMemberships,
   teams,
-  transcriptJobs,
   users,
 } from "@/db/schema";
 import {
@@ -29,6 +28,7 @@ import {
 import {
   getLocalRecorderAutomaticMeetingCondition,
   getLatestRecallBotState,
+  pendingOrCompletedTranscriptJobExists,
 } from "@/lib/local-recorder-monitoring";
 
 export {
@@ -36,9 +36,9 @@ export {
   type LocalRecorderMonitoringStatus,
   isLocalRecorderCandidateVisibleInLookup,
   isLocalRecorderMonitoringMeetingCurrent,
-  listMissedLocalRecorderMeetings,
+  registerDeviceAndCreateFallbackIntents,
   getLocalRecorderMonitoringWindowCondition,
-  getLocalRecorderMonitoringStatus,
+  pollLocalRecorderAndPrepareFallbacks,
 } from "@/lib/local-recorder-monitoring";
 export {
   type LocalRecorderUploadAssetIds,
@@ -216,11 +216,7 @@ export async function claimLocalRecorderIntent(input: {
   const [attempt] = await db
     .select({
       attemptState: localRecordingAttempts.attemptState,
-      activeTranscriptJob: sql<boolean>`exists (
-        select 1 from ${transcriptJobs}
-        where ${transcriptJobs.meetingId} = ${meetings.id}
-          and ${transcriptJobs.status} in ('queued', 'running', 'completed')
-      )`,
+      hasPendingOrCompletedTranscriptJob: pendingOrCompletedTranscriptJobExists(),
       endedAt: meetings.endedAt,
       expiresAt: localRecordingAttempts.expiresAt,
       id: localRecordingAttempts.id,
@@ -256,7 +252,7 @@ export async function claimLocalRecorderIntent(input: {
 
   const eligibility = getLocalRecorderEligibility(
     {
-      activeTranscriptJob: attempt.activeTranscriptJob,
+      hasPendingOrCompletedTranscriptJob: attempt.hasPendingOrCompletedTranscriptJob,
       endedAt: attempt.endedAt,
       latestRecallCode: null,
       latestRecallStatus: null,
@@ -369,11 +365,7 @@ export async function authorizeLocalRecorderNotification(input: {
   );
   const [attempt] = await db
     .select({
-      activeTranscriptJob: sql<boolean>`exists (
-        select 1 from ${transcriptJobs}
-        where ${transcriptJobs.meetingId} = ${meetings.id}
-          and ${transcriptJobs.status} in ('queued', 'running', 'completed')
-      )`,
+      hasPendingOrCompletedTranscriptJob: pendingOrCompletedTranscriptJobExists(),
       endedAt: meetings.endedAt,
       expiresAt: localRecordingAttempts.expiresAt,
       id: localRecordingAttempts.id,
@@ -411,7 +403,7 @@ export async function authorizeLocalRecorderNotification(input: {
   const recallState = await getLatestRecallBotState(attempt.recallBotId);
   const eligibility = getLocalRecorderEligibility(
     {
-      activeTranscriptJob: attempt.activeTranscriptJob,
+      hasPendingOrCompletedTranscriptJob: attempt.hasPendingOrCompletedTranscriptJob,
       endedAt: attempt.endedAt,
       latestRecallCode: recallState.latestRecallCode,
       latestRecallStatus: recallState.latestRecallStatus,

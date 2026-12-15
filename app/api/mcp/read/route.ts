@@ -5,7 +5,7 @@ import { db } from "@/db/client";
 import { withDatabaseWorkspace } from "@/db/rls-context";
 import { meetings, meetingSpeakers, transcriptSegments, users, workspacePeople } from "@/db/schema";
 import { normalizeEmailDomain } from "@/lib/access";
-import { currentTranscriptJobIdsSubquery } from "@/lib/current-transcript-job";
+import { completedCurrentGenerationJobIdsSubquery } from "@/lib/current-transcript-job";
 import { mcpBackendAuthErrorResponse, verifyMcpBackendRequest } from "@/lib/mcp-backend-auth";
 import { getReadableMeetingsCondition } from "@/lib/meeting-access-policy";
 import { getComposedMeetingForFollowup } from "@/lib/meeting-composition";
@@ -203,7 +203,7 @@ export async function POST(request: Request) {
         eq(meetingSpeakers.meetingId, transcriptSegments.meetingId),
         eq(meetingSpeakers.jobId, transcriptSegments.jobId),
       ))
-      .where(and(meetingCondition, inArray(transcriptSegments.jobId, currentTranscriptJobIdsSubquery(meeting.id))))
+      .where(and(meetingCondition, inArray(transcriptSegments.jobId, completedCurrentGenerationJobIdsSubquery(meeting.id))))
       .orderBy(asc(transcriptSegments.startMs), asc(transcriptSegments.endMs), asc(transcriptSegments.id))
       .limit(read.limit + 1).offset(read.offset);
     return Response.json({

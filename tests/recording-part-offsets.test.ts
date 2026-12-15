@@ -5,7 +5,7 @@ import {
   getRecordingPartEndOffsetMs,
   getRecordingPartOffsetMs,
   moveRecordingTimestampToAppendedTimeline,
-} from "@/lib/meeting-recording-timeline";
+} from "@/lib/recording-part-offsets";
 
 const parts = [
   {

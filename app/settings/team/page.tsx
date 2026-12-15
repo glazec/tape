@@ -31,7 +31,7 @@ import {
 } from "@/lib/meeting-translation-language";
 import {
   getDefaultMeetingBotAvatarJpegBase64,
-  getMeetingBotProfile,
+  getTeamBotProfile,
 } from "@/lib/meeting-bot-profile";
 import {
   formatUsdMicros,
@@ -87,7 +87,7 @@ export default async function TeamSettingsPage({ searchParams }: {
   ] = await Promise.all([
     canManageTeamSettings(workspace),
     listTeamVocabularyTerms(workspace.teamId),
-    getMeetingBotProfile(workspace.teamId, botDomain),
+    getTeamBotProfile(workspace.teamId, botDomain),
     getTeamConfiguration(workspace.teamId),
     listWorkspaceMembers(workspace),
     getProviderBillingOverview(workspace),

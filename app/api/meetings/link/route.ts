@@ -5,7 +5,7 @@ import { z } from "zod";
 import { getCurrentUser } from "@/lib/auth";
 import { getOrCreateWorkspaceForSessionUser, assertCanCreateMeetings } from "@/lib/workspace";
 import { MeetingBotOrganizationError, selectMeetingBotChoice } from "@/lib/meeting-bot-selection";
-import { getBotProfileForMeeting } from "@/lib/meeting-bot-record-profile";
+import { resolveBotProfileForMeeting } from "@/lib/meeting-bot-record-profile";
 import {
   createScheduledMeetingBot,
   findScheduledMeetingBotCalendarCandidates,
@@ -36,7 +36,7 @@ import {
 } from "@/lib/meeting-links";
 import {
   getMeetingBotMetadata,
-  getMeetingBotProfile,
+  getTeamBotProfile,
   getMeetingBotRecallCreateInput,
 } from "@/lib/meeting-bot-profile";
 import { scheduleRecallBot } from "@/lib/vendors/recall";
@@ -328,8 +328,8 @@ async function createAndDispatchMeetingBot({
 
   try {
     const botProfile = isRecovery
-      ? await getBotProfileForMeeting(scheduledMeeting.meetingId)
-      : await getMeetingBotProfile(scheduledMeeting.teamId, organizationDomain || undefined);
+      ? await resolveBotProfileForMeeting(scheduledMeeting.meetingId)
+      : await getTeamBotProfile(scheduledMeeting.teamId, organizationDomain || undefined);
     const bot = (await scheduleRecallBot({
       meetingUrl,
       ...getMeetingBotRecallCreateInput(botProfile),

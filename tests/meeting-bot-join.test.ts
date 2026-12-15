@@ -7,7 +7,7 @@ vi.mock("@/lib/provider-credit", () => ({
 const {
   assertCanCreateMeetings,
   deleteScheduledRecallBot,
-  getMeetingBotProfile,
+  getTeamBotProfile,
   getOrCreateWorkspaceForSessionUser,
   listRecallCalendarEvents,
   markMeetingBotScheduled,
@@ -18,7 +18,7 @@ const {
 } = vi.hoisted(() => ({
   assertCanCreateMeetings: vi.fn(),
   deleteScheduledRecallBot: vi.fn(),
-  getMeetingBotProfile: vi.fn(),
+  getTeamBotProfile: vi.fn(),
   getOrCreateWorkspaceForSessionUser: vi.fn(),
   listRecallCalendarEvents: vi.fn(),
   markMeetingBotScheduled: vi.fn(),
@@ -46,7 +46,7 @@ vi.mock("@/lib/meeting-links", () => ({
 }));
 
 vi.mock("@/lib/meeting-bot-profile", () => ({
-  getCalendarMeetingBotProfile: getMeetingBotProfile,
+  getCalendarMeetingBotProfile: getTeamBotProfile,
   getMeetingBotMetadata: (profile: { botName: string }) =>
     profile.botName === "IOSG Old Friend" ? {} : { botName: profile.botName },
   getMeetingBotRecallCreateInput: (profile: {
@@ -85,7 +85,7 @@ function mockWorkspace() {
     userId: "55555555-5555-4555-8555-555555555555",
   });
   assertCanCreateMeetings.mockResolvedValue(undefined);
-  getMeetingBotProfile.mockResolvedValue({
+  getTeamBotProfile.mockResolvedValue({
     avatarJpegBase64: "custom-avatar",
     botName: "Deal Scribe",
   });
@@ -101,7 +101,7 @@ describe("meeting bot early join", () => {
   afterEach(() => {
     assertCanCreateMeetings.mockReset();
     deleteScheduledRecallBot.mockReset();
-    getMeetingBotProfile.mockReset();
+    getTeamBotProfile.mockReset();
     getOrCreateWorkspaceForSessionUser.mockReset();
     listRecallCalendarEvents.mockReset();
     markMeetingBotScheduled.mockReset();

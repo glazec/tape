@@ -133,7 +133,7 @@ async def transcribe(pcm):
         return result.json()["text"].strip()
 
 
-async def snapshot(path):
+async def transcribe_pending_audio_and_read_excerpts(path):
     # One replica owns this volume. Concurrent callers share each successful batch.
     lock = LOCKS.setdefault(path, asyncio.Lock())
     async with lock:
@@ -141,14 +141,14 @@ async def snapshot(path):
             return []
         db = connect(path)
         try:
-            cutoff = db.execute("select max(rowid) from frames").fetchone()[0] or 0
+            max_frame_rowid = db.execute("select max(rowid) from frames").fetchone()[0] or 0
             position = ("", -1)
             while True:
                 pending = []
                 for _ in range(3):
                     first = db.execute("""select recording,sample from frames where
                         audio is not null and rowid<=? and (recording,sample)>(?,?)
-                        order by recording,sample limit 1""", (cutoff, *position)).fetchone()
+                        order by recording,sample limit 1""", (max_frame_rowid, *position)).fetchone()
                     if not first:
                         break
                     recording, start = first
@@ -156,7 +156,7 @@ async def snapshot(path):
                     stop = start
                     for sample, length, audio in db.execute("""select sample,length,audio from frames
                         where recording=? and sample>=? and sample<? and rowid<=?
-                        order by sample""", (recording, start, start+BATCH_SAMPLES, cutoff)):
+                        order by sample""", (recording, start, start+BATCH_SAMPLES, max_frame_rowid)):
                         if audio is None or sample > stop + RATE//4:
                             break
                         pcm.extend(bytes(max(0, sample-stop)*2))
@@ -177,7 +177,7 @@ async def snapshot(path):
                             continue
                         db.execute("insert or replace into excerpts values(?,?,?,?)", (recording,start,stop,text))
                         db.execute("""update frames set audio=null where recording=? and
-                            sample between ? and ? and rowid<=?""", (recording,start,last,cutoff))
+                            sample between ? and ? and rowid<=?""", (recording,start,last,max_frame_rowid))
                 for result in results:
                     if isinstance(result, BaseException):
                         raise result

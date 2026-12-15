@@ -4,7 +4,7 @@ import { z } from "zod";
 
 import { db, readPersonProfileContext } from "@/db/client";
 import { withDatabaseWorkspace } from "@/db/rls-context";
-import { currentTranscriptJobIdsSubquery } from "@/lib/current-transcript-job";
+import { completedCurrentGenerationJobIdsSubquery } from "@/lib/current-transcript-job";
 import { getMeetingOwnerWorkspace } from "@/lib/meeting-followup-generation";
 import { assertWorkspaceHasProviderCredit } from "@/lib/provider-credit";
 import { createOpenRouterChatCompletion } from "@/lib/vendors/openrouter";
@@ -181,7 +181,7 @@ type CompletedTranscript = { meetingId: string; transcriptJobId: string };
 type ProfilePerson = { id: string; name: string };
 
 function profileSpeakersQuery(workspace: WorkspaceContext, transcript: CompletedTranscript, personId?: string) {
-  const currentJobs = currentTranscriptJobIdsSubquery(transcript.meetingId);
+  const currentJobs = completedCurrentGenerationJobIdsSubquery(transcript.meetingId);
   return sql`
     select distinct p.id, p.preferred_name as name
     from meetings m

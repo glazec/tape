@@ -10,7 +10,7 @@ import {
 } from "@/lib/local-recorder-policy";
 
 const baseMeeting: LocalRecorderCandidate = {
-  activeTranscriptJob: false,
+  hasPendingOrCompletedTranscriptJob: false,
   endedAt: null,
   latestRecallCode: null,
   latestRecallStatus: null,
@@ -131,7 +131,7 @@ describe("local recorder policy", () => {
       getLocalRecorderEligibility(
         {
           ...baseMeeting,
-          activeTranscriptJob: true,
+          hasPendingOrCompletedTranscriptJob: true,
           status: "processing",
         },
         { now: new Date("2026-06-30T12:01:10.000Z") },
@@ -145,7 +145,7 @@ describe("local recorder policy", () => {
       getLocalRecorderEligibility(
         {
           ...baseMeeting,
-          activeTranscriptJob: false,
+          hasPendingOrCompletedTranscriptJob: false,
           status: "processing",
         },
         { now: new Date("2026-06-30T12:01:10.000Z") },

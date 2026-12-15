@@ -1064,7 +1064,7 @@ async def get_ongoing_meeting_transcript(meeting_id: str) -> dict[str, Any]:
     # Prefer the bot if both the bot and a desktop recorded the same conversation.
     segments = []
     for source in reversed(sources):
-        segments = await ongoing_audio.snapshot(source)
+        segments = await ongoing_audio.transcribe_pending_audio_and_read_excerpts(source)
         if segments:
             break
     return {"meeting": access["meeting"], "segments": segments,

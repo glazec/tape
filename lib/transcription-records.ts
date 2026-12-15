@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 
 import { databaseSql, db } from "@/db/client";
 import { PgDialect } from "drizzle-orm/pg-core";
-import { recordingTimelineRebaseQuery } from "@/lib/recording-timeline";
+import { recordingTimelineRebaseQuery } from "@/lib/recording-timeline-rebase";
 import { mediaAssets, transcriptJobs } from "@/db/schema";
 import type { SessionUser } from "@/lib/auth";
 import { importUploadedRecording } from "@/lib/upload-recording-import";

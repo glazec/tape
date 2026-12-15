@@ -4,7 +4,7 @@ import { z } from "zod";
 import { db } from "@/db/client";
 import { meetings, transcriptSegments } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
-import { currentTranscriptJobIdsSubquery } from "@/lib/current-transcript-job";
+import { completedCurrentGenerationJobIdsSubquery } from "@/lib/current-transcript-job";
 import { getManageableMeetingCondition } from "@/lib/meeting-write-policy";
 import { getOrCreateWorkspaceForSessionUser } from "@/lib/workspace";
 
@@ -51,7 +51,7 @@ export async function PATCH(
         eq(transcriptSegments.id, parsedSegmentId.data),
         inArray(
           transcriptSegments.jobId,
-          currentTranscriptJobIdsSubquery(parsedMeetingId.data),
+          completedCurrentGenerationJobIdsSubquery(parsedMeetingId.data),
         ),
       ),
     )

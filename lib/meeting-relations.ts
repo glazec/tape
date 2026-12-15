@@ -28,7 +28,7 @@ import {
   type MeetingRelationNode,
   type MeetingRelationOverrides,
 } from "@/lib/meeting-relation-graph";
-import { getCalendarSeriesKey } from "@/lib/meeting-sharing";
+import { getCalendarSeriesKey } from "@/lib/meeting-share-matching";
 import type { WorkspaceContext } from "@/lib/workspace";
 
 export type RelatedSeriesPickerOption = {

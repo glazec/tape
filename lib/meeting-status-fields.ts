@@ -1,6 +1,6 @@
 import { sql, type SQL } from "drizzle-orm";
 import { meetings } from "@/db/schema";
-import { activeTranscriptJobIdsSubquery } from "@/lib/current-transcript-job";
+import { currentGenerationJobIdsSubquery } from "@/lib/current-transcript-job";
 import type { SpeakerLabelCounts, TranscriptJobStatus } from "@/lib/meeting-display-status";
 
 export function speakerLabelCounts(meetingIds: SQL) {
@@ -17,7 +17,7 @@ export function speakerLabelCounts(meetingIds: SQL) {
       and g.job_id = any(array(
         select j.id from (${meetingIds}) source(id)
         join transcript_jobs j on j.meeting_id = source.id and j.status = 'completed'
-        where j.id = any(array(select active.id from ${activeTranscriptJobIdsSubquery(sql`source.id`)} active(id)))
+        where j.id = any(array(select active.id from ${currentGenerationJobIdsSubquery(sql`source.id`)} active(id)))
       ))
   )`;
 }
@@ -37,7 +37,7 @@ export function meetingStatusFields() {
     transcriptJobStatus: sql<TranscriptJobStatus | null>`(
       select active_job.status from transcript_jobs active_job
       where active_job.meeting_id = ${meetings.id}
-        and active_job.id in ${activeTranscriptJobIdsSubquery(meetings.id)}
+        and active_job.id in ${currentGenerationJobIdsSubquery(meetings.id)}
         and active_job.status in ('running', 'queued', 'failed', 'completed')
       order by case active_job.status when 'running' then 1 when 'queued' then 2
         when 'failed' then 3 else 4 end

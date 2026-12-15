@@ -1,15 +1,15 @@
 import { sql } from "drizzle-orm";
 
-export function currentTranscriptJobIdsSubquery(meetingId: unknown) {
+export function completedCurrentGenerationJobIdsSubquery(meetingId: unknown) {
   return sql<string>`(
     select current_jobs.id
     from transcript_jobs current_jobs
-    where current_jobs.id in ${activeTranscriptJobIdsSubquery(meetingId)}
+    where current_jobs.id in ${currentGenerationJobIdsSubquery(meetingId)}
       and current_jobs.status = 'completed'
   )`;
 }
 
-export function activeTranscriptJobIdsSubquery(meetingId: unknown) {
+export function currentGenerationJobIdsSubquery(meetingId: unknown) {
   return sql<string>`(
     with latest_replace as (
       select id, created_at, generation_id
@@ -62,7 +62,7 @@ export function transcriptGenerationStatus(meetingId: unknown, timedOut = sql`fa
       else 'ready'
     end::meeting_status
     from transcript_jobs part
-    where part.id in ${activeTranscriptJobIdsSubquery(meetingId)}
+    where part.id in ${currentGenerationJobIdsSubquery(meetingId)}
   )`;
 }
 

@@ -17,7 +17,7 @@ const {
   findMeetingBotRecoveryCandidates,
   findScheduledMeetingBotCalendarCandidates,
   getCurrentUser,
-  getMeetingBotProfile,
+  getTeamBotProfile,
   getOrCreateWorkspaceForSessionUser,
   markMeetingBotFailed,
   markMeetingBotScheduled,
@@ -29,7 +29,7 @@ const {
   findMeetingBotRecoveryCandidates: vi.fn(),
   findScheduledMeetingBotCalendarCandidates: vi.fn(),
   getCurrentUser: vi.fn(),
-  getMeetingBotProfile: vi.fn(),
+  getTeamBotProfile: vi.fn(),
   getOrCreateWorkspaceForSessionUser: vi.fn(),
   markMeetingBotFailed: vi.fn(),
   markMeetingBotScheduled: vi.fn(),
@@ -67,8 +67,8 @@ vi.mock("@/lib/meeting-bot-recovery", () => ({
 }));
 
 vi.mock("@/lib/meeting-bot-profile", () => ({
-  getMeetingBotProfile,
-  getCalendarMeetingBotProfile: getMeetingBotProfile,
+  getTeamBotProfile,
+  getCalendarMeetingBotProfile: getTeamBotProfile,
   getMeetingBotMetadata: (profile: { botName: string }) =>
     profile.botName === "IOSG Old Friend" ? {} : { botName: profile.botName },
   getMeetingBotRecallCreateInput: (profile: {
@@ -138,7 +138,7 @@ describe("New Meeting existing URL early join", () => {
     findMeetingBotRecoveryCandidates.mockReset();
     findScheduledMeetingBotCalendarCandidates.mockReset();
     getCurrentUser.mockReset();
-    getMeetingBotProfile.mockReset();
+    getTeamBotProfile.mockReset();
     getOrCreateWorkspaceForSessionUser.mockReset();
     markMeetingBotFailed.mockReset();
     markMeetingBotScheduled.mockReset();
@@ -175,7 +175,7 @@ describe("New Meeting existing URL early join", () => {
       startAt: "2026-07-16T17:00:00.000Z",
       teamId: "22222222-2222-4222-8222-222222222222",
     });
-    getMeetingBotProfile.mockResolvedValue({
+    getTeamBotProfile.mockResolvedValue({
       avatarJpegBase64: null,
       botName: "IOSG Old Friend",
     });
@@ -273,7 +273,7 @@ describe("New Meeting existing URL early join", () => {
       startAt: "2026-07-16T17:00:00.000Z",
       teamId: "22222222-2222-4222-8222-222222222222",
     });
-    getMeetingBotProfile.mockResolvedValue({
+    getTeamBotProfile.mockResolvedValue({
       avatarJpegBase64: null,
       botName: "IOSG Old Friend",
     });

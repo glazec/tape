@@ -164,7 +164,7 @@ describe.skipIf(!dsn)("recording imports in isolated PostgreSQL", () => {
       return chain;
     };
     db.select.mockReturnValueOnce(rows([{
-      id: attemptId, attemptState: "notified", activeTranscriptJob: false,
+      id: attemptId, attemptState: "notified", hasPendingOrCompletedTranscriptJob: false,
       meetingId, meetingUrl: "https://meet.google.com/abc-defg-hij", title: "Calendar title", status: "scheduled",
       startedAt: new Date(now.getTime() - 10 * 60 * 1000), endedAt: new Date(now.getTime() + 30 * 60 * 1000),
       expiresAt: new Date(now.getTime() + 60 * 60 * 1000), recallAudioAsset: false, recallRecordingId: null,

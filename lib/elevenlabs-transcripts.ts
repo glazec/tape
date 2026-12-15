@@ -12,8 +12,8 @@ import {
 } from "@/db/schema";
 import { normalizeEmailDomain } from "@/lib/access";
 import { ELEVENLABS_BATCH_MODEL } from "@/lib/elevenlabs-model";
-import { recordingTimelineRebaseQuery } from "@/lib/recording-timeline";
-import { activeTranscriptJobIdsSubquery, finalizeTranscriptQuery } from "@/lib/current-transcript-job";
+import { recordingTimelineRebaseQuery } from "@/lib/recording-timeline-rebase";
+import { currentGenerationJobIdsSubquery, finalizeTranscriptQuery } from "@/lib/current-transcript-job";
 import {
   listMeetingParticipantTimeline,
   type ParticipantTimelineEntry,
@@ -402,10 +402,10 @@ export async function applyElevenLabsTranscriptEvent(
     from transcript_jobs
     where id = ${persistence.transcriptJobId}::uuid
       and meeting_id = ${persistence.meetingId}::uuid and status <> 'completed'
-      and id in ${activeTranscriptJobIdsSubquery(persistence.meetingId)}
+      and id in ${currentGenerationJobIdsSubquery(persistence.meetingId)}
     for update
   `);
-  const claimed = sql`current_setting('tape.transcript_write', true) = ${persistence.transcriptJobId}`;
+  const transcriptWriteClaimCondition = sql`current_setting('tape.transcript_write', true) = ${persistence.transcriptJobId}`;
   const entityInsert = dialect.sqlToQuery(sql`
       insert into meeting_entities (
         meeting_id,
@@ -432,12 +432,12 @@ export async function applyElevenLabsTranscriptEvent(
         aliases jsonb,
         source text
       )
-      where ${claimed}
+      where ${transcriptWriteClaimCondition}
       on conflict (meeting_id, type, normalized_value) do nothing
     `);
 
-  const timelineRebase = dialect.sqlToQuery(recordingTimelineRebaseQuery(persistence.meetingId, claimed));
-  const finalize = dialect.sqlToQuery(finalizeTranscriptQuery(persistence.meetingId, now, claimed));
+  const timelineRebase = dialect.sqlToQuery(recordingTimelineRebaseQuery(persistence.meetingId, transcriptWriteClaimCondition));
+  const finalize = dialect.sqlToQuery(finalizeTranscriptQuery(persistence.meetingId, now, transcriptWriteClaimCondition));
   const results = await databaseSql.transaction((txn) => [
     txn`select pg_advisory_xact_lock(hashtextextended(${`recording-timeline:${persistence.meetingId}`}, 0))`,
     txn.query(claim.sql, claim.params),
@@ -549,7 +549,7 @@ async function shouldApplyTranscriptJob(
       current.mode as current_mode,
       current.status as current_status,
       current.recording_id,
-      current.id in ${activeTranscriptJobIdsSubquery(meetingId)} as current_is_active
+      current.id in ${currentGenerationJobIdsSubquery(meetingId)} as current_is_active
     from transcript_jobs current
     left join lateral (
       select id
@@ -616,7 +616,7 @@ async function loadTranscriptApplicationContext(
         from transcript_jobs prior_job
         inner join recordings prior_recording
           on prior_recording.id = prior_job.recording_id
-        where prior_job.id in ${activeTranscriptJobIdsSubquery(meetingId)}
+        where prior_job.id in ${currentGenerationJobIdsSubquery(meetingId)}
           and (
             prior_job.created_at < transcript_jobs.created_at
             or (

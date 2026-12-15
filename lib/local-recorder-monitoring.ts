@@ -91,7 +91,15 @@ export function isLocalRecorderMonitoringMeetingCurrent(input: {
   );
 }
 
-export async function listMissedLocalRecorderMeetings(input: {
+export function pendingOrCompletedTranscriptJobExists() {
+  return sql<boolean>`exists (
+    select 1 from ${transcriptJobs}
+    where ${transcriptJobs.meetingId} = ${meetings.id}
+      and ${transcriptJobs.status} in ('queued', 'running', 'completed')
+  )`;
+}
+
+export async function registerDeviceAndCreateFallbackIntents(input: {
   appVersion?: string | null;
   deviceId: string;
   now: Date;
@@ -126,11 +134,7 @@ export async function listMissedLocalRecorderMeetings(input: {
 
   const rows = await db
     .select({
-      activeTranscriptJob: sql<boolean>`exists (
-        select 1 from ${transcriptJobs}
-        where ${transcriptJobs.meetingId} = ${meetings.id}
-          and ${transcriptJobs.status} in ('queued', 'running', 'completed')
-      )`,
+      hasPendingOrCompletedTranscriptJob: pendingOrCompletedTranscriptJobExists(),
       endedAt: meetings.endedAt,
       id: meetings.id,
       meetingUrl: meetings.meetingUrl,
@@ -167,7 +171,7 @@ export async function listMissedLocalRecorderMeetings(input: {
     }
 
     const candidate: LocalRecorderCandidate = {
-      activeTranscriptJob: row.activeTranscriptJob,
+      hasPendingOrCompletedTranscriptJob: row.hasPendingOrCompletedTranscriptJob,
       endedAt: row.endedAt,
       latestRecallCode: null,
       latestRecallStatus: null,
@@ -274,14 +278,14 @@ export function getLocalRecorderMonitoringWindowCondition(now: Date) {
   );
 }
 
-export async function getLocalRecorderMonitoringStatus(input: {
+export async function pollLocalRecorderAndPrepareFallbacks(input: {
   appVersion?: string | null;
   deviceId: string;
   now: Date;
   permissionReadiness?: Record<string, unknown>;
   workspace: WorkspaceContext;
 }): Promise<LocalRecorderMonitoringStatus> {
-  const missedMeetings = await listMissedLocalRecorderMeetings(input);
+  const missedMeetings = await registerDeviceAndCreateFallbackIntents(input);
   const [row] = await db
     .select({
       endedAt: meetings.endedAt,

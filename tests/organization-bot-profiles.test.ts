@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 const { select, insert, update } = vi.hoisted(() => ({ select: vi.fn(), insert: vi.fn(), update: vi.fn() }));
 vi.mock("@/db/client", () => ({ db: { select, insert, update } }));
-import { getCalendarMeetingBotProfile, getMeetingBotProfile, upsertMeetingBotProfile } from "@/lib/meeting-bot-profile";
+import { getCalendarMeetingBotProfile, getTeamBotProfile, upsertMeetingBotProfile } from "@/lib/meeting-bot-profile";
 function rows(value: unknown[]) { return { from: () => ({ where: () => ({ limit: async () => value }) }) }; }
 afterEach(() => vi.clearAllMocks());
 describe("organization bot profiles", () => {
@@ -23,7 +23,7 @@ describe("organization bot profiles", () => {
   });
   it("falls back to the existing team profile for an organization without a custom profile", async () => {
     select.mockReturnValueOnce(rows([])).mockReturnValueOnce(rows([{ botName: "Legacy Friend", avatarJpegBase64: "legacy" }]));
-    expect(await getMeetingBotProfile("company", "iosg.vc")).toEqual({ botName: "Legacy Friend", avatarJpegBase64: "legacy" });
+    expect(await getTeamBotProfile("company", "iosg.vc")).toEqual({ botName: "Legacy Friend", avatarJpegBase64: "legacy" });
   });
   it("stores each organization's avatar under its own domain", async () => {
     const values = vi.fn((value: { domain: string; avatarJpegBase64?: string }) => { void value; return { onConflictDoUpdate: vi.fn() }; });

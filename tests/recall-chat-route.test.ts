@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const {
   answerRecallChatMessage,
   getRecallWebhookBotIdentity,
-  isRecallBotAccepted,
+  verifyOrClaimRecallBot,
   persistRecallRealtimeParticipantTimelineEvent,
   markVendorWebhookEventProcessed,
   recordVendorWebhookEvent,
@@ -14,7 +14,7 @@ const {
 } = vi.hoisted(() => ({
   answerRecallChatMessage: vi.fn(),
   getRecallWebhookBotIdentity: vi.fn(),
-  isRecallBotAccepted: vi.fn(),
+  verifyOrClaimRecallBot: vi.fn(),
   persistRecallRealtimeParticipantTimelineEvent: vi.fn(),
   markVendorWebhookEventProcessed: vi.fn(),
   recordVendorWebhookEvent: vi.fn(),
@@ -49,7 +49,7 @@ vi.mock("@/lib/meeting-participant-timeline", () => ({
 vi.mock("@/lib/meeting-bot-lineage", () => {
   return {
     getRecallWebhookBotIdentity,
-    isRecallBotAccepted,
+    verifyOrClaimRecallBot,
   };
 });
 
@@ -188,7 +188,7 @@ describe("POST /api/recall/chat/webhook", () => {
       botId: "bot_123",
       meetingId: "11111111-1111-4111-8111-111111111111",
     });
-    isRecallBotAccepted.mockResolvedValue(true);
+    verifyOrClaimRecallBot.mockResolvedValue(true);
     persistRecallRealtimeParticipantTimelineEvent.mockResolvedValue({
       action: "speech_on",
       entry: {
@@ -208,7 +208,7 @@ describe("POST /api/recall/chat/webhook", () => {
     markVendorWebhookEventProcessed.mockReset();
     answerRecallChatMessage.mockReset();
     getRecallWebhookBotIdentity.mockReset();
-    isRecallBotAccepted.mockReset();
+    verifyOrClaimRecallBot.mockReset();
     persistRecallRealtimeParticipantTimelineEvent.mockReset();
     releaseVendorWebhookEventClaim.mockReset();
     vi.unstubAllEnvs();
@@ -291,7 +291,7 @@ describe("POST /api/recall/chat/webhook", () => {
   });
 
   it("ignores realtime events from a displaced meeting bot", async () => {
-    isRecallBotAccepted.mockResolvedValue(false);
+    verifyOrClaimRecallBot.mockResolvedValue(false);
 
     const response = await postRecallRealtimeWebhook(chatPayload);
 
@@ -303,7 +303,7 @@ describe("POST /api/recall/chat/webhook", () => {
         reason: "stale_bot",
       },
     });
-    expect(isRecallBotAccepted).toHaveBeenCalledWith({
+    expect(verifyOrClaimRecallBot).toHaveBeenCalledWith({
       botId: "bot_123",
       meetingId: "11111111-1111-4111-8111-111111111111",
     });

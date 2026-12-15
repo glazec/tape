@@ -1,7 +1,7 @@
 import { getLocalRecorderDeviceRequestContext } from "@/lib/local-recorder-auth";
 import {
   getLocalRecorderAccount,
-  getLocalRecorderMonitoringStatus,
+  pollLocalRecorderAndPrepareFallbacks,
 } from "@/lib/local-recorder-records";
 
 export const runtime = "nodejs";
@@ -17,7 +17,7 @@ export async function GET(request: Request) {
     );
   }
 
-  const status = await getLocalRecorderMonitoringStatus({
+  const status = await pollLocalRecorderAndPrepareFallbacks({
     appVersion: deviceContext.appVersion,
     deviceId: deviceContext.deviceId,
     now: new Date(),

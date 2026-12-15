@@ -20,8 +20,8 @@ const workspace = { teamId: "team_123", userId: "user_123", domain: "example.com
 const selectMeetingBotChoice = vi.fn();
 vi.mock("@/lib/workspace", () => ({ getOrCreateWorkspaceForSessionUser: vi.fn(async () => workspace), assertCanCreateMeetings: vi.fn() }));
 vi.mock("@/lib/meeting-bot-selection", () => ({ selectMeetingBotChoice, MeetingBotOrganizationError: class extends Error {} }));
-vi.mock("@/lib/meeting-bot-record-profile", () => ({ getBotProfileForMeeting: (...args: unknown[]) => getMeetingBotProfile(...args) }));
-const getMeetingBotProfile = vi.fn();
+vi.mock("@/lib/meeting-bot-record-profile", () => ({ resolveBotProfileForMeeting: (...args: unknown[]) => getTeamBotProfile(...args) }));
+const getTeamBotProfile = vi.fn();
 const scheduleRecallBot = vi.fn();
 const retireScheduledRecallBot = vi.fn();
 const createScheduledMeetingBot = vi.fn();
@@ -45,7 +45,7 @@ vi.mock("@/lib/meeting-bot-retirement", () => ({
 }));
 
 vi.mock("@/lib/meeting-bot-profile", () => ({
-  getMeetingBotProfile,
+  getTeamBotProfile,
   getMeetingBotMetadata: (profile: {
     botName: string;
     avatarJpegBase64: string | null;
@@ -97,7 +97,7 @@ describe("POST /api/meetings/link", () => {
     selectMeetingBotChoice.mockReset().mockResolvedValue({ workspace, organizationDomain: "example.com" });
     findMeetingBotRecoveryCandidates.mockResolvedValue([]);
     findScheduledMeetingBotCalendarCandidates.mockResolvedValue([]);
-    getMeetingBotProfile.mockResolvedValue({
+    getTeamBotProfile.mockResolvedValue({
       botName: "IOSG Old Friend",
       avatarJpegBase64: null,
     });
@@ -105,7 +105,7 @@ describe("POST /api/meetings/link", () => {
 
   afterEach(() => {
     getCurrentUser.mockReset();
-    getMeetingBotProfile.mockReset();
+    getTeamBotProfile.mockReset();
     scheduleRecallBot.mockReset();
     retireScheduledRecallBot.mockReset();
     createScheduledMeetingBot.mockReset();
@@ -498,7 +498,7 @@ describe("POST /api/meetings/link", () => {
       meetingId: "11111111-1111-4111-8111-111111111111",
       teamId: "22222222-2222-4222-8222-222222222222",
     });
-    getMeetingBotProfile.mockResolvedValue({
+    getTeamBotProfile.mockResolvedValue({
       botName: "Deal Scribe",
       avatarJpegBase64: "custom-avatar",
     });

@@ -99,7 +99,7 @@ function expectScopesDashboardToUser(condition: SQL, userId: string) {
   expect(query.params).toContain(userId);
 }
 
-describe("getWorkspaceMeetingTranscript", () => {
+describe("ensureSessionWorkspaceAndReadMeetingTranscript", () => {
   afterEach(() => {
     getWorkspace.mockReset();
     select.mockReset();
@@ -180,11 +180,11 @@ describe("getWorkspaceMeetingTranscript", () => {
           }),
         }),
       });
-    const { getWorkspaceMeetingTranscript } =
+    const { ensureSessionWorkspaceAndReadMeetingTranscript } =
       await import("@/lib/meeting-queries");
 
     await expect(
-      getWorkspaceMeetingTranscript(
+      ensureSessionWorkspaceAndReadMeetingTranscript(
         {
           id: "user_123",
           email: "user@example.com",
@@ -277,11 +277,11 @@ describe("getWorkspaceMeetingTranscript", () => {
           }),
         }),
       });
-    const { getWorkspaceMeetingTranscript } =
+    const { ensureSessionWorkspaceAndReadMeetingTranscript } =
       await import("@/lib/meeting-queries");
 
     await expect(
-      getWorkspaceMeetingTranscript(
+      ensureSessionWorkspaceAndReadMeetingTranscript(
         {
           id: "user_123",
           email: "user@example.com",
@@ -323,8 +323,8 @@ describe("getWorkspaceMeetingTranscript", () => {
     }).mockReturnValue({
       from: () => ({ where: () => ({ orderBy: async () => [] }) }),
     });
-    const { getWorkspaceMeetingTranscript } = await import("@/lib/meeting-queries");
-    const meeting = await getWorkspaceMeetingTranscript(
+    const { ensureSessionWorkspaceAndReadMeetingTranscript } = await import("@/lib/meeting-queries");
+    const meeting = await ensureSessionWorkspaceAndReadMeetingTranscript(
       { id: "user_123", email: "user@example.com", name: null },
       id,
     );
@@ -484,11 +484,11 @@ describe("getWorkspaceMeetingTranscript", () => {
         }),
       }),
     });
-    const { getWorkspaceMeetingTranscript } =
+    const { ensureSessionWorkspaceAndReadMeetingTranscript } =
       await import("@/lib/meeting-queries");
 
     await expect(
-      getWorkspaceMeetingTranscript(
+      ensureSessionWorkspaceAndReadMeetingTranscript(
         {
           id: "user_123",
           email: "user@example.com",
@@ -570,11 +570,11 @@ describe("getWorkspaceMeetingTranscript", () => {
         leftJoin: mediaLeftJoin,
       }),
     });
-    const { getWorkspaceMeetingTranscript } =
+    const { ensureSessionWorkspaceAndReadMeetingTranscript } =
       await import("@/lib/meeting-queries");
 
     await expect(
-      getWorkspaceMeetingTranscript(
+      ensureSessionWorkspaceAndReadMeetingTranscript(
         {
           id: "user_123",
           email: "user@example.com",
@@ -646,11 +646,11 @@ describe("getWorkspaceMeetingTranscript", () => {
         }),
       }),
     });
-    const { getWorkspaceMeetingTranscript } =
+    const { ensureSessionWorkspaceAndReadMeetingTranscript } =
       await import("@/lib/meeting-queries");
 
     await expect(
-      getWorkspaceMeetingTranscript(
+      ensureSessionWorkspaceAndReadMeetingTranscript(
         {
           id: "user_123",
           email: "user@example.com",
@@ -1480,7 +1480,7 @@ describe("listMeetingsForWorkspace", () => {
       };
     });
 
-    const speakerWhere = vi.fn(async (_condition: SQL) => [{
+    const speakerWhere = vi.fn<(condition: SQL) => Promise<unknown[]>>().mockResolvedValue([{
       id: visibleMeetingIds[0], counts: { total: 2, unlabeled: 1 },
     }]);
     select

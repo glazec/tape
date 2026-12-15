@@ -19,7 +19,7 @@ const {
   deleteScheduledRecallBot,
   emitTelemetryLog,
   getDatabaseClaimsJson,
-  getMeetingBotProfile,
+  getTeamBotProfile,
   cancelLocationRemindersForMeeting,
   hasUndispatchedLocationReminder,
   insert,
@@ -40,7 +40,7 @@ const {
   deleteScheduledRecallBot: vi.fn(),
   emitTelemetryLog: vi.fn(),
   getDatabaseClaimsJson: vi.fn(),
-  getMeetingBotProfile: vi.fn(),
+  getTeamBotProfile: vi.fn(),
   cancelLocationRemindersForMeeting: vi.fn(),
   hasUndispatchedLocationReminder: vi.fn(),
   insert: vi.fn(),
@@ -105,8 +105,8 @@ vi.mock("@/lib/vendors/recall", () => ({
 }));
 
 vi.mock("@/lib/meeting-bot-profile", () => ({
-  getCalendarMeetingBotProfile: getMeetingBotProfile,
-  getMeetingBotProfile,
+  getCalendarMeetingBotProfile: getTeamBotProfile,
+  getTeamBotProfile,
   getMeetingBotMetadata: (profile: {
     botName: string;
     avatarJpegBase64: string | null;
@@ -165,7 +165,7 @@ describe("calendar auto join", () => {
     });
     retireRecallCalendarEventBot.mockResolvedValue(undefined);
     retireScheduledRecallBot.mockResolvedValue(undefined);
-    getMeetingBotProfile.mockResolvedValue({
+    getTeamBotProfile.mockResolvedValue({
       botName: "IOSG Old Friend",
       avatarJpegBase64: null,
     });
@@ -177,7 +177,7 @@ describe("calendar auto join", () => {
     deleteScheduledRecallBot.mockReset();
     emitTelemetryLog.mockReset();
     getDatabaseClaimsJson.mockReset();
-    getMeetingBotProfile.mockReset();
+    getTeamBotProfile.mockReset();
     cancelLocationRemindersForMeeting.mockReset();
     hasUndispatchedLocationReminder.mockReset();
     insert.mockReset();
@@ -562,7 +562,7 @@ describe("calendar auto join", () => {
     };
     select.mockReturnValue(selectChain);
     update.mockReturnValue({ set: updateSet });
-    getMeetingBotProfile.mockResolvedValue({
+    getTeamBotProfile.mockResolvedValue({
       botName: "Deal Scribe",
       avatarJpegBase64: "custom-avatar",
     });
@@ -2493,7 +2493,7 @@ describe("calendar auto join", () => {
       recallBotId: "bot_123",
     });
 
-    expect(getMeetingBotProfile).toHaveBeenCalledWith("22222222-2222-4222-8222-222222222222", "second.test");
+    expect(getTeamBotProfile).toHaveBeenCalledWith("22222222-2222-4222-8222-222222222222", "second.test");
     expect(updateScheduledRecallBot).toHaveBeenCalledWith({
       botId: "bot_123",
       meetingUrl: "https://meet.google.com/new-link",
@@ -2552,7 +2552,7 @@ describe("calendar auto join", () => {
     });
     update.mockReturnValue({ set: updateSet });
     vi.doMock("@/lib/meeting-bot-record-profile", () => ({
-      getBotProfileForMeeting: vi.fn().mockResolvedValue({
+      resolveBotProfileForMeeting: vi.fn().mockResolvedValue({
         avatarJpegBase64: null,
         botName: "IOSG Old Friend",
       }),

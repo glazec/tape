@@ -20,7 +20,7 @@ vi.mock("@/lib/meeting-composition", async () => ({
   isCompositionConflict: () => false,
 }));
 vi.mock("@/lib/meeting-bot-record-profile", () => ({
-  getBotProfileForMeeting: m.profile,
+  resolveBotProfileForMeeting: m.profile,
 }));
 vi.mock("@/lib/meeting-bot-profile", () => ({
   getMeetingBotMetadata: () => ({}),

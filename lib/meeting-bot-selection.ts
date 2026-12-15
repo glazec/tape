@@ -1,4 +1,4 @@
-import { getMeetingBotProfile } from "@/lib/meeting-bot-profile";
+import { getTeamBotProfile } from "@/lib/meeting-bot-profile";
 import {
   getOrganizationBotSettings,
   listOrganizationWorkspaces,
@@ -21,7 +21,7 @@ export async function listMeetingBotChoices(workspace: WorkspaceContext): Promis
   for (const organization of organizations) {
     const { domains } = await getOrganizationBotSettings(organization.teamId);
     for (const domain of domains.length ? domains : [""]) {
-      const profile = await getMeetingBotProfile(organization.teamId, domain || undefined);
+      const profile = await getTeamBotProfile(organization.teamId, domain || undefined);
       choices.push({
         teamId: organization.teamId,
         teamName: organization.teamName,

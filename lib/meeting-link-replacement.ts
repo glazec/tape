@@ -7,7 +7,7 @@ import {
   getMeetingBotMetadata,
   getMeetingBotRecallCreateInput,
 } from "@/lib/meeting-bot-profile";
-import { getBotProfileForMeeting } from "@/lib/meeting-bot-record-profile";
+import { resolveBotProfileForMeeting } from "@/lib/meeting-bot-record-profile";
 import { retireScheduledRecallBot } from "@/lib/meeting-bot-retirement";
 import {
   buildAppUrl,
@@ -114,7 +114,7 @@ export async function replaceMeetingLink(input: {
     meeting.startedAt.getTime() - now.getTime() > SCHEDULED_JOIN_MIN_LEAD_MS
       ? meeting.startedAt.toISOString()
       : undefined;
-  const botProfile = await getBotProfileForMeeting(meeting.id);
+  const botProfile = await resolveBotProfileForMeeting(meeting.id);
   const response = (await scheduleRecallBot({
     meetingUrl,
     ...getMeetingBotRecallCreateInput(botProfile),

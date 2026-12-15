@@ -16,7 +16,7 @@ import { logWebhookProcessingError } from "@/lib/webhook-error-logging";
 import { persistRecallRealtimeParticipantTimelineEvent } from "@/lib/meeting-participant-timeline";
 import {
   getRecallWebhookBotIdentity,
-  isRecallBotAccepted,
+  verifyOrClaimRecallBot,
 } from "@/lib/meeting-bot-lineage";
 
 const RECALL_REALTIME_PROCESSING_CLAIM_TIMEOUT_MS = 30 * 1000;
@@ -84,7 +84,7 @@ export async function handleRecallRealtimeWebhook(request: Request) {
     processingStartedAt = recorded.processingStartedAt;
     const identity = getRecallWebhookBotIdentity(body);
 
-    if (identity && !(await isRecallBotAccepted(identity))) {
+    if (identity && !(await verifyOrClaimRecallBot(identity))) {
       await markVendorWebhookEventProcessed({
         provider: "recall",
         idempotencyKey,

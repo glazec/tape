@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { PgDialect } from "drizzle-orm/pg-core";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { recordingTimelineRebaseQuery } from "@/lib/recording-timeline";
+import { recordingTimelineRebaseQuery } from "@/lib/recording-timeline-rebase";
 
 const dsn = process.env.TAPE_RECORDER_TEST_DATABASE;
 const run = promisify(execFile);

@@ -83,10 +83,10 @@ export async function deliverMeetingTasks(scope?: { meetingId: string; transcrip
   `);
   let deferred = 0;
   await Promise.all(rows.map(async (task) => {
-    const lease = sql`id = ${task.id}::uuid and attempts = ${task.attempts}`;
+    const currentAttemptCondition = sql`id = ${task.id}::uuid and attempts = ${task.attempts}`;
     try {
       await deliver(task);
-      await db.execute(sql`delete from app_private.meeting_outbox where ${lease}`);
+      await db.execute(sql`delete from app_private.meeting_outbox where ${currentAttemptCondition}`);
     } catch (error) {
       deferred++;
       console.error("Meeting delivery deferred", task.kind, task.id, task.attempts,
@@ -94,7 +94,7 @@ export async function deliverMeetingTasks(scope?: { meetingId: string; transcrip
       await db.execute(sql`
         update app_private.meeting_outbox
         set due_at = now() + interval '30 seconds' * (1 << least(attempts - 1, 6))
-        where ${lease}
+        where ${currentAttemptCondition}
       `);
     }
   }));

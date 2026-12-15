@@ -26,8 +26,8 @@ import type {
 } from "@/components/transcript-viewer";
 import type { SessionUser } from "@/lib/auth";
 import {
-  activeTranscriptJobIdsSubquery,
-  currentTranscriptJobIdsSubquery,
+  currentGenerationJobIdsSubquery,
+  completedCurrentGenerationJobIdsSubquery,
 } from "@/lib/current-transcript-job";
 import type { SpeakerLabelCounts, TranscriptJobStatus } from "@/lib/meeting-display-status";
 import {
@@ -196,7 +196,7 @@ export type MeetingDetailRelatedMeeting = {
   hasMoreTranscriptSegments: boolean;
 };
 
-export async function getWorkspaceMeetingTranscript(
+export async function ensureSessionWorkspaceAndReadMeetingTranscript(
   sessionUser: SessionUser,
   meetingId: string,
 ): Promise<MeetingTranscript | null> {
@@ -222,7 +222,7 @@ function listCurrentTranscriptRecordings(meetingId: string) {
           select 1
           from ${transcriptJobs} recording_job
           where recording_job.recording_id = ${recordings.id}
-            and recording_job.id in ${activeTranscriptJobIdsSubquery(
+            and recording_job.id in ${currentGenerationJobIdsSubquery(
               meetingId,
             )}
         )`,
@@ -233,7 +233,7 @@ function listCurrentTranscriptRecordings(meetingId: string) {
         select recording_job.created_at
         from ${transcriptJobs} recording_job
         where recording_job.recording_id = ${recordings.id}
-          and recording_job.id in ${activeTranscriptJobIdsSubquery(meetingId)}
+          and recording_job.id in ${currentGenerationJobIdsSubquery(meetingId)}
         order by recording_job.created_at, recording_job.id
         limit 1
       ))`,
@@ -241,7 +241,7 @@ function listCurrentTranscriptRecordings(meetingId: string) {
         select recording_job.created_at
         from ${transcriptJobs} recording_job
         where recording_job.recording_id = ${recordings.id}
-          and recording_job.id in ${activeTranscriptJobIdsSubquery(
+          and recording_job.id in ${currentGenerationJobIdsSubquery(
             meetingId,
           )}
         order by recording_job.created_at, recording_job.id
@@ -251,7 +251,7 @@ function listCurrentTranscriptRecordings(meetingId: string) {
         select recording_job.id
         from ${transcriptJobs} recording_job
         where recording_job.recording_id = ${recordings.id}
-          and recording_job.id in ${activeTranscriptJobIdsSubquery(
+          and recording_job.id in ${currentGenerationJobIdsSubquery(
             meetingId,
           )}
         order by recording_job.created_at, recording_job.id
@@ -304,7 +304,7 @@ export async function getMeetingTranscriptForWorkspace(
         ))::int
         from ${transcriptSegments}
         where ${transcriptSegments.meetingId} = ${meetings.id}
-          and ${transcriptSegments.jobId} in ${currentTranscriptJobIdsSubquery(meetings.id)}
+          and ${transcriptSegments.jobId} in ${completedCurrentGenerationJobIdsSubquery(meetings.id)}
       )`,
       speakerLabelCounts: speakerLabelCounts(sql`select ${meetings.id}`),
       aiFollowup: meetings.aiFollowup,
@@ -324,7 +324,7 @@ export async function getMeetingTranscriptForWorkspace(
       silentJobId: silentTranscriptJobId(meetings.id),
       transcriptQuotaExhausted: sql<boolean>`exists (
         select 1 from ${transcriptJobs}
-        where ${transcriptJobs.id} in ${activeTranscriptJobIdsSubquery(meetings.id)}
+        where ${transcriptJobs.id} in ${currentGenerationJobIdsSubquery(meetings.id)}
           and ${transcriptJobs.status} = 'failed'
           and ${transcriptJobs.provider} = 'elevenlabs'
           and ${transcriptJobs.errorMessage} ~* '(^|[^a-z0-9_])quota_exceeded([^a-z0-9_]|$)'
@@ -401,7 +401,7 @@ export async function getMeetingTranscriptForWorkspace(
           eq(transcriptSegments.meetingId, meeting.id),
           inArray(
             transcriptSegments.jobId,
-            currentTranscriptJobIdsSubquery(meeting.id),
+            completedCurrentGenerationJobIdsSubquery(meeting.id),
           ),
         ),
       )
@@ -436,7 +436,7 @@ export async function getMeetingTranscriptForWorkspace(
         timestampMs: sql<number | null>`${mediaAssets.timestampMs} + case when ${mediaAssets.source} = 'local_recorder' then coalesce((
           select recording_offset_ms from transcript_jobs visual_job
           where visual_job.recording_id = ${mediaAssets.recordingId}
-            and visual_job.id in ${activeTranscriptJobIdsSubquery(meeting.id)}
+            and visual_job.id in ${currentGenerationJobIdsSubquery(meeting.id)}
           order by visual_job.created_at desc limit 1
         ), 0) else 0 end`.as("timeline_timestamp_ms"),
       })
@@ -633,7 +633,7 @@ export async function getMeetingFollowupSourceForWorkspace(
           eq(transcriptSegments.meetingId, meeting.id),
           inArray(
             transcriptSegments.jobId,
-            currentTranscriptJobIdsSubquery(meeting.id),
+            completedCurrentGenerationJobIdsSubquery(meeting.id),
           ),
         ),
       )
@@ -753,7 +753,7 @@ export async function listMeetingDetailRelatedMeetingsForWorkspace(
             eq(transcriptSegments.meetingId, relatedMeetingId),
             inArray(
               transcriptSegments.jobId,
-              currentTranscriptJobIdsSubquery(relatedMeetingId),
+              completedCurrentGenerationJobIdsSubquery(relatedMeetingId),
             ),
           ),
         )

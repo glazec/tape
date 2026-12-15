@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const {
   assertCanCreateMeetings,
   deleteScheduledRecallBot,
-  getBotProfileForMeeting,
+  resolveBotProfileForMeeting,
   getOrCreateWorkspaceForSessionUser,
   returning,
   scheduleRecallBot,
@@ -14,7 +14,7 @@ const {
 } = vi.hoisted(() => ({
   assertCanCreateMeetings: vi.fn(),
   deleteScheduledRecallBot: vi.fn(),
-  getBotProfileForMeeting: vi.fn(),
+  resolveBotProfileForMeeting: vi.fn(),
   getOrCreateWorkspaceForSessionUser: vi.fn(),
   returning: vi.fn(),
   scheduleRecallBot: vi.fn(),
@@ -33,7 +33,7 @@ vi.mock("@/lib/workspace", () => ({
   assertCanCreateMeetings,
   getOrCreateWorkspaceForSessionUser,
 }));
-vi.mock("@/lib/meeting-bot-record-profile", () => ({ getBotProfileForMeeting }));
+vi.mock("@/lib/meeting-bot-record-profile", () => ({ resolveBotProfileForMeeting }));
 vi.mock("@/lib/meeting-bot-profile", () => ({
   getMeetingBotMetadata: () => ({}),
   getMeetingBotRecallCreateInput: (profile: { botName: string }) => ({
@@ -81,7 +81,7 @@ function mockDefaults() {
     userId: "55555555-5555-4555-8555-555555555555",
   });
   assertCanCreateMeetings.mockResolvedValue(undefined);
-  getBotProfileForMeeting.mockResolvedValue({ botName: "Deal Scribe" });
+  resolveBotProfileForMeeting.mockResolvedValue({ botName: "Deal Scribe" });
   deleteScheduledRecallBot.mockResolvedValue({});
   send.mockResolvedValue({ ids: ["event"] });
 }

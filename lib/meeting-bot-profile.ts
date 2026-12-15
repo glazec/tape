@@ -44,7 +44,7 @@ export class MeetingBotProfileInputError extends Error {
   }
 }
 
-export async function getMeetingBotProfile(
+export async function getTeamBotProfile(
   teamId: string,
   domain?: string,
 ): Promise<MeetingBotProfile> {
@@ -57,7 +57,7 @@ export async function getMeetingBotProfile(
     .where(and(eq(teamMeetingBotProfiles.teamId, teamId), eq(teamMeetingBotProfiles.domain, domain ?? "")))
     .limit(1);
 
-  if (!profile && domain) return getMeetingBotProfile(teamId);
+  if (!profile && domain) return getTeamBotProfile(teamId);
 
   return {
     botName: normalizeBotName(profile?.botName) ?? DEFAULT_MEETING_BOT_NAME,
@@ -75,14 +75,14 @@ export async function getCalendarMeetingBotProfile(input: {
   const attendeeDomains = new Set(input.attendeeEmails.map(normalizeEmailDomain));
   const preferred = team?.preferredBotDomain;
   // All calendar copies use the preferred organization's profile when it is invited.
-  if (preferred && attendeeDomains.has(preferred)) return getMeetingBotProfile(input.teamId, preferred);
+  if (preferred && attendeeDomains.has(preferred)) return getTeamBotProfile(input.teamId, preferred);
   const profiles = await db.select({ domain: teamMeetingBotProfiles.domain })
     .from(teamMeetingBotProfiles).where(and(
       eq(teamMeetingBotProfiles.teamId, input.teamId),
       inArray(teamMeetingBotProfiles.domain, [...attendeeDomains, ""]),
     )).limit(100);
   const domain = profiles.map((profile) => profile.domain).filter(Boolean).sort()[0] ?? input.accountDomain;
-  return getMeetingBotProfile(input.teamId, domain ?? undefined);
+  return getTeamBotProfile(input.teamId, domain ?? undefined);
 }
 
 export function getDefaultMeetingBotAvatarJpegBase64() {

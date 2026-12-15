@@ -20,7 +20,7 @@ import {
   getMeetingShareMatchKeys,
   hasReliableMeetingShareMatchKeys,
   meetingsShareReliableMatch,
-} from "@/lib/meeting-sharing";
+} from "@/lib/meeting-share-matching";
 import { getTeamConfiguration } from "@/lib/team-configuration";
 import { getMeetingManagerCondition } from "@/lib/meeting-write-policy";
 import { getOrCreateWorkspaceForSessionUser } from "@/lib/workspace";

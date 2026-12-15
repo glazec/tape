@@ -41,12 +41,15 @@ class AudioTest(unittest.IsolatedAsyncioTestCase):
             with patch.object(audio, "transcribe", AsyncMock(side_effect=[
                 RuntimeError("busy"), "one", "two"])) as call:
                 with self.assertRaises(RuntimeError):
-                    await audio.snapshot(path)
-                first, repeated = await asyncio.gather(audio.snapshot(path), audio.snapshot(path))
+                    await audio.transcribe_pending_audio_and_read_excerpts(path)
+                first, repeated = await asyncio.gather(
+                    audio.transcribe_pending_audio_and_read_excerpts(path),
+                    audio.transcribe_pending_audio_and_read_excerpts(path),
+                )
                 self.assertEqual(first, repeated)
                 self.assertEqual(first[0]["end_ms"], 400)
                 await send(.2, .4)
-                second = await audio.snapshot(path)
+                second = await audio.transcribe_pending_audio_and_read_excerpts(path)
                 self.assertEqual([part["text"] for part in second], ["one", "two"])
                 self.assertEqual(len(call.await_args.args[0]), 6400)
                 self.assertEqual(call.await_count, 3)

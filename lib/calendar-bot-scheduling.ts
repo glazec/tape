@@ -5,7 +5,7 @@ import { buildAppUrl } from "@/lib/meeting-links";
 import {
   getMeetingBotMetadata,
   getCalendarMeetingBotProfile,
-  getMeetingBotProfile,
+  getTeamBotProfile,
   getMeetingBotRecallCreateInput,
   getMeetingBotRecallUpdateInput,
 } from "@/lib/meeting-bot-profile";
@@ -119,7 +119,7 @@ export async function scheduleBotForCalendarEvent(input: {
 }) {
   await assertWorkspaceHasProviderCredit(input);
   const botProfile = input.organizationDomain != null
-    ? await getMeetingBotProfile(input.teamId, input.organizationDomain || undefined)
+    ? await getTeamBotProfile(input.teamId, input.organizationDomain || undefined)
     : await getCalendarMeetingBotProfile({ teamId: input.teamId, accountDomain: input.accountDomain, attendeeEmails: getCalendarAttendeeEmails(input.event) });
   const metadata = {
     ...getMeetingBotMetadata(botProfile),

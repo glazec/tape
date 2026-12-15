@@ -15,7 +15,7 @@ import { reconcileMeetingEmails, sendMeetingEmail } from "./meeting-email";
 import { generateMeetingFollowupOnTranscript, translateSharedFollowup } from "./meeting-followup";
 import { shareMeetingWithParticipantsOnTranscript } from "./meeting-participant-sharing";
 import { generatePersonProfileOnTranscript, generatePersonTimelineOnMeeting, queuePersonProfilesOnTranscript } from "./person-profile";
-import { currentTranscriptJobIdsSubquery } from "@/lib/current-transcript-job";
+import { completedCurrentGenerationJobIdsSubquery } from "@/lib/current-transcript-job";
 import { convertVideoObjectToAudio } from "@/lib/media-conversion";
 import { createReadUrl } from "@/lib/r2";
 import {
@@ -408,7 +408,7 @@ export const enrichTranscript = inngest.createFunction(
           and(
             eq(transcriptSegments.meetingId, data.meetingId),
             data.transcriptJobId
-              ? sql`${data.transcriptJobId} in ${currentTranscriptJobIdsSubquery(data.meetingId)}`
+              ? sql`${data.transcriptJobId} in ${completedCurrentGenerationJobIdsSubquery(data.meetingId)}`
               : event.ts
                 ? sql`not exists (
                     select 1 from transcript_jobs replacement
@@ -419,7 +419,7 @@ export const enrichTranscript = inngest.createFunction(
                 : undefined,
             inArray(
               transcriptSegments.jobId,
-              currentTranscriptJobIdsSubquery(data.meetingId),
+              completedCurrentGenerationJobIdsSubquery(data.meetingId),
             ),
           ),
         )
@@ -443,7 +443,7 @@ export const enrichTranscript = inngest.createFunction(
       return { action: "skipped", reason: "transcript_superseded" };
     }
     const { segments, transcriptJobId } = snapshot;
-    const generationCondition = sql`${transcriptJobId} in ${currentTranscriptJobIdsSubquery(data.meetingId)}`;
+    const generationCondition = sql`${transcriptJobId} in ${completedCurrentGenerationJobIdsSubquery(data.meetingId)}`;
     try {
       await assertMeetingHasProviderCredit(data.meetingId);
       let newTranslatedCount = 0;
@@ -463,7 +463,7 @@ export const enrichTranscript = inngest.createFunction(
                   generationCondition,
                   inArray(
                     transcriptSegments.jobId,
-                    currentTranscriptJobIdsSubquery(data.meetingId),
+                    completedCurrentGenerationJobIdsSubquery(data.meetingId),
                   ),
                 ),
               );
@@ -480,7 +480,7 @@ export const enrichTranscript = inngest.createFunction(
                 generationCondition,
                 inArray(
                   transcriptSegments.jobId,
-                  currentTranscriptJobIdsSubquery(data.meetingId),
+                  completedCurrentGenerationJobIdsSubquery(data.meetingId),
                 ),
               ),
             );
@@ -524,7 +524,7 @@ export const enrichTranscript = inngest.createFunction(
                     generationCondition,
                     inArray(
                       transcriptSegments.jobId,
-                      currentTranscriptJobIdsSubquery(data.meetingId),
+                      completedCurrentGenerationJobIdsSubquery(data.meetingId),
                     ),
                     inArray(
                       transcriptSegments.id,
@@ -593,7 +593,7 @@ export const enrichTranscript = inngest.createFunction(
                   generationCondition,
                   inArray(
                     transcriptSegments.jobId,
-                    currentTranscriptJobIdsSubquery(data.meetingId),
+                    completedCurrentGenerationJobIdsSubquery(data.meetingId),
                   ),
                 ),
               );
@@ -648,7 +648,7 @@ export const enrichTranscript = inngest.createFunction(
                   generationCondition,
                   inArray(
                     transcriptSegments.jobId,
-                    currentTranscriptJobIdsSubquery(data.meetingId),
+                    completedCurrentGenerationJobIdsSubquery(data.meetingId),
                   ),
                   inArray(
                     transcriptSegments.id,
@@ -713,7 +713,7 @@ export const enrichTranscript = inngest.createFunction(
               generationCondition,
               inArray(
                 transcriptSegments.jobId,
-                currentTranscriptJobIdsSubquery(data.meetingId),
+                completedCurrentGenerationJobIdsSubquery(data.meetingId),
               ),
             ),
           );

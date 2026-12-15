@@ -23,16 +23,16 @@ describe("meeting bot lineage", () => {
     const from = vi.fn().mockReturnValue({ where });
     select.mockReturnValue({ from });
     limit.mockResolvedValue([{ recallBotId: "canonical_bot" }]);
-    const { isRecallBotAccepted } = await import("@/lib/meeting-bot-lineage");
+    const { verifyOrClaimRecallBot } = await import("@/lib/meeting-bot-lineage");
 
     await expect(
-      isRecallBotAccepted({
+      verifyOrClaimRecallBot({
         botId: "canonical_bot",
         meetingId: "11111111-1111-4111-8111-111111111111",
       }),
     ).resolves.toBe(true);
     await expect(
-      isRecallBotAccepted({
+      verifyOrClaimRecallBot({
         botId: "displaced_bot",
         meetingId: "11111111-1111-4111-8111-111111111111",
       }),
@@ -45,13 +45,13 @@ describe("meeting bot lineage", () => {
     limit.mockResolvedValue([{ recallBotId: null }]);
     update.mockReturnValue({ set: () => ({ where: whereUpdate }) });
     whereUpdate.mockReturnValue({ returning }); returning.mockResolvedValue([{ id: "meeting" }]);
-    const { isRecallBotAccepted } = await import("@/lib/meeting-bot-lineage");
-    expect(await isRecallBotAccepted({ botId: "confirmed", meetingId: "meeting" })).toBe(true);
+    const { verifyOrClaimRecallBot } = await import("@/lib/meeting-bot-lineage");
+    expect(await verifyOrClaimRecallBot({ botId: "confirmed", meetingId: "meeting" })).toBe(true);
     const query = new PgDialect().sqlToQuery(whereUpdate.mock.calls[0][0]);
     expect(query.sql).toContain("kind='continuation'");
     expect(query.sql).toContain("dispatch_state='dispatching'");
     returning.mockResolvedValue([]);
-    expect(await isRecallBotAccepted({ botId: "unclaimed", meetingId: "meeting" })).toBe(false);
+    expect(await verifyOrClaimRecallBot({ botId: "unclaimed", meetingId: "meeting" })).toBe(false);
   });
 
   it.each(["same_bot", "other_bot"])("rechecks a concurrent callback claim by %s", async (winner) => {
@@ -61,9 +61,9 @@ describe("meeting bot lineage", () => {
     update.mockReturnValue({ set: () => ({ where: whereUpdate }) });
     whereUpdate.mockReturnValue({ returning });
     returning.mockResolvedValue([]);
-    const { isRecallBotAccepted } = await import("@/lib/meeting-bot-lineage");
+    const { verifyOrClaimRecallBot } = await import("@/lib/meeting-bot-lineage");
 
-    expect(await isRecallBotAccepted({ botId: "same_bot", meetingId: "meeting" }))
+    expect(await verifyOrClaimRecallBot({ botId: "same_bot", meetingId: "meeting" }))
       .toBe(winner === "same_bot");
   });
 

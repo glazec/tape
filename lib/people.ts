@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { db } from "@/db/client";
 import { applyConnectionEdits, connectionRelationshipLabels, type MeetingConnection } from "@/lib/meeting-connections";
 import { storedFollowupSchema } from "@/lib/meeting-followup-source";
-import { activeTranscriptJobIdsSubquery } from "@/lib/current-transcript-job";
+import { currentGenerationJobIdsSubquery } from "@/lib/current-transcript-job";
 import { meetingStatusFields } from "@/lib/meeting-status-fields";
 import { getMeetingDisplayStatus, needsMoreSpeakerLabels, type MeetingDisplayStatus, type SpeakerLabelCounts, type TranscriptJobStatus, type MeetingRecordStatus } from "@/lib/meeting-display-status";
 import { personNameKey } from "@/lib/person-names";
@@ -165,7 +165,7 @@ export async function getPersonPage(workspace: WorkspaceContext, personId: strin
       or exists (select 1 from media_assets a where a.meeting_id = source.id and a.type in ('audio', 'synthesized_audio'))
       or exists (select 1 from transcript_jobs j join recordings r on r.id = j.recording_id
         where j.meeting_id = source.id and r.meeting_id = source.id and r.external_id is not null
-        and j.id in ${activeTranscriptJobIdsSubquery(sql`source.id`)})
+        and j.id in ${currentGenerationJobIdsSubquery(sql`source.id`)})
       )
     ) as "hasRecording"
     from app_private.person_team_meetings(${personId}::uuid) t

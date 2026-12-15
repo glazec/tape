@@ -6,6 +6,16 @@ Prioritize the colleague's task over system details. Use plain language, sensibl
 
 Use Claude as a complementary layer for organization, matching, summaries, suggestions, and defaults. Generated intelligence supports the meeting record and must not obscure the transcript, media, access boundary, or failure state.
 
+## Naming and comments
+
+Name files for the responsibility a caller is looking for. Use one term per domain concept across the UI, services, workers, clients, and tests. Keep framework filenames and external contracts stable.
+
+Name functions for the action and its effect. Reserve `is`, `has`, and `can` for checks and `get`, `list`, and `read` for reads. If a call can claim a bot, register a device, or send mail, make that visible at the call site.
+
+Use names that distinguish states, counts, and units. Prefer `translatedSegmentCount` to `translated` and `startMs` to `start` when the unit matters. Share a rule when its meaning is identical. Keep membership in a transcript generation distinct from completion status.
+
+Use names and small functions to explain what the code does. Keep comments for reasons the code cannot express, such as business exceptions, concurrency guarantees, and platform constraints. Preserve tool directives. When renaming, check callers, tests, and current documentation together.
+
 ## Documentation Contract
 
 Keep `README.md`, `PRODUCT.md`, `DESIGN.md`, `docs/setup.md`, `docs/testing.md`, the MCP documentation, and recorder documentation aligned with verified code behavior.

@@ -46,7 +46,7 @@ import {
   listMeetingDetailRelatedMeetingsForWorkspace,
 } from "@/lib/meeting-queries";
 import { canEditMeetingRelations } from "@/lib/meeting-relations";
-import { moveRecordingTimestampToAppendedTimeline } from "@/lib/meeting-recording-timeline";
+import { moveRecordingTimestampToAppendedTimeline } from "@/lib/recording-part-offsets";
 import { getOrganizationBotSettings } from "@/lib/organization-workspaces";
 import { getTeamConfiguration } from "@/lib/team-configuration";
 import { getOrCreateWorkspaceForSessionUser } from "@/lib/workspace";

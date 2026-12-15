@@ -9,7 +9,7 @@ import {
   getMeetingBotMetadata,
   getMeetingBotRecallCreateInput,
 } from "@/lib/meeting-bot-profile";
-import { getBotProfileForMeeting } from "@/lib/meeting-bot-record-profile";
+import { resolveBotProfileForMeeting } from "@/lib/meeting-bot-record-profile";
 import { getMeetingManagerCondition } from "@/lib/meeting-write-policy";
 import { buildAppUrl } from "@/lib/meeting-links";
 import {
@@ -74,7 +74,7 @@ export async function joinScheduledMeetingBotNow(input: {
     throw new MeetingBotJoinUnavailableError();
   }
 
-  const botProfile = await getBotProfileForMeeting(meeting.id);
+  const botProfile = await resolveBotProfileForMeeting(meeting.id);
   const metadata = {
     ...getMeetingBotMetadata(botProfile),
     ...(meeting.calendarEventId

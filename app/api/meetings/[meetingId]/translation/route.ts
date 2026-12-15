@@ -5,7 +5,7 @@ import { db } from "@/db/client";
 import { meetings, transcriptSegments } from "@/db/schema";
 import { inngest } from "@/inngest/client";
 import { getCurrentUser } from "@/lib/auth";
-import { currentTranscriptJobIdsSubquery } from "@/lib/current-transcript-job";
+import { completedCurrentGenerationJobIdsSubquery } from "@/lib/current-transcript-job";
 import { getReadableMeetingsCondition } from "@/lib/meeting-access-policy";
 
 import { getUserLanguage } from "@/lib/user-language";
@@ -56,7 +56,7 @@ export async function POST(
         eq(transcriptSegments.meetingId, parsedMeetingId.data),
         inArray(
           transcriptSegments.jobId,
-          currentTranscriptJobIdsSubquery(parsedMeetingId.data),
+          completedCurrentGenerationJobIdsSubquery(parsedMeetingId.data),
         ),
       ),
     )

@@ -9,7 +9,7 @@ import { formatMeetingHeaderDateTime } from "@/components/meeting-header-metadat
 import { TranscriptViewer } from "@/components/transcript-viewer";
 import { getMeetingDisplayStatus, needsMoreSpeakerLabels } from "@/lib/meeting-display-status";
 import type { MeetingTranscript } from "@/lib/meeting-queries";
-import { moveRecordingTimestampToAppendedTimeline } from "@/lib/meeting-recording-timeline";
+import { moveRecordingTimestampToAppendedTimeline } from "@/lib/recording-part-offsets";
 import { getTranscriptViewerRenderKey } from "@/lib/meeting-transcript-render-key";
 import type { TranslationLanguage } from "@/lib/meeting-translation-language";
 

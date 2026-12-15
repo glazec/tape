@@ -7,7 +7,7 @@ import {
   MeetingCompositionError,
   isCompositionConflict,
 } from "@/lib/meeting-composition";
-import { getBotProfileForMeeting } from "@/lib/meeting-bot-record-profile";
+import { resolveBotProfileForMeeting } from "@/lib/meeting-bot-record-profile";
 import {
   getMeetingBotMetadata,
   getMeetingBotRecallCreateInput,
@@ -66,7 +66,7 @@ export async function continueMeetingRecording(
       "Continue recording is available for one hour after the recording ends.",
     );
   }
-  const profile = await getBotProfileForMeeting(latest.meetingId);
+  const profile = await resolveBotProfileForMeeting(latest.meetingId);
   const [previous] = await db
     .select({
       botDisplayName: meetings.botDisplayName,

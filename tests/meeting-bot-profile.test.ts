@@ -30,9 +30,9 @@ describe("meeting bot profile", () => {
       }),
     });
 
-    const { getMeetingBotProfile } = await import("@/lib/meeting-bot-profile");
+    const { getTeamBotProfile } = await import("@/lib/meeting-bot-profile");
 
-    await expect(getMeetingBotProfile("team_123")).resolves.toEqual({
+    await expect(getTeamBotProfile("team_123")).resolves.toEqual({
       botName: "Deal Scribe",
       avatarJpegBase64: "custom-avatar",
     });

@@ -3,7 +3,7 @@ import { and, eq, isNull, sql } from "drizzle-orm";
 import { db } from "@/db/client";
 import { meetings } from "@/db/schema";
 
-export async function isRecallBotAccepted(input: {
+export async function verifyOrClaimRecallBot(input: {
   botId: string;
   meetingId: string;
 }) {

@@ -578,7 +578,7 @@ describe("database migrations", () => {
     expect(sql.match(/inner join readable using \(meeting_id\)/g)).toHaveLength(
       5,
     );
-    // Current transcript job rules match activeTranscriptJobIdsSubquery.
+    // Keep SQL search consistent with completedCurrentGenerationJobIdsSubquery.
     expect(sql).toContain("job.mode = 'replace'");
     expect(sql).toContain("job.status = 'completed'");
     expect(sql).toContain("job.generation_id = replacement.generation_id");
@@ -625,7 +625,7 @@ describe("database migrations", () => {
     expect(sql.match(/inner join readable using \(meeting_id\)/g)).toHaveLength(
       2,
     );
-    // Current transcript job rules match activeTranscriptJobIdsSubquery.
+    // Keep segment counts consistent with completedCurrentGenerationJobIdsSubquery.
     expect(sql).toContain("job.mode = 'replace'");
     expect(sql).toContain("job.status = 'completed'");
     expect(sql).toContain("job.generation_id = replacement.generation_id");

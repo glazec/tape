@@ -40,7 +40,7 @@ export function MeetingNoteAnswer({
   transcriptError,
   requiresSignIn,
   onUnauthorized,
-  refreshTranscript,
+  refreshTranscriptMetadata,
   enabled,
   composing,
   onAnswer,
@@ -54,7 +54,7 @@ export function MeetingNoteAnswer({
   transcriptError: boolean;
   requiresSignIn: boolean;
   onUnauthorized: () => void;
-  refreshTranscript: () => void;
+  refreshTranscriptMetadata: () => void;
   enabled: boolean;
   composing: boolean;
   onAnswer: (id: string, question: string, answer: NoteAnswer) => boolean;
@@ -122,7 +122,7 @@ export function MeetingNoteAnswer({
           result.code === "TRANSCRIPT_PENDING" ||
           result.code === "TRANSCRIPT_CHANGED"
         ) {
-          refreshTranscript();
+          refreshTranscriptMetadata();
           throw new Error(
             result.code === "TRANSCRIPT_PENDING"
               ? "The transcript is not ready yet."
@@ -141,7 +141,7 @@ export function MeetingNoteAnswer({
         result.question !== question ||
         result.transcriptRevision !== transcript.transcriptRevision
       ) {
-        refreshTranscript();
+        refreshTranscriptMetadata();
         throw new Error(
           "The transcript changed. Try again with the latest version.",
         );
@@ -171,7 +171,7 @@ export function MeetingNoteAnswer({
     onAnswer,
     onUnauthorized,
     question,
-    refreshTranscript,
+    refreshTranscriptMetadata,
     transcript,
     url,
   ]);
@@ -407,7 +407,7 @@ export function MeetingNoteAnswer({
           {transcriptError ? (
             <button
               className="ml-2 min-h-11 underline underline-offset-4"
-              onClick={refreshTranscript}
+              onClick={refreshTranscriptMetadata}
             >
               Retry
             </button>

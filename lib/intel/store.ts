@@ -3,7 +3,7 @@ import { db } from "@/db/client";
 import { meetings, meetingNotes, meetingParts, transcriptSegments, intelSearches } from "@/db/schema";
 import { getComposedMeetingForFollowup } from "@/lib/meeting-composition";
 import { attachSpeakerIdentitiesForMeetings } from "@/lib/speaker-identity";
-import { currentTranscriptJobIdsSubquery } from "@/lib/current-transcript-job";
+import { completedCurrentGenerationJobIdsSubquery } from "@/lib/current-transcript-job";
 import { getPersonalReadableMeetingsCondition } from "@/lib/meeting-access-policy";
 import { listIntelPersonNotes, type IntelPersonNote } from "@/lib/person-notes";
 import type { WorkspaceContext } from "@/lib/workspace";
@@ -47,7 +47,7 @@ export async function loadIntelMeetings(workspace: WorkspaceContext, meetingId?:
       }).from(transcriptSegments).innerJoin(meetings, eq(meetings.id, transcriptSegments.meetingId))
         .where(and(eq(meetings.teamId, workspace.teamId),
           inArray(meetings.id, group.map(m => m.id)), getPersonalReadableMeetingsCondition(workspace),
-          inArray(transcriptSegments.jobId, currentTranscriptJobIdsSubquery(meetings.id)),
+          inArray(transcriptSegments.jobId, completedCurrentGenerationJobIdsSubquery(meetings.id)),
           cursor ? or(gt(transcriptSegments.startMs, cursor.startMs),
             and(eq(transcriptSegments.startMs, cursor.startMs), gt(transcriptSegments.id, cursor.id))) : undefined))
         .orderBy(asc(transcriptSegments.startMs), asc(transcriptSegments.id)).limit(pageSize);

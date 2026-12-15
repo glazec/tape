@@ -1,6 +1,6 @@
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
-import { recordingTimelineRebaseQuery } from "@/lib/recording-timeline";
+import { recordingTimelineRebaseQuery } from "@/lib/recording-timeline-rebase";
 import { databaseSql, db } from "@/db/client";
 import {
   localRecordingAttempts,
@@ -18,7 +18,7 @@ import {
 } from "@/lib/r2";
 import type { WorkspaceContext } from "@/lib/workspace";
 import {
-  getUploadableLocalRecorderAttempt,
+  requireUploadableAttemptOrFailLateStart,
   LocalRecorderUploadError,
   getRetryableLocalRecorderAttempt,
 } from "@/lib/local-recorder-attempts";
@@ -69,7 +69,7 @@ export async function prepareLocalRecorderRecordingUpload(input: {
   authorizeUpload?: () => Promise<void>;
 } = {}) {
   const now = new Date();
-  const attempt = await getUploadableLocalRecorderAttempt(input);
+  const attempt = await requireUploadableAttemptOrFailLateStart(input);
 
   if (await findExistingLocalRecording({
     clientRecordingId: input.clientRecordingId,
@@ -185,7 +185,7 @@ export async function completeLocalRecorderRecordingUpload(input: {
     };
   }
 
-  const attempt = await getUploadableLocalRecorderAttempt(input);
+  const attempt = await requireUploadableAttemptOrFailLateStart(input);
   const keys = buildLocalRecorderObjectKeys({
     assetIds: input.assets,
     meetingId: attempt.meetingId,
@@ -559,9 +559,9 @@ function buildLocalRecorderObjectKeys(input: {
 // Seal the destination before issuing any resumable upload URLs. Every request
 // rechecks the authenticated device and owner against the recording intent.
 export async function authorizeLocalRecorderMultipartUpload(
-  input: Parameters<typeof getUploadableLocalRecorderAttempt>[0],
+  input: Parameters<typeof requireUploadableAttemptOrFailLateStart>[0],
 ) {
-  const attempt = await getUploadableLocalRecorderAttempt(input);
+  const attempt = await requireUploadableAttemptOrFailLateStart(input);
   const [sealed] = await db.update(localRecordingAttempts)
     .set({ attemptState: "sealed", updatedAt: new Date() })
     .where(and(

@@ -1,7 +1,7 @@
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { db } from "@/db/client";
 import { transcriptSegments } from "@/db/schema";
-import { currentTranscriptJobIdsSubquery } from "@/lib/current-transcript-job";
+import { completedCurrentGenerationJobIdsSubquery } from "@/lib/current-transcript-job";
 import { attachSpeakerIdentities } from "@/lib/speaker-identity";
 import type { WorkspaceContext } from "@/lib/workspace";
 
@@ -26,7 +26,7 @@ export async function exportTranscriptSection(workspace: WorkspaceContext, meeti
         eq(transcriptSegments.meetingId, meetingId),
         inArray(
           transcriptSegments.jobId,
-          currentTranscriptJobIdsSubquery(meetingId),
+          completedCurrentGenerationJobIdsSubquery(meetingId),
         ),
       ),
     )

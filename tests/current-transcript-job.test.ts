@@ -2,16 +2,16 @@ import { PgDialect } from "drizzle-orm/pg-core";
 import { describe, expect, it } from "vitest";
 
 import {
-  activeTranscriptJobIdsSubquery,
-  currentTranscriptJobIdsSubquery,
+  currentGenerationJobIdsSubquery,
+  completedCurrentGenerationJobIdsSubquery,
 } from "@/lib/current-transcript-job";
 
 const dialect = new PgDialect();
 
-describe("currentTranscriptJobIdsSubquery", () => {
+describe("completedCurrentGenerationJobIdsSubquery", () => {
   it("selects completed jobs from the latest replacement generation", () => {
     const query = dialect.sqlToQuery(
-      currentTranscriptJobIdsSubquery("11111111-1111-4111-8111-111111111111"),
+      completedCurrentGenerationJobIdsSubquery("11111111-1111-4111-8111-111111111111"),
     );
 
     expect(query.sql).toContain("mode = 'replace'");
@@ -23,7 +23,7 @@ describe("currentTranscriptJobIdsSubquery", () => {
 
   it("includes pending and failed jobs in the active generation", () => {
     const query = dialect.sqlToQuery(
-      activeTranscriptJobIdsSubquery("11111111-1111-4111-8111-111111111111"),
+      currentGenerationJobIdsSubquery("11111111-1111-4111-8111-111111111111"),
     );
 
     expect(query.sql).toContain("mode = 'replace'");

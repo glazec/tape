@@ -16,7 +16,7 @@ import {
 import type { WorkspaceContext } from "@/lib/workspace";
 import { getExternalParticipantKeys } from "@/lib/meeting-intelligence";
 import { EMPTY_MEETING_RELATION_OVERRIDES } from "@/lib/meeting-relation-graph";
-import { getCalendarSeriesKey } from "@/lib/meeting-sharing";
+import { getCalendarSeriesKey } from "@/lib/meeting-share-matching";
 import {
   getMeetingAccessScope,
   getPersonalReadableMeetingsCondition,

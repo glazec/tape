@@ -19,7 +19,7 @@ import {
   getMeetingBotRecallCreateInput,
   getMeetingBotRecallUpdateInput,
 } from "@/lib/meeting-bot-profile";
-import { getBotProfileForMeeting } from "@/lib/meeting-bot-record-profile";
+import { resolveBotProfileForMeeting } from "@/lib/meeting-bot-record-profile";
 import { retireScheduledRecallBot } from "@/lib/meeting-bot-retirement";
 import {
   deleteRecallCalendarEventBot,
@@ -721,7 +721,7 @@ export async function syncManualLinkCalendarMeeting(input: {
   ) {
     // Too close to move the scheduled join, and the old join time is now too
     // late: send a bot that joins immediately and retire the old one.
-    const botProfile = await getBotProfileForMeeting(meeting.id);
+    const botProfile = await resolveBotProfileForMeeting(meeting.id);
     const response = (await scheduleRecallBot({
       meetingUrl: meeting.meetingUrl,
       ...getMeetingBotRecallCreateInput(botProfile),
@@ -760,7 +760,7 @@ export async function syncManualLinkCalendarMeeting(input: {
     meeting.recallBotId &&
     leadMs > MANUAL_LINK_RESCHEDULE_MIN_LEAD_MS
   ) {
-    const botProfile = await getBotProfileForMeeting(meeting.id);
+    const botProfile = await resolveBotProfileForMeeting(meeting.id);
     await updateScheduledRecallBot({
       botId: meeting.recallBotId,
       meetingUrl: meeting.meetingUrl,

@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db/client";
 import { withDatabaseWorkspace } from "@/db/rls-context";
-import { currentTranscriptJobIdsSubquery } from "@/lib/current-transcript-job";
+import { completedCurrentGenerationJobIdsSubquery } from "@/lib/current-transcript-job";
 import { getCurrentUser } from "@/lib/auth";
 import { getPersonIdentity, getPersonWorkspace } from "@/lib/people";
 import { exportTranscriptSection, sanitizeFilename } from "@/lib/transcript-export";
@@ -41,7 +41,7 @@ export async function GET(_request: Request, context: { params: Promise<{ person
     from sources s join meetings m on m.id = s.id left join calendar_events c on c.id = m.calendar_event_id
     where m.team_id = ${workspace.teamId} and app_private.can_read_meeting(m.id)
       and exists (select 1 from transcript_segments s where s.meeting_id = m.id
-        and s.job_id in ${currentTranscriptJobIdsSubquery(sql`m.id`)})
+        and s.job_id in ${completedCurrentGenerationJobIdsSubquery(sql`m.id`)})
     order by at, m.id`);
   const meetings = result.rows as Array<{ id: string; title: string; at: string | Date }>;
   let index = 0;

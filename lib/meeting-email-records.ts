@@ -4,7 +4,7 @@ import { alias } from "drizzle-orm/pg-core";
 import { db } from "@/db/client";
 import { meetings, transcriptJobs, transcriptSegments, users } from "@/db/schema";
 import { attachSpeakerIdentities } from "@/lib/speaker-identity";
-import { activeTranscriptJobIdsSubquery } from "@/lib/current-transcript-job";
+import { currentGenerationJobIdsSubquery } from "@/lib/current-transcript-job";
 import type { MeetingEmail, MeetingEmailSegment } from "@/lib/meeting-email";
 import { listEligibleMeetingParticipantEmails } from "@/lib/meeting-participant-access";
 
@@ -48,7 +48,7 @@ export async function loadMeetingEmailSnapshot(input: {
     sentAt: transcriptJobs.completionEmailSentAt,
   }).from(transcriptJobs).where(and(
     eq(transcriptJobs.meetingId, input.meetingId),
-    inArray(transcriptJobs.id, activeTranscriptJobIdsSubquery(input.meetingId)),
+    inArray(transcriptJobs.id, currentGenerationJobIdsSubquery(input.meetingId)),
   )).orderBy(asc(transcriptJobs.createdAt), asc(transcriptJobs.id));
   const anchor = jobs[0];
   if (!anchor || (input.transcriptJobId && !jobs.some((job) => job.id === input.transcriptJobId)) ||
@@ -96,7 +96,7 @@ function unchangedRecording(snapshot: MeetingEmailSnapshot) {
     isNull(transcriptJobs.completionEmailSentAt),
     sql`(select jsonb_agg(part.id order by part.created_at, part.id)
         from transcript_jobs part
-        where part.id in ${activeTranscriptJobIdsSubquery(snapshot.meetingId)}
+        where part.id in ${currentGenerationJobIdsSubquery(snapshot.meetingId)}
         having bool_and(part.status = 'completed')
       ) = ${JSON.stringify(snapshot.jobIds)}::jsonb`,
   );
@@ -169,10 +169,10 @@ export async function listPendingMeetingEmails() {
       sql`${emailJobs.completionEmailReadyAt} <= now()`,
       isNull(emailJobs.completionEmailSentAt),
       sql`(${emailJobs.completionEmailPreparedAt} is null or ${emailJobs.completionEmailPreparedAt} > now() - interval '23 hours')`,
-      inArray(emailJobs.id, activeTranscriptJobIdsSubquery(emailJobs.meetingId)),
+      inArray(emailJobs.id, currentGenerationJobIdsSubquery(emailJobs.meetingId)),
       sql`not exists (
         select 1 from transcript_jobs pending_part
-        where pending_part.id in ${activeTranscriptJobIdsSubquery(emailJobs.meetingId)}
+        where pending_part.id in ${currentGenerationJobIdsSubquery(emailJobs.meetingId)}
           and pending_part.status <> 'completed'
       )`,
     )).orderBy(asc(emailJobs.completionEmailReadyAt)).limit(50);

@@ -200,7 +200,7 @@ export function MeetingNotes({
     blocksRef.current = blocks;
   }, [blocks]);
 
-  const refreshTranscript = useCallback(async () => {
+  const refreshTranscriptMetadata = useCallback(async () => {
     if (requiresSignIn) return;
     metadataRequest.current?.abort();
     const controller = new AbortController();
@@ -237,11 +237,10 @@ export function MeetingNotes({
 
   useEffect(() => {
     if (!hasQuestions || !loaded || requiresSignIn) return;
-    // Refresh external transcript metadata after the note has loaded.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    void refreshTranscript();
+    void refreshTranscriptMetadata();
     const check = () => {
-      if (document.visibilityState === "visible") void refreshTranscript();
+      if (document.visibilityState === "visible") void refreshTranscriptMetadata();
     };
     const timer = setInterval(check, 30_000);
     document.addEventListener("visibilitychange", check);
@@ -250,7 +249,7 @@ export function MeetingNotes({
       document.removeEventListener("visibilitychange", check);
       metadataRequest.current?.abort();
     };
-  }, [hasQuestions, loaded, refreshTranscript, requiresSignIn]);
+  }, [hasQuestions, loaded, refreshTranscriptMetadata, requiresSignIn]);
 
   const resizeEditors = useCallback(() => {
     editors.current.forEach((editor) => {
@@ -1015,7 +1014,7 @@ export function MeetingNotes({
                 transcriptError={transcriptError}
                 requiresSignIn={requiresSignIn}
                 onUnauthorized={requireSignIn}
-                refreshTranscript={refreshTranscript}
+                refreshTranscriptMetadata={refreshTranscriptMetadata}
                 enabled={canEnhance}
                 composing={composing === block.id}
                 onAnswer={onAnswer}

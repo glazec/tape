@@ -4,7 +4,7 @@ import { db } from "@/db/client";
 import { meetings } from "@/db/schema";
 import { inngest } from "@/inngest/client";
 import { fetchAndPersistRecallParticipantTimeline } from "@/lib/meeting-participant-timeline";
-import { isRecallBotAccepted } from "@/lib/meeting-bot-lineage";
+import { verifyOrClaimRecallBot } from "@/lib/meeting-bot-lineage";
 import { getRecallRecordingReadiness } from "@/lib/recall-recording-readiness";
 import { isRecallDesktopSdkFallbackIntent, resolveLocalRecorderSdkMeeting, markLocalRecorderSdkIntentTerminal } from "@/lib/local-recorder-records";
 import { createRecallRecordingTranscription } from "@/lib/transcription-records";
@@ -109,7 +109,7 @@ export async function applyRecallMeetingEvent(event: RecallWebhookEvent) {
 
   if (
     update.recallBotId &&
-    !(await isRecallBotAccepted({
+    !(await verifyOrClaimRecallBot({
       botId: update.recallBotId,
       meetingId: update.meetingId,
     }))

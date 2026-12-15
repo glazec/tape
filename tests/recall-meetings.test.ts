@@ -9,7 +9,7 @@ import {
 const {
   createRecallRecordingTranscription,
   fetchAndPersistRecallParticipantTimeline,
-  isRecallBotAccepted,
+  verifyOrClaimRecallBot,
   isRecallDesktopSdkFallbackIntent,
   resolveLocalRecorderSdkMeeting,
   markLocalRecorderSdkIntentTerminal,
@@ -26,7 +26,7 @@ const {
 } = vi.hoisted(() => ({
   createRecallRecordingTranscription: vi.fn(),
   fetchAndPersistRecallParticipantTimeline: vi.fn(),
-  isRecallBotAccepted: vi.fn(),
+  verifyOrClaimRecallBot: vi.fn(),
   isRecallDesktopSdkFallbackIntent: vi.fn(),
   resolveLocalRecorderSdkMeeting: vi.fn(),
   markLocalRecorderSdkIntentTerminal: vi.fn(),
@@ -70,7 +70,7 @@ vi.mock("@/lib/local-recorder-records", () => ({
 }));
 
 vi.mock("@/lib/meeting-bot-lineage", () => ({
-  isRecallBotAccepted,
+  verifyOrClaimRecallBot,
 }));
 
 vi.mock("@/lib/recall-media-duration", () => ({
@@ -90,8 +90,8 @@ vi.mock("@/lib/vendors/recall", async (importOriginal) => {
 afterEach(() => {
   createRecallRecordingTranscription.mockReset();
   fetchAndPersistRecallParticipantTimeline.mockReset();
-  isRecallBotAccepted.mockReset();
-  isRecallBotAccepted.mockResolvedValue(true);
+  verifyOrClaimRecallBot.mockReset();
+  verifyOrClaimRecallBot.mockResolvedValue(true);
   isRecallDesktopSdkFallbackIntent.mockReset();
   resolveLocalRecorderSdkMeeting.mockReset();
   markLocalRecorderSdkIntentTerminal.mockReset();
@@ -352,7 +352,7 @@ describe("applyRecallMeetingEvent", () => {
   });
 
   it("rejects a completed recording from a displaced bot", async () => {
-    isRecallBotAccepted.mockResolvedValue(false);
+    verifyOrClaimRecallBot.mockResolvedValue(false);
 
     await expect(
       applyRecallMeetingEvent({

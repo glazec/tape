@@ -17,7 +17,8 @@ vi.mock("@/lib/provider-usage", () => ({ recordRecallRecordingUsage: vi.fn() }))
 vi.mock("@/lib/vendors/recall", () => ({ createRecallDesktopSdkUpload: vi.fn(), getRecallApiBaseUrl: vi.fn(), retrieveRecallBot: vi.fn() }));
 import { finalizeMeetingTranscriptGeneration } from "@/lib/transcript-job-failure";
 import { createRecallRecordingTranscription } from "@/lib/transcription-records";
-import { authorizeLocalRecorderNotification, getLocalRecorderMonitoringStatus, getLocalRecorderMonitoringWindowCondition, claimLocalRecorderIntent, completeLocalRecorderRecordingUpload, resolveLocalRecorderSdkMeeting, markLocalRecorderSdkIntentTerminal } from "@/lib/local-recorder-records";
+import { pendingOrCompletedTranscriptJobExists } from "@/lib/local-recorder-monitoring";
+import { authorizeLocalRecorderNotification, pollLocalRecorderAndPrepareFallbacks, getLocalRecorderMonitoringWindowCondition, claimLocalRecorderIntent, completeLocalRecorderRecordingUpload, resolveLocalRecorderSdkMeeting, markLocalRecorderSdkIntentTerminal } from "@/lib/local-recorder-records";
 import { finishLocalRecorderRecordingTarget, getLocalRecorderRecordingTargetStatus, listLocalRecorderRecordingMeetings, setLocalRecorderRecordingTarget } from "@/lib/local-recorder-targets";
 
 const dsn = process.env.TAPE_RECORDER_TEST_DATABASE;
@@ -128,6 +129,19 @@ describe.skipIf(!dsn)("recording target PostgreSQL transactions", () => {
   });
   afterAll(async () => { await sql(`drop schema ${schema} cascade`); });
 
+  it("checks pending and completed jobs across all generations of the same meeting", async () => {
+    const query = new PgDialect().sqlToQuery(pendingOrCompletedTranscriptJobExists());
+    const matches = () => sql(`select id from meetings where ${query.sql} order by id`);
+    expect(await matches()).toEqual([]);
+    await sql(`insert into transcript_jobs (meeting_id, generation_id, status, created_at) values
+      ('${first}', gen_random_uuid(), 'completed', now() - interval '1 hour'),
+      ('${first}', gen_random_uuid(), 'failed', now()),
+      ('${second}', gen_random_uuid(), 'failed', now())`);
+    expect(await matches()).toEqual([first]);
+    await sql(`update transcript_jobs set status = case when meeting_id = '${first}' then 'running' else 'queued' end`);
+    expect(await matches()).toEqual([first, second]);
+  });
+
   it.each(["member", "admin", "owner"])("keeps unrelated colleagues out of automatic suggestions and alerts for a %s", async (role) => {
     await sql(`update team_memberships set role = '${role}';
       update meetings set status = 'scheduled', meeting_url = 'https://meet.google.com/abc-defg-hij',
@@ -209,7 +223,7 @@ describe.skipIf(!dsn)("recording target PostgreSQL transactions", () => {
       };
       return chain;
     });
-    await getLocalRecorderMonitoringStatus(input);
+    await pollLocalRecorderAndPrepareFallbacks(input);
     expect(predicates).toHaveLength(2);
     return predicates;
   }
@@ -435,7 +449,7 @@ describe.skipIf(!dsn)("recording target PostgreSQL transactions", () => {
       return chain;
     };
     db.select.mockReturnValueOnce(rows([{
-      id, meetingId: first, attemptState: "started", activeTranscriptJob: false,
+      id, meetingId: first, attemptState: "started", hasPendingOrCompletedTranscriptJob: false,
       expiresAt: new Date(input.now.getTime() + 60_000), startedAt: new Date(input.now.getTime() - 5 * 60_000), endedAt: null,
       meetingUrl: "https://meet.google.com/abc-defg-hij", recallAudioAsset: false, recallRecordingId: null, status: "scheduled", title: "First",
     }])).mockReturnValueOnce(rows([]));

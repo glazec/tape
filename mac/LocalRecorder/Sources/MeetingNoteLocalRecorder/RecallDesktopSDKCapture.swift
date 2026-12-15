@@ -44,13 +44,13 @@ final class RecallDesktopSDKRecordingController {
     var onUnexpectedTermination: ((String) -> Void)?
     var onCaptureFailure: ((String) -> Void)?
     func didCaptureStart(_ id: String) -> Bool { sessions[id]?.started ?? false }
-    var activeCaptureEnded: Bool { activeID.flatMap { sessions[$0]?.stopped } ?? false }
+    var activeCaptureEnded: Bool { activeID.flatMap { sessions[$0]?.captureStopped } ?? false }
     var activeRawMedia: Bool { activeID.flatMap { sessions[$0]?.rawMedia } ?? false }
     var audioInterrupted: Bool { activeID.flatMap { sessions[$0]?.audioInterrupted } ?? false }
 
     func resumeAudio() {
         guard let activeID, let session = sessions[activeID], session.started, session.audioInterrupted,
-              !session.stopRequested, !session.stopped else { return }
+              !session.stopRequested, !session.captureStopped else { return }
         try? send("resume_audio", to: session)
     }
 
@@ -140,18 +140,18 @@ final class RecallDesktopSDKRecordingController {
             if process.isRunning {
                 try? send("stop", to: session)
                 let deadline = Date().addingTimeInterval(15)
-                while !session.stopped && process.isRunning && Date() < deadline {
+                while !session.captureStopped && process.isRunning && Date() < deadline {
                     try await Task.sleep(for: .milliseconds(50))
                 }
             }
             await endUnstartedSession(session)
-            guard session.stopped || !process.isRunning else {
+            guard session.captureStopped || !process.isRunning else {
                 // Keep ownership and the stdout reader. Never overlap a native
                 // fallback with an SDK start whose cancellation is unconfirmed.
                 throw RecallDesktopSDKRecordingError.captureStateUnknown
             }
             activeID = nil
-            session.stopped = true
+            session.captureStopped = true
             throw error
         }
     }
@@ -164,20 +164,20 @@ final class RecallDesktopSDKRecordingController {
         session.stopRequested = true
         session.lifecycle?.explicitStopRequested = true
         var stopWriteError: Error?
-        if !session.stopped && session.process.isRunning {
+        if !session.captureStopped && session.process.isRunning {
             do { try send("stop", to: session) }
             catch { stopWriteError = error }
         }
         let deadline = Date().addingTimeInterval(15)
-        while !session.stopped && session.process.isRunning && Date() < deadline {
+        while !session.captureStopped && session.process.isRunning && Date() < deadline {
             try await Task.sleep(for: .milliseconds(50))
         }
         await endUnstartedSession(session)
-        guard session.stopped || !session.process.isRunning else {
+        guard session.captureStopped || !session.process.isRunning else {
             throw RecallDesktopSDKRecordingError.startFailed(stopWriteError?.localizedDescription ?? session.error ?? "Capture has not confirmed it stopped. Try Stop again.")
         }
         // Process exit proves capture ended, but says nothing about upload delivery.
-        session.stopped = true
+        session.captureStopped = true
         activeID = nil
         return RecallDesktopSDKRecordingResult(clientRecordingId: id, sdkUploadId: session.uploadID, windowId: session.windowID ?? "unstarted", startedAt: session.startedAt, stoppedAt: Date(), didCaptureStart: session.started)
     }
@@ -190,7 +190,7 @@ final class RecallDesktopSDKRecordingController {
             try Data("shutdown".utf8).write(to: controlURL, options: .atomic)
             return
         }
-        guard session.stopped else { throw RecallDesktopSDKRecordingError.startFailed("Capture is still active") }
+        guard session.captureStopped else { throw RecallDesktopSDKRecordingError.startFailed("Capture is still active") }
         if session.process.isRunning {
             try send("shutdown", to: session)
             let deadline = Date().addingTimeInterval(15)
@@ -207,7 +207,7 @@ final class RecallDesktopSDKRecordingController {
     /// cannot confirm stop (its SDK helper died or hung), end it so Stop cannot
     /// strand the recorder in a recording that never existed.
     private func endUnstartedSession(_ session: RecallDesktopSDKRecordingSession) async {
-        guard !session.started, !session.stopped, session.process.isRunning else { return }
+        guard !session.started, !session.captureStopped, session.process.isRunning else { return }
         // The sidecar answers SIGTERM by waiting on the same stuck stop; only SIGKILL ends it.
         kill(session.process.processIdentifier, SIGKILL)
         let deadline = Date().addingTimeInterval(2)
@@ -237,7 +237,7 @@ final class RecallDesktopSDKRecordingController {
             }
         case "audio_status":
             guard activeID == id, let capturing = message.capturing, let windowID = message.windowId,
-                  session.windowID == windowID, !session.stopRequested, !session.stopped else { return }
+                  session.windowID == windowID, !session.stopRequested, !session.captureStopped else { return }
             session.audioInterrupted = !capturing
         case "prepared":
             session.windowID = message.windowId
@@ -245,7 +245,7 @@ final class RecallDesktopSDKRecordingController {
                 session.lifecycle = RecorderSDKLifecycle(windowID: windowID)
                 session.lifecycle?.explicitStopRequested = session.stopRequested
             }
-        case "cancelled", "stopped": session.stopped = true
+        case "cancelled", "stopped": session.captureStopped = true
         case "error":
             session.error = message.message
             if activeID == id, session.started, session.lifecycle?.explicitStopRequested == false {
@@ -254,7 +254,7 @@ final class RecallDesktopSDKRecordingController {
         case "sdk_event":
             guard let event = message.event else { return }
             if let decision = session.lifecycle?.observe(event: event, windowID: message.payload?.window?.id) {
-                if decision == .recordingEnded { session.stopped = true }
+                if decision == .recordingEnded { session.captureStopped = true }
                 if activeID == id { onLifecycleEvent?(id, decision) }
             }
         default: break
@@ -263,9 +263,9 @@ final class RecallDesktopSDKRecordingController {
 
     private func terminated(id: String, status: Int32) {
         guard let session = sessions[id] else { return }
-        let unexpected = !session.stopped && session.started && !session.stopRequested
+        let unexpected = !session.captureStopped && session.started && !session.stopRequested
         session.error = session.error ?? "Recording process exited (\(status))"
-        session.stopped = true
+        session.captureStopped = true
         // Retain ownership and started evidence until Stop consumes it or the
         // model handles the unexpected exit. A late termination callback must
         // neither strand Stop nor turn a captured segment into a failed start.
@@ -360,7 +360,7 @@ private final class RecallDesktopSDKRecordingSession {
     let startedAt = Date()
     var windowID: String?
     var lifecycle: RecorderSDKLifecycle?
-    var stopped = false
+    var captureStopped = false
     var started = false
     var audioInterrupted = false
     var rawMedia = false

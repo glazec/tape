@@ -11,9 +11,9 @@ vi.mock("@/lib/request-rate-limit", async (importOriginal) => ({
 
 const createLocalRecorderDeviceSession = vi.fn();
 const getLocalRecorderDeviceRequestContext = vi.fn();
-const listMissedLocalRecorderMeetings = vi.fn();
+const registerDeviceAndCreateFallbackIntents = vi.fn();
 const createManualLocalRecorderIntent = vi.fn();
-const getLocalRecorderMonitoringStatus = vi.fn();
+const pollLocalRecorderAndPrepareFallbacks = vi.fn();
 const getLocalRecorderAccount = vi.fn();
 const claimLocalRecorderIntent = vi.fn();
 const authorizeLocalRecorderNotification = vi.fn();
@@ -43,9 +43,9 @@ vi.mock("@/lib/local-recorder-records", () => ({
   createRecallDesktopSdkUploadForLocalRecorder,
   createManualLocalRecorderIntent,
   failLocalRecorderIntent,
-  getLocalRecorderMonitoringStatus,
+  pollLocalRecorderAndPrepareFallbacks,
   getLocalRecorderAccount,
-  listMissedLocalRecorderMeetings,
+  registerDeviceAndCreateFallbackIntents,
   markRecallDesktopSdkFallback,
   markLocalRecorderNotificationDelivered,
   LocalRecorderUploadError,
@@ -77,9 +77,9 @@ describe("local recorder API routes", () => {
     vi.unstubAllEnvs();
     createLocalRecorderDeviceSession.mockReset();
     getLocalRecorderDeviceRequestContext.mockReset();
-    listMissedLocalRecorderMeetings.mockReset();
+    registerDeviceAndCreateFallbackIntents.mockReset();
     createManualLocalRecorderIntent.mockReset();
-    getLocalRecorderMonitoringStatus.mockReset();
+    pollLocalRecorderAndPrepareFallbacks.mockReset();
     getLocalRecorderAccount.mockReset();
     claimLocalRecorderIntent.mockReset();
     authorizeLocalRecorderNotification.mockReset();
@@ -154,7 +154,7 @@ describe("local recorder API routes", () => {
 
   it("returns eligible missed meetings for a signed in Mac device", async () => {
     mockSignedInDevice();
-    listMissedLocalRecorderMeetings.mockResolvedValue([
+    registerDeviceAndCreateFallbackIntents.mockResolvedValue([
       {
         displayTimeWindow: {
           endsAt: "2026-06-30T13:00:00.000Z",
@@ -189,7 +189,7 @@ describe("local recorder API routes", () => {
         },
       ],
     });
-    expect(listMissedLocalRecorderMeetings).toHaveBeenCalledWith({
+    expect(registerDeviceAndCreateFallbackIntents).toHaveBeenCalledWith({
       appVersion: "0.2.0+abc123",
       deviceId: "mac_123",
       now: expect.any(Date),
@@ -217,7 +217,7 @@ describe("local recorder API routes", () => {
   it("returns monitoring status for a signed in Mac device", async () => {
     mockSignedInDevice();
     getLocalRecorderAccount.mockResolvedValue({ email: "alex@example.com", workspaceName: "Paired workspace" });
-    getLocalRecorderMonitoringStatus.mockResolvedValue({
+    pollLocalRecorderAndPrepareFallbacks.mockResolvedValue({
       missedMeetings: [],
       nextMeeting: {
         botStatus: "planned",
@@ -252,7 +252,7 @@ describe("local recorder API routes", () => {
       },
     });
     expect(getLocalRecorderAccount).toHaveBeenCalledWith({ teamId: "team_123", userId: "user_123" });
-    expect(getLocalRecorderMonitoringStatus).toHaveBeenCalledWith({
+    expect(pollLocalRecorderAndPrepareFallbacks).toHaveBeenCalledWith({
       appVersion: "0.2.0+abc123",
       deviceId: "mac_123",
       now: expect.any(Date),

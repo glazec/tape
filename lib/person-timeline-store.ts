@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { db } from "@/db/client";
 import { withDatabaseWorkspace } from "@/db/rls-context";
-import { currentTranscriptJobIdsSubquery } from "@/lib/current-transcript-job";
+import { completedCurrentGenerationJobIdsSubquery } from "@/lib/current-transcript-job";
 import { getMeetingOwnerWorkspace } from "@/lib/meeting-followup-generation";
 import {
   currentTimelineObservations, extractPersonTimeline, projectPersonTimeline, storedObservationsSchema,
@@ -13,7 +13,7 @@ import type { WorkspaceContext } from "@/lib/workspace";
 const REFRESH_LIMIT = 4;
 const INPUT_CHARS = 28_000;
 
-const jobs = currentTranscriptJobIdsSubquery(sql`m.id`);
+const jobs = completedCurrentGenerationJobIdsSubquery(sql`m.id`);
 const meetingDate = sql`coalesce(m.started_at, (select starts_at from calendar_events where id = m.calendar_event_id), m.created_at)`;
 const allowPersonal = sql`greatest(
   (select count(*) from meeting_attendees a where a.meeting_id = m.id),

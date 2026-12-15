@@ -11,7 +11,7 @@ const {
   getWorkspace,
   getWorkspaceAccessSummary,
   getDefaultMeetingBotAvatarJpegBase64,
-  getMeetingBotProfile,
+  getTeamBotProfile,
   getTeamConfiguration,
   listTeamVocabularyTerms,
   listWorkspaceMembers,
@@ -23,7 +23,7 @@ const {
   getWorkspace: vi.fn(),
   getWorkspaceAccessSummary: vi.fn(),
   getDefaultMeetingBotAvatarJpegBase64: vi.fn(),
-  getMeetingBotProfile: vi.fn(),
+  getTeamBotProfile: vi.fn(),
   getTeamConfiguration: vi.fn(),
   listTeamVocabularyTerms: vi.fn(),
   listWorkspaceMembers: vi.fn(),
@@ -60,7 +60,7 @@ vi.mock("@/lib/team-vocabulary", () => ({
 
 vi.mock("@/lib/meeting-bot-profile", () => ({
   getDefaultMeetingBotAvatarJpegBase64,
-  getMeetingBotProfile,
+  getTeamBotProfile,
 }));
 
 vi.mock("@/lib/team-configuration", () => ({ getTeamConfiguration }));
@@ -86,7 +86,7 @@ describe("TeamSettingsPage", () => {
     getProviderBillingOverview.mockReset();
     getWorkspaceAccessSummary.mockReset();
     getDefaultMeetingBotAvatarJpegBase64.mockReset();
-    getMeetingBotProfile.mockReset();
+    getTeamBotProfile.mockReset();
     getTeamConfiguration.mockReset();
     listTeamVocabularyTerms.mockReset();
     listWorkspaceMembers.mockReset();
@@ -180,7 +180,7 @@ describe("TeamSettingsPage", () => {
         role: "member",
       })),
     ]);
-    getMeetingBotProfile.mockResolvedValue({
+    getTeamBotProfile.mockResolvedValue({
       botName: "Deal Scribe",
       avatarJpegBase64: "custom-avatar",
     });
@@ -273,7 +273,7 @@ describe("TeamSettingsPage", () => {
     canManageTeamSettings.mockResolvedValue(true);
     listTeamVocabularyTerms.mockResolvedValue([]);
     listWorkspaceMembers.mockResolvedValue([]);
-    getMeetingBotProfile.mockResolvedValue({
+    getTeamBotProfile.mockResolvedValue({
       botName: "IOSG Old Friends",
       avatarJpegBase64: null,
     });
@@ -311,7 +311,7 @@ describe("TeamSettingsPage", () => {
     listWorkspaceMembers.mockResolvedValue([]);
     getTeamConfiguration.mockResolvedValue({ name: "Company", shareAudience: null, translationLanguage: "en" });
     getProviderBillingOverview.mockResolvedValue({ creditLimitUsdMicros: null, organizationMonthUsdMicros: 0, personalMonthUsdMicros: 0 });
-    getMeetingBotProfile.mockImplementation(async (_team, domain) => ({ botName: domain === "iosf.vc" ? "IOSF bot" : "IOSG bot", avatarJpegBase64: null }));
+    getTeamBotProfile.mockImplementation(async (_team, domain) => ({ botName: domain === "iosf.vc" ? "IOSF bot" : "IOSG bot", avatarJpegBase64: null }));
     const { getOrganizationBotSettings } = await import("@/lib/organization-workspaces");
     for (let i = 0; i < 3; i += 1) {
       vi.mocked(getOrganizationBotSettings).mockResolvedValueOnce({ domains: ["iosg.vc", "iosf.vc"], preferredBotDomain: "iosf.vc" });

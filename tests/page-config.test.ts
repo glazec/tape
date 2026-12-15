@@ -28,12 +28,12 @@ vi.mock("@/lib/team-configuration", () => ({
 }));
 
 vi.mock("@/lib/meeting-bot-profile", () => ({
-  getMeetingBotProfile: vi.fn(),
+  getTeamBotProfile: vi.fn(),
 }));
 
 vi.mock("@/lib/meeting-queries", () => ({
   getMeetingTranscriptForWorkspace: vi.fn(),
-  getWorkspaceMeetingTranscript: vi.fn(),
+  ensureSessionWorkspaceAndReadMeetingTranscript: vi.fn(),
   listMeetingDetailRelatedMeetingsForWorkspace: vi.fn(),
   listMeetingLibraryPageForWorkspace: vi.fn(),
   listMeetingsForWorkspace: vi.fn(),

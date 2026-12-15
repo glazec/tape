@@ -4,7 +4,7 @@ import { z } from "zod";
 
 import { db } from "@/db/client";
 import { transcriptSegments } from "@/db/schema";
-import { activeTranscriptJobIdsSubquery } from "@/lib/current-transcript-job";
+import { currentGenerationJobIdsSubquery } from "@/lib/current-transcript-job";
 import { noteAnswerSchema, type NoteAnswer } from "@/lib/meeting-note-document";
 import { attachSpeakerIdentities } from "@/lib/speaker-identity";
 import { generateMeetingNoteAnswer } from "@/lib/vendors/openrouter";
@@ -44,7 +44,7 @@ export async function getNoteTranscript(meetingId: string): Promise<{ segments: 
             and app_private.can_read_meeting(source_meeting_id)))`,
         inArray(
           transcriptSegments.jobId,
-          activeTranscriptJobIdsSubquery(transcriptSegments.meetingId),
+          currentGenerationJobIdsSubquery(transcriptSegments.meetingId),
         ),
       ),
     )

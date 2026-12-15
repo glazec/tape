@@ -27,7 +27,7 @@ export async function isRecallDesktopSdkFallbackIntent(
   return attempt?.notificationState === recallSdkFallbackNotificationState;
 }
 
-export async function getUploadableLocalRecorderAttempt(input: {
+export async function requireUploadableAttemptOrFailLateStart(input: {
   clientRecordingId: string;
   deviceId: string;
   fallbackIntentId: string;

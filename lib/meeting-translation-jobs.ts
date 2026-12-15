@@ -2,7 +2,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 
 import { db } from "@/db/client";
 import { meetings } from "@/db/schema";
-import { currentTranscriptJobIdsSubquery } from "@/lib/current-transcript-job";
+import { completedCurrentGenerationJobIdsSubquery } from "@/lib/current-transcript-job";
 import {
   normalizeTranslationLanguage,
   type TranslationLanguage,
@@ -146,7 +146,7 @@ function translationGenerationCondition(
   transcriptJobId?: string,
 ) {
   return transcriptJobId
-    ? sql`${transcriptJobId} in ${currentTranscriptJobIdsSubquery(meetingId)}`
+    ? sql`${transcriptJobId} in ${completedCurrentGenerationJobIdsSubquery(meetingId)}`
     : undefined;
 }
 

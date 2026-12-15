@@ -66,13 +66,13 @@ import {
   createManualLocalRecorderIntent,
   createRecallDesktopSdkUploadForLocalRecorder,
   failLocalRecorderIntent,
-  getLocalRecorderMonitoringStatus,
+  pollLocalRecorderAndPrepareFallbacks,
   getLocalRecorderAccount,
   isRecallDesktopSdkFallbackIntent,
   isLocalRecorderCandidateVisibleInLookup,
   isLocalRecorderMonitoringMeetingCurrent,
   isLocalRecorderPrimaryClaimConflict,
-  listMissedLocalRecorderMeetings,
+  registerDeviceAndCreateFallbackIntents,
   markLocalRecorderNotificationDelivered,
   markRecallDesktopSdkFallback,
   prepareLocalRecorderRecordingUpload,
@@ -496,7 +496,7 @@ describe("local recorder records", () => {
       .mockReturnValueOnce(
         selectRows([
           {
-            activeTranscriptJob: false,
+            hasPendingOrCompletedTranscriptJob: false,
             endedAt: new Date("2026-07-01T12:30:00.000Z"),
             id: "meeting_123",
             meetingUrl: "https://meet.google.com/abc-defg-hij",
@@ -520,7 +520,7 @@ describe("local recorder records", () => {
     });
 
     await expect(
-      listMissedLocalRecorderMeetings({
+      registerDeviceAndCreateFallbackIntents({
         deviceId: "mac_123",
         now: new Date("2026-07-01T12:02:00.000Z"),
         workspace: {
@@ -549,7 +549,7 @@ describe("local recorder records", () => {
       .mockReturnValueOnce(
         selectRows([
           {
-            activeTranscriptJob: false,
+            hasPendingOrCompletedTranscriptJob: false,
             endedAt: new Date("2026-07-01T12:30:00.000Z"),
             id: "meeting_123",
             meetingUrl: "https://meet.google.com/abc-defg-hij",
@@ -568,7 +568,7 @@ describe("local recorder records", () => {
     });
 
     await expect(
-      listMissedLocalRecorderMeetings({
+      registerDeviceAndCreateFallbackIntents({
         deviceId: "mac_123",
         now: new Date("2026-07-01T12:02:00.000Z"),
         workspace: workspace(),
@@ -590,7 +590,7 @@ describe("local recorder records", () => {
 
   it("skips Recall for meetings that already have audio or are outside the recording window", async () => {
     const row = {
-      activeTranscriptJob: false,
+      hasPendingOrCompletedTranscriptJob: false,
       endedAt: new Date("2026-07-01T12:30:00.000Z"),
       id: "meeting_123",
       meetingUrl: "https://meet.google.com/abc-defg-hij",
@@ -609,7 +609,7 @@ describe("local recorder records", () => {
       { ...row, endedAt: new Date("2026-07-01T11:30:00.000Z") },
     ]));
 
-    await expect(listMissedLocalRecorderMeetings({
+    await expect(registerDeviceAndCreateFallbackIntents({
       deviceId: "mac_123",
       now: new Date("2026-07-01T12:02:00.000Z"),
       workspace: workspace(),
@@ -625,7 +625,7 @@ describe("local recorder records", () => {
       values: vi.fn(() => ({ onConflictDoUpdate: vi.fn() })),
     });
     db.select.mockReturnValueOnce(selectRows([{
-      activeTranscriptJob: false,
+      hasPendingOrCompletedTranscriptJob: false,
       endedAt: new Date("2026-07-01T12:30:00.000Z"),
       id: "meeting_123",
       meetingUrl: "https://meet.google.com/abc-defg-hij",
@@ -642,7 +642,7 @@ describe("local recorder records", () => {
     });
 
     try {
-      await expect(listMissedLocalRecorderMeetings({
+      await expect(registerDeviceAndCreateFallbackIntents({
         deviceId: "mac_123",
         now: new Date("2026-07-01T12:02:00.000Z"),
         workspace: workspace(),
@@ -664,7 +664,7 @@ describe("local recorder records", () => {
       .mockReturnValueOnce({ values: attemptValues });
     db.select
       .mockReturnValueOnce(selectRows([{
-        activeTranscriptJob: false,
+        hasPendingOrCompletedTranscriptJob: false,
         endedAt: new Date("2026-07-01T12:30:00.000Z"),
         id: "meeting_123",
         meetingUrl:
@@ -678,7 +678,7 @@ describe("local recorder records", () => {
       }]))
       .mockReturnValueOnce(selectRows([]));
 
-    const result = await listMissedLocalRecorderMeetings({
+    const result = await registerDeviceAndCreateFallbackIntents({
       deviceId: "mac_123",
       now: new Date("2026-07-01T12:02:00.000Z"),
       workspace: workspace(),
@@ -706,7 +706,7 @@ describe("local recorder records", () => {
     db.select.mockReturnValueOnce(
       selectRows([
         {
-          activeTranscriptJob: false,
+          hasPendingOrCompletedTranscriptJob: false,
           endedAt: new Date("2026-07-01T12:30:00.000Z"),
           expiresAt: new Date("2026-07-01T12:45:00.000Z"),
           id: "attempt_123",
@@ -742,7 +742,7 @@ describe("local recorder records", () => {
     db.select.mockReturnValueOnce(
       selectRows([
         {
-          activeTranscriptJob: false,
+          hasPendingOrCompletedTranscriptJob: false,
           endedAt: new Date("2026-07-01T12:30:00.000Z"),
           expiresAt: new Date("2026-07-01T12:45:00.000Z"),
           id: "attempt_123",
@@ -829,7 +829,7 @@ describe("local recorder records", () => {
       );
 
     await expect(
-      getLocalRecorderMonitoringStatus({
+      pollLocalRecorderAndPrepareFallbacks({
         appVersion: "0.2.0+abc123",
         deviceId: "mac_123",
         now: new Date("2026-07-01T12:00:00.000Z"),
@@ -907,7 +907,7 @@ describe("local recorder records", () => {
         title: "Status meeting",
       }]));
 
-    const result = await getLocalRecorderMonitoringStatus({
+    const result = await pollLocalRecorderAndPrepareFallbacks({
       deviceId: "mac_1",
       now: new Date("2026-07-20T12:05:00.000Z"),
       workspace: workspace(),
@@ -978,7 +978,7 @@ describe("local recorder records", () => {
     db.select
       .mockReturnValueOnce(selectRows([{
         attemptState: "notified",
-        activeTranscriptJob: false,
+        hasPendingOrCompletedTranscriptJob: false,
         endedAt: new Date("2026-07-20T12:30:00.000Z"),
         expiresAt: new Date("2026-07-20T13:00:00.000Z"),
         id: "attempt_1",
@@ -1013,7 +1013,7 @@ describe("local recorder records", () => {
     db.select
       .mockReturnValueOnce(selectRows([{
         attemptState: "notified",
-        activeTranscriptJob: false,
+        hasPendingOrCompletedTranscriptJob: false,
         endedAt: null,
         expiresAt: new Date("2026-07-20T13:00:00.000Z"),
         id: "attempt_1",
@@ -1037,7 +1037,7 @@ describe("local recorder records", () => {
   it("recommends an ad hoc recording for an automatic claim outside the meeting window", async () => {
     db.select.mockReturnValueOnce(selectRows([{
       attemptState: "notified",
-        activeTranscriptJob: false,
+        hasPendingOrCompletedTranscriptJob: false,
       endedAt: null,
       expiresAt: new Date("2026-07-20T13:00:00.000Z"),
       id: "attempt_1",
@@ -1323,7 +1323,7 @@ function workspace() {
 function eligibleAttempt() {
   return {
     attemptState: "notified",
-    activeTranscriptJob: false,
+    hasPendingOrCompletedTranscriptJob: false,
     endedAt: new Date("2026-07-20T12:30:00.000Z"),
     expiresAt: new Date("2026-07-20T13:00:00.000Z"),
     id: "attempt_1",

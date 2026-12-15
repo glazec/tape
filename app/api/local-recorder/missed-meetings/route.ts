@@ -1,5 +1,5 @@
 import { getLocalRecorderDeviceRequestContext } from "@/lib/local-recorder-auth";
-import { listMissedLocalRecorderMeetings } from "@/lib/local-recorder-records";
+import { registerDeviceAndCreateFallbackIntents } from "@/lib/local-recorder-records";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -14,7 +14,7 @@ export async function GET(request: Request) {
     );
   }
 
-  const meetings = await listMissedLocalRecorderMeetings({
+  const meetings = await registerDeviceAndCreateFallbackIntents({
     appVersion: deviceContext.appVersion,
     deviceId: deviceContext.deviceId,
     now: new Date(),

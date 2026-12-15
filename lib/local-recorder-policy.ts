@@ -8,7 +8,7 @@ type LocalRecorderMeetingStatus =
   | "cancelled";
 
 export type LocalRecorderCandidate = {
-  activeTranscriptJob: boolean;
+  hasPendingOrCompletedTranscriptJob: boolean;
   endedAt: Date | null;
   latestRecallCode: string | null;
   latestRecallStatus: string | null;
@@ -193,5 +193,5 @@ function isEligibleMeetingStatus(meeting: LocalRecorderCandidate) {
     return true;
   }
 
-  return meeting.status === "processing" && !meeting.activeTranscriptJob;
+  return meeting.status === "processing" && !meeting.hasPendingOrCompletedTranscriptJob;
 }

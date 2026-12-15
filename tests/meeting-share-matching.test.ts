@@ -4,7 +4,7 @@ import {
   getMeetingShareMatchKeys,
   hasReliableMeetingShareMatchKeys,
   meetingsShareReliableMatch,
-} from "@/lib/meeting-sharing";
+} from "@/lib/meeting-share-matching";
 
 describe("meeting sharing", () => {
   it("matches related meetings by exact participant or title and company", () => {

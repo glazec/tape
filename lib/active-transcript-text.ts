@@ -2,7 +2,7 @@ import { asc, inArray } from "drizzle-orm";
 
 import { db } from "@/db/client";
 import { transcriptSegments } from "@/db/schema";
-import { currentTranscriptJobIdsSubquery } from "@/lib/current-transcript-job";
+import { completedCurrentGenerationJobIdsSubquery } from "@/lib/current-transcript-job";
 
 export async function getActiveTranscriptText(meetingId: string) {
   const segments = await db
@@ -11,7 +11,7 @@ export async function getActiveTranscriptText(meetingId: string) {
     .where(
       inArray(
         transcriptSegments.jobId,
-        currentTranscriptJobIdsSubquery(meetingId),
+        completedCurrentGenerationJobIdsSubquery(meetingId),
       ),
     )
     .orderBy(

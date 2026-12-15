@@ -4,7 +4,7 @@ import { databaseSql, db } from "@/db/client";
 import { calendarEvents, meetings, users } from "@/db/schema";
 import { normalizeEmailDomain } from "@/lib/access";
 import { listMeetingShareOwnerEmails } from "@/lib/connected-calendar-accounts";
-import { getMeetingShareMatchKeys } from "@/lib/meeting-sharing";
+import { getMeetingShareMatchKeys } from "@/lib/meeting-share-matching";
 
 export async function applyMeetingShareRules(input: {
   attendeeEmails: unknown;

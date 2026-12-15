@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { listOrganizationWorkspaces, getOrganizationBotSettings, getMeetingBotProfile, selectOrganizationWorkspace } = vi.hoisted(() => ({
+const { listOrganizationWorkspaces, getOrganizationBotSettings, getTeamBotProfile, selectOrganizationWorkspace } = vi.hoisted(() => ({
   listOrganizationWorkspaces: vi.fn(), getOrganizationBotSettings: vi.fn(),
-  getMeetingBotProfile: vi.fn(), selectOrganizationWorkspace: vi.fn(),
+  getTeamBotProfile: vi.fn(), selectOrganizationWorkspace: vi.fn(),
 }));
 vi.mock("@/lib/organization-workspaces", () => ({ listOrganizationWorkspaces, getOrganizationBotSettings, selectOrganizationWorkspace }));
-vi.mock("@/lib/meeting-bot-profile", () => ({ getMeetingBotProfile }));
+vi.mock("@/lib/meeting-bot-profile", () => ({ getTeamBotProfile }));
 import { listMeetingBotChoices, selectMeetingBotChoice } from "@/lib/meeting-bot-selection";
 
 const workspace = { teamId: "company", userId: "user", domain: "first.test", canCreateMeetings: true };
@@ -13,7 +13,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   listOrganizationWorkspaces.mockResolvedValue([{ ...workspace, teamName: "Company" }]);
   getOrganizationBotSettings.mockResolvedValue({ domains: ["first.test", "second.test"] });
-  getMeetingBotProfile.mockImplementation(async (_teamId, domain) => ({ botName: domain === "second.test" ? "Second bot" : "First bot", avatarJpegBase64: "private-image" }));
+  getTeamBotProfile.mockImplementation(async (_teamId, domain) => ({ botName: domain === "second.test" ? "Second bot" : "First bot", avatarJpegBase64: "private-image" }));
   selectOrganizationWorkspace.mockImplementation(async (value, teamId) => ({ ...value, teamId }));
 });
 describe("meeting bot organization choices", () => {
