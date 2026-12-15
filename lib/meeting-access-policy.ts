@@ -1,13 +1,11 @@
-import { eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
+import { eq, isNull, or, sql, type SQL } from "drizzle-orm";
 
 import {
   meetingAccess,
   meetings,
-  teamMemberships,
 } from "@/db/schema";
+import { getMeetingManagerCondition } from "@/lib/meeting-write-policy";
 import type { WorkspaceContext } from "@/lib/workspace";
-
-const meetingManagerRoles = ["admin", "owner"];
 
 export function getPersonalReadableMeetingsCondition(
   workspace: WorkspaceContext,
@@ -21,16 +19,8 @@ export function getPersonalReadableMeetingsCondition(
 export function getReadableMeetingsCondition(
   workspace: Pick<WorkspaceContext, "userId"> | WorkspaceContext,
 ): SQL {
-  const teamManagerCondition = sql`exists (
-    select 1
-    from ${teamMemberships}
-    where ${teamMemberships.teamId} = ${meetings.teamId}
-      and ${teamMemberships.userId} = ${workspace.userId}
-      and ${inArray(teamMemberships.role, meetingManagerRoles)}
-  )`;
   return or(
-    eq(meetings.ownerUserId, workspace.userId),
-    teamManagerCondition,
+    getMeetingManagerCondition(workspace),
     getActiveGrantCondition(workspace),
   )!;
 }

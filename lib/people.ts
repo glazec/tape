@@ -194,7 +194,7 @@ export async function getPersonPage(workspace: WorkspaceContext, personId: strin
 
   const spokenIds = meetingList.filter(meeting => meeting.spoke).map(meeting => meeting.id);
   const personSegments = spokenIds.length ? await rows<{ id: string; meetingId: string; names: string[] }>(sql`
-    select id, "meetingId", names from app_private.person_team_segments(${personId}::uuid, ${`{${spokenIds.join(",")}}`}::uuid[], true)`) : [];
+    select id, "meetingId", names from app_private.person_segment_references(${personId}::uuid, ${`{${spokenIds.join(",")}}`}::uuid[])`) : [];
   const segmentsById = new Map(personSegments.map(segment => [segment.id, segment]));
   const personNames = new Set([person.name, ...person.names].map(name => personNameKey(name)).filter(Boolean));
 

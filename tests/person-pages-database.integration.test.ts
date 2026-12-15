@@ -4,7 +4,29 @@ import { randomUUID } from "node:crypto";
 import { type SQL } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
 
-vi.mock("@/db/client", () => ({
+vi.mock("@/lib/database-env", () => ({ databaseEnv: {} }));
+vi.mock("@neondatabase/serverless", () => ({ neon: () => ({}) }));
+vi.mock("drizzle-orm/neon-http", () => ({
+  // Use the same transaction so the server-side reader sees uncommitted
+  // fixtures, but exercise the role switch and the claims from the app.
+  drizzle: () => ({
+    execute: (statement: SQL) => new PgDialect().sqlToQuery(statement),
+    batch: async (queries: { sql: string; params: unknown[] }[]) => {
+      await db.query("savepoint profile_reader");
+      try {
+        await db.query("reset role");
+        const results = [];
+        for (const query of queries) results.push(await db.query(query.sql, query.params));
+        return results;
+      } finally {
+        await db.query("rollback to savepoint profile_reader");
+        await db.query("release savepoint profile_reader");
+      }
+    },
+  }),
+}));
+vi.mock("@/db/client", async importOriginal => ({
+  ...await importOriginal<typeof import("@/db/client")>(),
   db: { execute: (statement: SQL) => {
     const query = new PgDialect().sqlToQuery(statement);
     return db.query(query.sql, query.params);
@@ -296,11 +318,23 @@ describe.skipIf(!url)("person pages PostgreSQL", () => {
     const list = await as(member, async () => (await db.query("select * from app_private.person_team_meetings($1)", [person])).rows);
     expect(list.map(row => [row.id, row.canOpen, Number(row.talkMs ?? 0) > 0]).sort()).toEqual([[spoke.meeting, false, true], [invited.meeting, false, false]].sort());
     expect(list.find(row => row.id === invited.meeting).colleagues.sort()).toEqual(["member@team.test", "owner@team.test"]);
-    const own = await as(member, async () => (await db.query("select * from app_private.person_team_segments($1,$2::uuid[],true)", [person, [spoke.meeting]])).rows);
-    expect(own).toHaveLength(1);
-    expect(own[0].subject).toBe(true);
-    await expect(as(guest, () => db.query("select * from app_private.person_team_meetings($1)", [person]))).rejects.toThrow(/not found/i);
-    await expect(as(outsider, () => db.query("select * from app_private.person_team_segments($1,$2::uuid[],false)", [person, [spoke.meeting]]))).rejects.toThrow(/not found/i);
+    const direct = await as(member, () => db.query("select text from transcript_segments where meeting_id=$1", [spoke.meeting]));
+    expect(direct.rows).toHaveLength(0);
+    for (const onlySubject of [true, false]) {
+      await expect(as(member, () => db.query("select * from app_private.person_team_segments($1,$2::uuid[],$3)",
+        [person, [spoke.meeting], onlySubject]))).rejects.toMatchObject({ code: "42501" });
+    }
+    const refs = () => db.query("select * from app_private.person_segment_references($1,$2::uuid[])", [person, [spoke.meeting]]);
+    expect((await as(member, refs)).rows).toEqual([
+      { id: spoke.segments[0].id, meetingId: spoke.meeting, names: expect.arrayContaining(["Noor Haddad"]) },
+    ]);
+    for (const account of [guest, outsider]) {
+      await expect(as(account, refs)).rejects.toMatchObject({ code: "42501" });
+      await expect(as(account, () => db.query("select * from app_private.person_team_meetings($1)", [person]))).rejects.toThrow(/not found/i);
+    }
+    const access = await db.query(`select has_function_privilege('tape_mcp',
+      'app_private.person_team_segments(uuid,uuid[],boolean)', 'execute') as raw`);
+    expect(access.rows[0].raw).toBe(false);
     expect(await as(member, async () => (await db.query("select app_private.is_person_colleague($1) c", [person])).rows[0].c)).toBe(false);
   });
 

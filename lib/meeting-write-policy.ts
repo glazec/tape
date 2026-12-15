@@ -28,7 +28,7 @@ export function getOwnedMeetingCondition(
 }
 
 export function getMeetingManagerCondition(
-  workspace: WorkspaceContext,
+  workspace: Pick<WorkspaceContext, "userId">,
 ): SQL {
   return or(
     eq(meetings.ownerUserId, workspace.userId),

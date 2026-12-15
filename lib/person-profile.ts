@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 
-import { db } from "@/db/client";
+import { db, readPersonProfileContext } from "@/db/client";
 import { withDatabaseWorkspace } from "@/db/rls-context";
 import { currentTranscriptJobIdsSubquery } from "@/lib/current-transcript-job";
 import { getMeetingOwnerWorkspace } from "@/lib/meeting-followup-generation";
@@ -104,13 +104,6 @@ async function selectSourceMeetings(personId: string) {
   // With nothing recent, the latest meeting still says what they focus on now.
   if (chosen.length === 1 && spoken.length > 1) chosen.push(spoken.at(-1)!);
   return chosen;
-}
-
-async function loadSegments(meetingIds: string[], personId: string) {
-  const result = await db.execute(sql`
-    select id, "meetingId", "startMs", text, speaker, subject
-    from app_private.person_team_segments(${personId}::uuid, ${`{${meetingIds.join(",")}}`}::uuid[], false)`);
-  return result.rows as SegmentRow[];
 }
 
 /**
@@ -249,7 +242,9 @@ async function writePersonProfile(
   const generatedAt = new Date();
   const sourceMeetings = await selectSourceMeetings(person.id);
   if (!sourceMeetings.length) return { status: "no_meetings" };
-  const segments = await loadSegments(sourceMeetings.map(meeting => meeting.id), person.id);
+  const segments = await withDatabaseWorkspace(workspace, () =>
+    readPersonProfileContext(person.id, sourceMeetings.map(meeting => meeting.id)),
+  ) as SegmentRow[];
   const { transcript, included } = buildProfileTranscript(sourceMeetings, segments);
   if (!included.some(segment => segment.subject)) return { status: "no_meetings" };
   const source = JSON.stringify({ personName: person.name, transcripts: transcript });

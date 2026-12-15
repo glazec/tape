@@ -15,6 +15,27 @@ export const privilegedDb = administrativeDb;
 export const databaseSql = createTenantAwareSql();
 export const db = createTenantAwareDatabase();
 
+export async function readPersonProfileContext(personId: string, meetingIds: string[]) {
+  // This function is no longer executable by a session user. Keep its internal
+  // membership check by carrying the authorized workspace into this batch.
+  const claims = getDatabaseClaimsJson();
+  if (!claims) throw new Error("Profile generation requires an authenticated workspace");
+  const [, result] = await administrativeDb.batch([
+    administrativeDb.execute(sql`select set_config('request.jwt.claims', ${claims}, true)`),
+    administrativeDb.execute(sql`
+      select id, "meetingId", "startMs", text, speaker, subject
+      from (
+        select s.*, lead(subject) over (partition by "meetingId" order by "startMs", id) as context
+        from app_private.person_team_segments(${personId}::uuid, ${`{${meetingIds.join(",")}}`}::uuid[], false) s
+      ) lines
+      where (subject or context)
+        and exists (select 1 from workspace_people p where p.id = ${personId}::uuid
+          and p.team_id = app_private.claim_uuid('app_team_id'))
+      order by "meetingId", "startMs", id`),
+  ]);
+  return result.rows;
+}
+
 function createTenantAwareDatabase(): typeof administrativeDb {
   return new Proxy(administrativeDb, {
     get(_target, property) {
