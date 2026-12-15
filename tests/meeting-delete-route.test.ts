@@ -53,7 +53,13 @@ vi.mock("@/lib/meeting-share-service", () => ({
   deleteOwnedMeetingWithShares,
 }));
 
+const { claimDeletedMeetingBot, removeBot } = vi.hoisted(() => ({
+  claimDeletedMeetingBot: vi.fn(),
+  removeBot: vi.fn(),
+}));
+vi.mock("@/lib/vendors/recall", () => ({ deleteScheduledRecallBot: removeBot }));
 vi.mock("@/db/client", () => ({
+  claimDeletedMeetingBot,
   db: {
     select: () => ({
       from: () => ({
@@ -123,6 +129,8 @@ describe("DELETE /api/meetings/[meetingId]", () => {
     getComposedMeetingForFollowup.mockReset();
     getWorkspace.mockReset();
     send.mockReset();
+    claimDeletedMeetingBot.mockReset();
+    removeBot.mockReset();
     limit.mockReset();
     reconcileMeetingSharingForMeeting.mockReset();
     deleteOwnedMeetingWithShares.mockReset();
@@ -164,6 +172,27 @@ describe("DELETE /api/meetings/[meetingId]", () => {
     deleteOwnedMeetingWithShares.mockResolvedValue(false);
     expect((await deleteMeetingRequest()).status).toBe(404);
     expect(send).not.toHaveBeenCalled();
+    expect(claimDeletedMeetingBot).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])("tries to cancel immediately during a queue outage and only confirms success (%s)", async succeeds => {
+    getCurrentUser.mockResolvedValue({ id: workspace.userId });
+    getWorkspace.mockResolvedValue(workspace);
+    deleteOwnedMeetingWithShares.mockResolvedValue(true);
+    const confirm = vi.fn();
+    claimDeletedMeetingBot.mockResolvedValue({ botId: "bot", confirm });
+    if (!succeeds) removeBot.mockRejectedValueOnce(new Error("provider offline"));
+    send.mockRejectedValueOnce(new Error("queue offline"));
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect((await deleteMeetingRequest()).status).toBe(200);
+      expect(deleteOwnedMeetingWithShares).toHaveBeenCalledBefore(claimDeletedMeetingBot);
+      expect(claimDeletedMeetingBot).toHaveBeenCalledWith(meetingId);
+      expect(removeBot).toHaveBeenCalledWith({ botId: "bot" }, expect.any(AbortSignal));
+      expect(confirm).toHaveBeenCalledTimes(succeeds ? 1 : 0);
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it("keeps a committed deletion successful when the cleanup worker is unavailable", async () => {

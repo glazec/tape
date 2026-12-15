@@ -862,7 +862,7 @@ export async function updateScheduledRecallBot(input: {
   return response.json();
 }
 
-export async function deleteScheduledRecallBot(input: { botId: string }) {
+export async function deleteScheduledRecallBot(input: { botId: string }, signal?: AbortSignal) {
   const parsedInput = recallBotDeleteInputSchema.parse(input);
   const env = recallApiEnvSchema.parse(process.env);
   const headers = {
@@ -874,10 +874,8 @@ export async function deleteScheduledRecallBot(input: { botId: string }) {
     `/api/v1/bot/${encodeURIComponent(parsedInput.botId)}/`,
   );
 
-  let response = await fetch(botUrl, {
-    method: "DELETE",
-    headers,
-  });
+  const options = { headers, ...(signal ? { signal } : {}) };
+  let response = await fetch(botUrl, { method: "DELETE", ...options });
 
   let activeBotLeft = false;
 
@@ -889,7 +887,7 @@ export async function deleteScheduledRecallBot(input: { botId: string }) {
       ),
       {
         method: "POST",
-        headers,
+        ...options,
       },
     );
 
@@ -905,10 +903,7 @@ export async function deleteScheduledRecallBot(input: { botId: string }) {
 
     activeBotLeft = true;
 
-    response = await fetch(botUrl, {
-      method: "DELETE",
-      headers,
-    });
+    response = await fetch(botUrl, { method: "DELETE", ...options });
   }
 
   if (response.status === 404 || (activeBotLeft && response.status === 405)) {

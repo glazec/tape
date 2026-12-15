@@ -1,7 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 
-import { db } from "@/db/client";
+import { claimDeletedMeetingBot, db } from "@/db/client";
 import { meetings } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
 import { getComposedMeetingForFollowup } from "@/lib/meeting-composition";
@@ -10,6 +10,7 @@ import { inngest } from "@/inngest/client";
 import { reconcileMeetingSharingForMeeting } from "@/lib/meeting-share-rules";
 import { deleteOwnedMeetingWithShares } from "@/lib/meeting-share-service";
 import { getManageableMeetingCondition } from "@/lib/meeting-write-policy";
+import { deleteScheduledRecallBot } from "@/lib/vendors/recall";
 import { getOrCreateWorkspaceForSessionUser } from "@/lib/workspace";
 
 export const runtime = "nodejs";
@@ -88,6 +89,13 @@ export async function PATCH(
   });
 }
 
+async function cancelDeletedMeetingBot(meetingId: string) {
+  const task = await claimDeletedMeetingBot(meetingId);
+  if (!task) return;
+  await deleteScheduledRecallBot({ botId: task.botId }, AbortSignal.timeout(5000));
+  await task.confirm();
+}
+
 export async function DELETE(
   _request: Request,
   context: { params: Promise<{ meetingId: string }> },
@@ -110,15 +118,20 @@ export async function DELETE(
     return Response.json({ error: "Meeting not found" }, { status: 404 });
   }
 
-  // A committed deletion can no longer be rolled back. Any unfinished work
-  // remains in PostgreSQL for the scheduled worker, including a failed claim.
-  await inngest.send({
-    id: `meeting-cleanup:${parsedMeetingId.data}`,
-    name: "meeting/cleanup.deleted",
-    data: { meetingId: parsedMeetingId.data },
-  }).catch(() => {
-    console.error("Meeting cleanup deferred to scheduled retry");
-  });
+  // Try time-sensitive cancellation even if the worker is offline. A failure
+  // after commit leaves the task available to the scheduled retry.
+  await Promise.all([
+    cancelDeletedMeetingBot(parsedMeetingId.data).catch(() => {
+      console.error("Meeting bot cancellation deferred to scheduled retry");
+    }),
+    inngest.send({
+      id: `meeting-cleanup:${parsedMeetingId.data}`,
+      name: "meeting/cleanup.deleted",
+      data: { meetingId: parsedMeetingId.data },
+    }).catch(() => {
+      console.error("Meeting cleanup deferred to scheduled retry");
+    }),
+  ]);
 
   return Response.json({ deleted: true });
 }

@@ -11,7 +11,13 @@ const dialect = new PgDialect();
 const { beforeWrite, removeBot, removeMedia, send } = vi.hoisted(() => ({
   beforeWrite: vi.fn(), removeBot: vi.fn(), removeMedia: vi.fn(), send: vi.fn(),
 }));
-vi.mock("@/db/client", () => ({
+vi.mock("@/lib/database-env", () => ({ databaseEnv: {} }));
+vi.mock("@neondatabase/serverless", () => ({ neon: () => ({}) }));
+vi.mock("drizzle-orm/neon-http", () => ({
+  drizzle: () => ({ execute: (statement: ReturnType<typeof sql>) => drizzle(client).execute(statement) }),
+}));
+vi.mock("@/db/client", async importOriginal => ({
+  ...await importOriginal<typeof import("@/db/client")>(),
   get db() { return drizzle(client); },
   databaseSql: { transaction: async (build: (tx: unknown) => {sql: string; params: unknown[]}[]) => {
     await beforeWrite();
@@ -105,6 +111,30 @@ describe.skipIf(!database)("meeting lifecycle on migrated PostgreSQL", () => {
     expect(await deliverMeetingTasks({ meetingId })).toEqual({ claimed: 1, deferred: 0 });
     expect(removeBot).toHaveBeenCalledTimes(1);
     expect(removeMedia).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["confirmed", "interrupted", "shared"])("coordinates direct cancellation with retries (%s)", async outcome => {
+    const { claimDeletedMeetingBot } = await import("@/db/client");
+    const { deleteOwnedMeetingWithShares } = await import("@/lib/meeting-share-service");
+    const { deliverMeetingTasks } = await import("@/lib/meeting-outbox");
+    const botId = randomUUID();
+    await client.query("update meetings set status='scheduled', recall_bot_id=$1 where id=$2", [botId, meetingId]);
+    if (outcome === "shared") {
+      await client.query(`insert into meetings(team_id,owner_user_id,title,platform,status,recall_bot_id)
+        values ($1,$2,'Copy','upload','scheduled',$3)`, [teamId,userId,botId]);
+    }
+    expect(await claimDeletedMeetingBot(meetingId)).toBeNull();
+    expect(await deleteOwnedMeetingWithShares({ teamId,userId }, meetingId)).toBe(true);
+    const task = await claimDeletedMeetingBot(meetingId);
+    expect(task?.botId).toEqual(outcome === "shared" ? undefined : botId);
+    expect(await claimDeletedMeetingBot(meetingId)).toBeNull();
+    if (outcome === "confirmed") await task!.confirm();
+    await deliverMeetingTasks({ meetingId });
+    expect(removeBot).not.toHaveBeenCalled();
+    await client.query("update app_private.meeting_outbox set due_at=now() where meeting_id=$1", [meetingId]);
+    await deliverMeetingTasks({ meetingId });
+    expect(removeBot).toHaveBeenCalledTimes(outcome === "interrupted" ? 1 : 0);
+    expect((await client.query("select 1 from app_private.meeting_outbox where meeting_id=$1", [meetingId])).rowCount).toBe(0);
   });
 
   it("does not enqueue cleanup on creation rollback, or when the deletion itself rolls back", async () => {

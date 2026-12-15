@@ -15,6 +15,26 @@ export const privilegedDb = administrativeDb;
 export const databaseSql = createTenantAwareSql();
 export const db = createTenantAwareDatabase();
 
+// A deleted row is no longer visible to the owner. Only claim a cancellation
+// already authorized by a committed deletion, and check all remaining users
+// of the bot across workspaces. The worker can recover an interrupted call.
+export async function claimDeletedMeetingBot(meetingId: string) {
+  const { rows: [task] } = await administrativeDb.execute<{ id: string; bot_id: string }>(sql`
+    update app_private.meeting_outbox o
+    set attempts = 1, due_at = now() + interval '30 seconds'
+    where o.meeting_id = ${meetingId}::uuid and o.kind = 'retire_bot' and o.attempts = 0
+      and not exists (select 1 from meetings m where m.recall_bot_id = o.bot_id)
+    returning o.id, o.bot_id
+  `);
+  if (!task) return null;
+  return {
+    botId: task.bot_id,
+    confirm: () => administrativeDb.execute(sql`
+      delete from app_private.meeting_outbox where id = ${task.id}::uuid and attempts = 1
+    `),
+  };
+}
+
 export async function readPersonProfileContext(personId: string, meetingIds: string[]) {
   // This function is no longer executable by a session user. Keep its internal
   // membership check by carrying the authorized workspace into this batch.
