@@ -26,21 +26,23 @@ describe("meeting media cleanup", () => {
     vi.resetModules();
   });
 
-  it("deletes every stored R2 object before the meeting row is removed", async () => {
+  it("removes only retired keys in this bucket and the private note prefix", async () => {
     select.mockReturnValue({
       from: () => ({ where }),
     });
-    where.mockResolvedValue([
-      { objectKey: "meetings/one/audio.mp3" },
-      { objectKey: "meetings/one/frame.jpg" },
-    ]);
+    where.mockResolvedValue([{ objectKey: "reused" }]);
     deleteObject.mockResolvedValue(undefined);
     deleteObjectsUnderPrefix.mockResolvedValue(3);
     const { deleteMeetingMediaObjects } = await import(
       "@/lib/meeting-media-cleanup"
     );
 
-    await expect(deleteMeetingMediaObjects("meeting_123")).resolves.toEqual({
+    await expect(deleteMeetingMediaObjects("meeting_123", [
+      { bucket: "meeting-audio", objectKey: "meetings/one/audio.mp3" },
+      { bucket: "meeting-audio", objectKey: "meetings/one/frame.jpg" },
+      { bucket: "other", objectKey: "foreign" },
+      { bucket: "meeting-audio", objectKey: "reused" },
+    ])).resolves.toEqual({
       deletedObjectCount: 5,
     });
     expect(deleteObject).toHaveBeenCalledTimes(2);

@@ -325,6 +325,10 @@ function detectCalendarEventPlatform(event: SyncedCalendarEvent) {
   return meetingUrl ? detectMeetingPlatform(meetingUrl) ?? "unsupported" : "none";
 }
 
+const calendarOccurrenceRemoved = sql<boolean>`app_private.calendar_occurrence_removed(
+  ${calendarEvents.teamId}, ${calendarEvents.id}, ${calendarEvents.startsAt}, ${calendarEvents.teamMeetingKey}
+)`;
+
 async function autoJoinCalendarEventInternal(
   input: AutoJoinInput,
   roomClient?: PoolClient,
@@ -431,6 +435,7 @@ async function autoJoinCalendarEventInternal(
     })
     .returning({
       id: calendarEvents.id,
+      removed: calendarOccurrenceRemoved,
       teamMeetingKey: calendarEvents.teamMeetingKey,
     });
   const calendarEventChanged = Boolean(persistedCalendarEvent);
@@ -444,6 +449,14 @@ async function autoJoinCalendarEventInternal(
   if (!calendarEvent) {
     throw new Error("Calendar event persistence failed");
   }
+  if (calendarEvent.removed) {
+    return {
+      action: "skipped" as const,
+      calendarEventId: calendarEvent.id,
+      reason: "ignored_event" as const,
+    };
+  }
+
   const activeTeamMeetingKey =
     teamMeetingKey ?? calendarEvent.teamMeetingKey ?? null;
 
@@ -2084,6 +2097,7 @@ async function findCalendarEvent(input: {
   const [event] = await db
     .select({
       id: calendarEvents.id,
+      removed: calendarOccurrenceRemoved,
       teamMeetingKey: calendarEvents.teamMeetingKey,
     })
     .from(calendarEvents)

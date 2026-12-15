@@ -5,11 +5,10 @@ import { PgDialect } from "drizzle-orm/pg-core";
 const {
   getCurrentUser,
   getWorkspace,
-  deleteMeetingMediaObjects,
+  send,
   limit,
   reconcileMeetingSharingForMeeting,
-  revokeMeetingSharesSeededByMeeting,
-  deleteMeeting,
+  deleteOwnedMeetingWithShares,
   selectWhere,
   updateMeeting,
   where,
@@ -17,11 +16,10 @@ const {
   vi.hoisted(() => ({
     getCurrentUser: vi.fn(),
     getWorkspace: vi.fn(),
-    deleteMeetingMediaObjects: vi.fn(),
+    send: vi.fn(),
     limit: vi.fn(),
     reconcileMeetingSharingForMeeting: vi.fn(),
-    revokeMeetingSharesSeededByMeeting: vi.fn(),
-    deleteMeeting: vi.fn(),
+    deleteOwnedMeetingWithShares: vi.fn(),
     selectWhere: vi.fn(),
     updateMeeting: vi.fn(),
     where: vi.fn(),
@@ -39,8 +37,8 @@ vi.mock("@/lib/meeting-share-rules", () => ({
   reconcileMeetingSharingForMeeting,
 }));
 
-vi.mock("@/lib/meeting-media-cleanup", () => ({
-  deleteMeetingMediaObjects,
+vi.mock("@/inngest/client", () => ({
+  inngest: { send },
 }));
 
 const { getComposedMeetingForFollowup } = vi.hoisted(() => ({
@@ -52,7 +50,7 @@ vi.mock("@/lib/meeting-composition", () => ({
 }));
 
 vi.mock("@/lib/meeting-share-service", () => ({
-  revokeMeetingSharesSeededByMeeting,
+  deleteOwnedMeetingWithShares,
 }));
 
 vi.mock("@/db/client", () => ({
@@ -64,7 +62,6 @@ vi.mock("@/db/client", () => ({
         })),
       }),
     }),
-    delete: deleteMeeting,
     update: updateMeeting,
   },
 }));
@@ -125,11 +122,10 @@ describe("DELETE /api/meetings/[meetingId]", () => {
     getCurrentUser.mockReset();
     getComposedMeetingForFollowup.mockReset();
     getWorkspace.mockReset();
-    deleteMeetingMediaObjects.mockReset();
+    send.mockReset();
     limit.mockReset();
     reconcileMeetingSharingForMeeting.mockReset();
-    revokeMeetingSharesSeededByMeeting.mockReset();
-    deleteMeeting.mockReset();
+    deleteOwnedMeetingWithShares.mockReset();
     selectWhere.mockReset();
     updateMeeting.mockReset();
     where.mockReset();
@@ -143,52 +139,45 @@ describe("DELETE /api/meetings/[meetingId]", () => {
 
     expect(response.status).toBe(401);
     await expect(response.json()).resolves.toEqual({ error: "Unauthorized" });
-    expect(deleteMeeting).not.toHaveBeenCalled();
+    expect(deleteOwnedMeetingWithShares).not.toHaveBeenCalled();
   });
 
-  it("deletes an authenticated workspace meeting", async () => {
-    getCurrentUser.mockResolvedValue({
-      id: "user_123",
-      email: "user@example.com",
-      name: null,
-    });
-    getWorkspace.mockResolvedValue({ teamId: "team_123" });
-    limit.mockResolvedValue([{ id: "11111111-1111-4111-8111-111111111111" }]);
-    deleteMeeting.mockReturnValue({ where });
-    where.mockResolvedValue(undefined);
+  const workspace = { teamId: "team_123", userId: "user_123" };
+  const meetingId = "11111111-1111-4111-8111-111111111111";
 
+  it("only cleans up after the owner deletion commits", async () => {
+    getCurrentUser.mockResolvedValue({ id: workspace.userId });
+    getWorkspace.mockResolvedValue(workspace);
+    deleteOwnedMeetingWithShares.mockResolvedValue(true);
+    send.mockResolvedValue({ ids: ["cleanup"] });
     const response = await deleteMeetingRequest();
-
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({ deleted: true });
-    expect(revokeMeetingSharesSeededByMeeting).toHaveBeenCalledWith(
-      "11111111-1111-4111-8111-111111111111",
-    );
-    expect(deleteMeetingMediaObjects).toHaveBeenCalledWith(
-      "11111111-1111-4111-8111-111111111111",
-    );
-    expect(deleteMeeting).toHaveBeenCalled();
-    expect(where).toHaveBeenCalled();
-    const query = toQuery(selectWhere.mock.calls[0][0]);
-    expect(query.sql).toContain('"meetings"."owner_user_id"');
-    expect(query.sql).not.toContain('"team_memberships"');
+    expect(deleteOwnedMeetingWithShares).toHaveBeenCalledWith(workspace, meetingId);
+    expect(send).toHaveBeenCalledWith({ id: `meeting-cleanup:${meetingId}`, name: "meeting/cleanup.deleted", data: { meetingId } });
+    expect(deleteOwnedMeetingWithShares).toHaveBeenCalledBefore(send);
   });
 
-  it("keeps the meeting when stored media cleanup fails", async () => {
-    getCurrentUser.mockResolvedValue({
-      id: "user_123",
-      email: "user@example.com",
-      name: null,
-    });
-    getWorkspace.mockResolvedValue({ teamId: "team_123" });
-    limit.mockResolvedValue([{ id: "11111111-1111-4111-8111-111111111111" }]);
-    deleteMeetingMediaObjects.mockRejectedValue(new Error("R2 unavailable"));
+  it("does no cleanup for missing meetings or nonowners", async () => {
+    getCurrentUser.mockResolvedValue({ id: workspace.userId });
+    getWorkspace.mockResolvedValue(workspace);
+    deleteOwnedMeetingWithShares.mockResolvedValue(false);
+    expect((await deleteMeetingRequest()).status).toBe(404);
+    expect(send).not.toHaveBeenCalled();
+  });
 
-    const response = await deleteMeetingRequest();
-
-    expect(response.status).toBe(503);
-    expect(deleteMeeting).not.toHaveBeenCalled();
-    expect(revokeMeetingSharesSeededByMeeting).not.toHaveBeenCalled();
+  it("keeps a committed deletion successful when the cleanup worker is unavailable", async () => {
+    getCurrentUser.mockResolvedValue({ id: workspace.userId });
+    getWorkspace.mockResolvedValue(workspace);
+    deleteOwnedMeetingWithShares.mockResolvedValue(true);
+    send.mockRejectedValue(new Error("offline"));
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect((await deleteMeetingRequest()).status).toBe(200);
+      expect(log).toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+    }
   });
 });
 
@@ -199,7 +188,7 @@ describe("PATCH /api/meetings/[meetingId]", () => {
     getWorkspace.mockReset();
     limit.mockReset();
     reconcileMeetingSharingForMeeting.mockReset();
-    revokeMeetingSharesSeededByMeeting.mockReset();
+    deleteOwnedMeetingWithShares.mockReset();
     selectWhere.mockReset();
     updateMeeting.mockReset();
     where.mockReset();

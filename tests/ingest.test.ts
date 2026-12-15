@@ -52,6 +52,14 @@ const {
   },
 }));
 
+vi.mock("@/db/client", () => ({
+  db: { execute: vi.fn(async () => ({ rows: [{
+    id: "event", kind: "enrich_transcript", attempts: 1,
+    meeting_id: "11111111-1111-4111-8111-111111111111",
+    job_id: "22222222-2222-4222-8222-222222222222",
+  }] })) },
+}));
+
 vi.mock("@/lib/vendor-webhook-events", () => {
   return {
     MissingWebhookIdempotencyKeyError,

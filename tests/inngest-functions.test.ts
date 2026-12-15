@@ -286,6 +286,7 @@ describe("Inngest functions", () => {
         id: "reconcile-stale-meeting-jobs",
         triggers: [{ cron: "*/15 * * * *" }],
       },
+      { id: "retry-meeting-deliveries", triggers: [{ cron: "* * * * *" }, { event: "meeting/cleanup.deleted" }] },
       {
         id: "reconcile-recall-meetings",
         triggers: [{ cron: "*/5 * * * *" }, { event: "meeting/reconcile.recall" }],

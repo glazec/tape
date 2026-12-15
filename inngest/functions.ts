@@ -54,6 +54,7 @@ import {
 } from "@/lib/vendors/recall";
 import { syncRecallCalendarEventsForAllConnectedUsers } from "@/lib/recall-calendar-bulk-sync";
 import { listMissingCalendarHistory, repairCalendarHistoryEvent } from "@/lib/calendar-history-repair";
+import { SPEAKER_INFERENCE_TIMEOUT_SECONDS } from "@/lib/manual-transcript-speaker-labels";
 import { reconcileStaleMeetingJobs } from "@/lib/stale-meeting-jobs";
 import { stopBotsForExhaustedWorkspaces } from "@/lib/provider-credit-enforcement";
 import { dispatchQueuedUploadTranscriptions } from "@/lib/upload-transcription-dispatch";
@@ -399,7 +400,7 @@ export const enrichTranscript = inngest.createFunction(
               and manual_job.id = ${data.transcriptJobId ?? null}::uuid
               and manual_job.provider = 'manual'
               and manual_job.speaker_inference_status = 'recognizing'
-              and manual_job.updated_at >= now() - interval '75 seconds'
+              and manual_job.updated_at >= now() - make_interval(secs => ${SPEAKER_INFERENCE_TIMEOUT_SECONDS})
           )`,
         })
         .from(transcriptSegments)
@@ -861,6 +862,20 @@ export const reconcileRecallMeetings = inngest.createFunction(
   },
 );
 
+const retryMeetingDeliveries = inngest.createFunction(
+  {
+    id: "retry-meeting-deliveries",
+    concurrency: { limit: 4 },
+    triggers: [{ cron: "* * * * *" }, { event: "meeting/cleanup.deleted" }],
+  },
+  async ({ event }) => {
+    const { deliverMeetingTasks } = await import("@/lib/meeting-outbox");
+    return event.name === "meeting/cleanup.deleted"
+      ? deliverMeetingTasks({ meetingId: z.uuid().parse(event.data.meetingId) })
+      : deliverMeetingTasks();
+  },
+);
+
 const reconcileStaleJobs = inngest.createFunction(
   {
     id: "reconcile-stale-meeting-jobs",
@@ -899,6 +914,7 @@ export const functions = [
   repairCalendarHistory,
   enforceProviderCredit,
   reconcileStaleJobs,
+  retryMeetingDeliveries,
   reconcileRecallMeetings,
 ];
 

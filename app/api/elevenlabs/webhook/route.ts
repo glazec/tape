@@ -2,7 +2,7 @@ import {
   getElevenLabsWebhookIdempotencyKey,
   normalizeElevenLabsWebhook,
 } from "@/lib/vendors/elevenlabs";
-import { getActiveTranscriptText } from "@/lib/active-transcript-text";
+import { deliverMeetingTasks } from "@/lib/meeting-outbox";
 import {
   markVendorWebhookEventProcessed,
   MissingWebhookIdempotencyKeyError,
@@ -10,14 +10,6 @@ import {
   releaseVendorWebhookEventClaim,
 } from "@/lib/vendor-webhook-events";
 import { applyElevenLabsTranscriptEvent } from "@/lib/elevenlabs-transcripts";
-import { inngest } from "@/inngest/client";
-import {
-  markMeetingTranslationCompleted,
-  markMeetingTranslationFailed,
-  markMeetingTranslationQueued,
-} from "@/lib/meeting-translation-jobs";
-import { shouldAutoTranslateTranscript } from "@/lib/meeting-translation-language";
-import { getMeetingTranslationLanguage } from "@/lib/team-configuration";
 import {
   verifyElevenLabsWebhook,
   webhookVerificationResponse,
@@ -77,51 +69,10 @@ export async function POST(request: Request) {
         persistence.action === "complete" &&
         persistence.meetingFinalized
       ) {
-        const translationLanguage = await getMeetingTranslationLanguage(
-          persistence.meetingId,
-        );
-        const transcriptText = await getActiveTranscriptText(
-          persistence.meetingId,
-        );
-        const translateTranscript = shouldAutoTranslateTranscript(
-          transcriptText,
-          translationLanguage,
-        );
-
-        if (translateTranscript) {
-          await markMeetingTranslationQueued(
-            persistence.meetingId,
-            persistence.transcriptJobId,
-          );
-        } else {
-          await markMeetingTranslationCompleted(
-            persistence.meetingId,
-            translationLanguage,
-            persistence.transcriptJobId,
-          );
-        }
-
-        await inngest
-          .send({
-            id: `transcript-enrichment:${persistence.transcriptJobId}`,
-            name: "meeting/enrich.transcript",
-            data: {
-              meetingId: persistence.meetingId,
-              transcriptJobId: persistence.transcriptJobId,
-              sendCompletionEmail: true,
-              translateTranscript,
-              translationLanguage,
-            },
-          })
-          .catch((error) =>
-            translateTranscript
-              ? markMeetingTranslationFailed(
-                  persistence.meetingId,
-                  error,
-                  persistence.transcriptJobId,
-                )
-              : Promise.reject(error),
-          );
+        await deliverMeetingTasks({
+          meetingId: persistence.meetingId,
+          transcriptJobId: persistence.transcriptJobId,
+        });
       }
 
       await markVendorWebhookEventProcessed({

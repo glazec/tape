@@ -6,13 +6,10 @@ import { meetings } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
 import { getComposedMeetingForFollowup } from "@/lib/meeting-composition";
 import { upgradeFollowupHashesForRename } from "@/lib/meeting-followup-source";
-import { deleteMeetingMediaObjects } from "@/lib/meeting-media-cleanup";
+import { inngest } from "@/inngest/client";
 import { reconcileMeetingSharingForMeeting } from "@/lib/meeting-share-rules";
-import { revokeMeetingSharesSeededByMeeting } from "@/lib/meeting-share-service";
-import {
-  getManageableMeetingCondition,
-  getOwnedMeetingCondition,
-} from "@/lib/meeting-write-policy";
+import { deleteOwnedMeetingWithShares } from "@/lib/meeting-share-service";
+import { getManageableMeetingCondition } from "@/lib/meeting-write-policy";
 import { getOrCreateWorkspaceForSessionUser } from "@/lib/workspace";
 
 export const runtime = "nodejs";
@@ -109,30 +106,19 @@ export async function DELETE(
   }
 
   const workspace = await getOrCreateWorkspaceForSessionUser(user, { meetingId });
-  const meetingRows = await db
-    .select({ id: meetings.id })
-    .from(meetings)
-    .where(getOwnedMeetingCondition(workspace, parsedMeetingId.data))
-    .limit(1);
-
-  if (!meetingRows[0]) {
+  if (!await deleteOwnedMeetingWithShares(workspace, parsedMeetingId.data)) {
     return Response.json({ error: "Meeting not found" }, { status: 404 });
   }
 
-  try {
-    await deleteMeetingMediaObjects(parsedMeetingId.data);
-  } catch {
-    return Response.json(
-      { error: "Meeting media could not be deleted" },
-      { status: 503 },
-    );
-  }
-
-  await revokeMeetingSharesSeededByMeeting(parsedMeetingId.data);
-
-  await db
-    .delete(meetings)
-    .where(getOwnedMeetingCondition(workspace, parsedMeetingId.data));
+  // A committed deletion can no longer be rolled back. Any unfinished work
+  // remains in PostgreSQL for the scheduled worker, including a failed claim.
+  await inngest.send({
+    id: `meeting-cleanup:${parsedMeetingId.data}`,
+    name: "meeting/cleanup.deleted",
+    data: { meetingId: parsedMeetingId.data },
+  }).catch(() => {
+    console.error("Meeting cleanup deferred to scheduled retry");
+  });
 
   return Response.json({ deleted: true });
 }

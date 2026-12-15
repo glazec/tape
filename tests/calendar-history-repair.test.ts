@@ -44,7 +44,8 @@ describe("calendar history repair", () => {
       timeMax: new Date(input.requestedAt),
     });
     const [parts, ...params] = databaseSql.mock.calls[1];
-    expect(parts.join("?")).toContain("and exists");
+    expect(parts.join("?")).toContain("app_private.calendar_occurrence_removed");
+    expect(parts.join("?")).toContain("or exists");
     expect(parts.join("?")).toContain("m.team_meeting_key = e.team_meeting_key");
     expect(params).toContain(input.userId);
     expect(params).toContain(input.teamId);

@@ -240,17 +240,19 @@ describe("meeting share service", () => {
     expect(query).toContain("update meeting_share_invites as invite");
   });
 
-  it("revokes future policies when their seed meeting is deleted", async () => {
-    execute.mockResolvedValue({ rows: [] });
-    const { revokeMeetingSharesSeededByMeeting } = await import(
-      "@/lib/meeting-share-service"
-    );
-
-    await revokeMeetingSharesSeededByMeeting(
-      "22222222-2222-4222-8222-222222222222",
-    );
-
-    expect(execute).toHaveBeenCalledTimes(1);
+  it("locks the owned row, revokes seed grants and deletes in the same transaction", async () => {
+    transaction.mockImplementation(async build => {
+      build(txn);
+      return [[], [], [{ id: "meeting" }]];
+    });
+    const { deleteOwnedMeetingWithShares } = await import("@/lib/meeting-share-service");
+    expect(await deleteOwnedMeetingWithShares({ teamId: "team", userId: "owner" }, "meeting")).toBe(true);
+    expect(transaction).toHaveBeenCalledOnce();
+    const queries = txn.mock.calls.map(([parts]) => parts.join(" "));
+    expect(queries[0]).toContain("owner_user_id =");
+    expect(queries[0]).toContain("for update");
+    expect(queries[1]).toContain("update meeting_share_policies");
+    expect(queries[2]).toContain("delete from meetings");
   });
 });
 

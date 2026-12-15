@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { ELEVENLABS_BATCH_MODEL } from "@/lib/elevenlabs-model";
+import { deliverMeetingTasks } from "@/lib/meeting-outbox";
 import { persistRecallMeetingVideoFrames } from "@/lib/meeting-video-frames";
 import {
   cleanupCompletedTranscriptChunks,
@@ -8,7 +9,6 @@ import {
   markChunkedTranscriptJobFailed,
   persistCompletedTranscriptChunks,
   prepareTranscriptAudioChunks,
-  queueChunkedTranscriptEnrichment,
   transcribePreparedTranscriptChunk,
 } from "@/lib/transcript-chunk-worker";
 import { imageWorkerInngest } from "@/services/image-worker/client";
@@ -109,11 +109,9 @@ export const transcribeMeetingInChunks = imageWorkerInngest.createFunction(
 
       if (result.meetingFinalized) {
         await step.run("queue-chunked-transcript-enrichment", () =>
-          queueChunkedTranscriptEnrichment({
+          deliverMeetingTasks({
             meetingId: data.meetingId,
             transcriptJobId: data.transcriptJobId,
-            translateTranscript: result.translateTranscript,
-            translationLanguage: result.translationLanguage,
           }),
         );
       }

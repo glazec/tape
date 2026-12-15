@@ -9,7 +9,7 @@ const {
   persistCompletedTranscriptChunks,
   persistRecallMeetingVideoFrames,
   prepareTranscriptAudioChunks,
-  queueChunkedTranscriptEnrichment,
+  deliverMeetingTasks,
   registerServerTelemetry,
   serve,
   transcribePreparedTranscriptChunk,
@@ -21,7 +21,7 @@ const {
   persistCompletedTranscriptChunks: vi.fn(),
   persistRecallMeetingVideoFrames: vi.fn(),
   prepareTranscriptAudioChunks: vi.fn(),
-  queueChunkedTranscriptEnrichment: vi.fn(),
+  deliverMeetingTasks: vi.fn(),
   registerServerTelemetry: vi.fn(),
   serve: vi.fn(() => (_request: unknown, response: {
     end: (body: string) => void;
@@ -42,9 +42,10 @@ vi.mock("@/lib/transcript-chunk-worker", () => ({
   markChunkedTranscriptJobFailed,
   persistCompletedTranscriptChunks,
   prepareTranscriptAudioChunks,
-  queueChunkedTranscriptEnrichment,
   transcribePreparedTranscriptChunk,
 }));
+
+vi.mock("@/lib/meeting-outbox", () => ({ deliverMeetingTasks }));
 
 vi.mock("inngest/node", () => ({ serve }));
 
@@ -67,7 +68,7 @@ describe("image worker", () => {
     markChunkedTranscriptJobFailed.mockReset();
     persistCompletedTranscriptChunks.mockReset();
     prepareTranscriptAudioChunks.mockReset();
-    queueChunkedTranscriptEnrichment.mockReset();
+    deliverMeetingTasks.mockReset();
     registerServerTelemetry.mockClear();
     transcribePreparedTranscriptChunk.mockReset();
     serve.mockClear();
@@ -241,7 +242,7 @@ describe("image worker", () => {
       translateTranscript: true,
       translationLanguage: "zh-CN",
     });
-    queueChunkedTranscriptEnrichment.mockResolvedValue({ ids: ["enrich"] });
+    deliverMeetingTasks.mockResolvedValue({ ids: ["enrich"] });
     cleanupCompletedTranscriptChunks.mockResolvedValue(undefined);
     const { transcribeMeetingInChunks } = await import(
       "@/services/image-worker/functions"
@@ -345,7 +346,7 @@ describe("image worker", () => {
         translateTranscript: false,
         translationLanguage: "en",
       });
-      queueChunkedTranscriptEnrichment.mockResolvedValue({ ids: ["enrich"] });
+      deliverMeetingTasks.mockResolvedValue({ ids: ["enrich"] });
       cleanupCompletedTranscriptChunks.mockResolvedValue(undefined);
       const run = vi.fn(
         async (name: string, handler: () => Promise<unknown>) => {

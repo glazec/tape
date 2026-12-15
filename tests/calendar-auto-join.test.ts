@@ -313,6 +313,25 @@ describe("calendar auto join", () => {
     ).toBeNull();
   });
 
+  it.each([false, true])("does not recreate a removed occurrence on sync or repair (%s)", async historicalRepair => {
+    insert.mockReturnValueOnce({ values: () => ({ onConflictDoUpdate: () => ({
+      returning: async () => [{ id: "event", removed: true }],
+    }) }) });
+    const { autoJoinCalendarEvent } = await import("@/lib/calendar-auto-join");
+    const result = await autoJoinCalendarEvent({
+      connection: { id: "c", teamId: "t", userId: "u", autoJoinEnabled: true },
+      event: {
+        externalEventId: "e", startsAt: historicalRepair ? "2020-01-01" : "2099-01-01",
+        title: "Sync", meetingUrl: "https://meet.google.com/abc-defg-hij",
+      },
+      historicalRepair,
+    });
+    expect(result.action).toBe("skipped");
+    expect(insert).toHaveBeenCalledTimes(1);
+    expect(scheduleRecallBot).not.toHaveBeenCalled();
+    expect(scheduleRecallCalendarEventBot).not.toHaveBeenCalled();
+  });
+
   it("preserves a successful auto-join outcome when telemetry fails", async () => {
     const calendarEventReturning = vi
       .fn()

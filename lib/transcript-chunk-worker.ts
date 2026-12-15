@@ -3,22 +3,14 @@ import { NonRetriableError } from "inngest";
 
 import { db } from "@/db/client";
 import { meetings } from "@/db/schema";
-import { inngest } from "@/inngest/client";
-import { getActiveTranscriptText } from "@/lib/active-transcript-text";
 import type { ElevenLabsBatchModel } from "@/lib/elevenlabs-model";
 import { applyElevenLabsTranscriptEvent } from "@/lib/elevenlabs-transcripts";
-import {
-  markMeetingTranslationCompleted,
-  markMeetingTranslationQueued,
-} from "@/lib/meeting-translation-jobs";
-import { shouldAutoTranslateTranscript } from "@/lib/meeting-translation-language";
 import {
   mergeElevenLabsChunkTranscripts,
   planTranscriptChunks,
   type ElevenLabsChunkTranscript,
   type TranscriptChunkPlan,
 } from "@/lib/transcript-chunking";
-import { getMeetingTranslationLanguage } from "@/lib/team-configuration";
 import { markTranscriptJobFailedSafely } from "@/lib/transcript-job-failure";
 import {
   buildMeetingObjectKey,
@@ -262,29 +254,6 @@ export async function persistCompletedTranscriptChunks(input: {
     throw new Error(`Unable to persist chunked transcript: ${result.reason}`);
   }
 
-  const translationLanguage = await getMeetingTranslationLanguage(
-    input.meetingId,
-  );
-  const transcriptText = result.meetingFinalized
-    ? await getActiveTranscriptText(input.meetingId)
-    : result.text;
-  const translateTranscript = shouldAutoTranslateTranscript(
-    transcriptText,
-    translationLanguage,
-  );
-
-  if (result.meetingFinalized) {
-    if (translateTranscript) {
-      await markMeetingTranslationQueued(input.meetingId, input.transcriptJobId);
-    } else {
-      await markMeetingTranslationCompleted(
-        input.meetingId,
-        translationLanguage,
-        input.transcriptJobId,
-      );
-    }
-  }
-
   return {
     maxEndMs: result.segments.reduce(
       (maximum, segment) => Math.max(maximum, segment.endMs ?? segment.startMs),
@@ -292,28 +261,7 @@ export async function persistCompletedTranscriptChunks(input: {
     ),
     segmentCount: result.segments.length,
     meetingFinalized: result.meetingFinalized,
-    translateTranscript,
-    translationLanguage,
   };
-}
-
-export async function queueChunkedTranscriptEnrichment(input: {
-  meetingId: string;
-  transcriptJobId: string;
-  translateTranscript: boolean;
-  translationLanguage: "en" | "zh-CN";
-}) {
-  return inngest.send({
-    id: `transcript-enrichment:${input.transcriptJobId}`,
-    name: "meeting/enrich.transcript",
-    data: {
-      meetingId: input.meetingId,
-      transcriptJobId: input.transcriptJobId,
-      sendCompletionEmail: true,
-      translateTranscript: input.translateTranscript,
-      translationLanguage: input.translationLanguage,
-    },
-  });
 }
 
 export async function cleanupCompletedTranscriptChunks(

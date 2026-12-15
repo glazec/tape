@@ -30,10 +30,13 @@ export async function listMissingCalendarHistory(input: CalendarHistoryRepairInp
     where c.id = ${input.connectionId}::uuid
       and c.team_id = ${input.teamId}::uuid and c.user_id = ${input.userId}::uuid
       and c.provider = 'google' and c.recall_calendar_status = 'connected'
-      and exists (
-        select 1 from meetings m where m.team_id = e.team_id
-          and (m.calendar_event_id = e.id or
-            (e.team_meeting_key is not null and m.team_meeting_key = e.team_meeting_key))
+      and (
+        app_private.calendar_occurrence_removed(e.team_id, e.id, e.starts_at, e.team_meeting_key)
+        or exists (
+          select 1 from meetings m where m.team_id = e.team_id
+            and (m.calendar_event_id = e.id or
+              (e.team_meeting_key is not null and m.team_meeting_key = e.team_meeting_key))
+        )
       )
   `;
   const linkedEventIds = new Set(rows.map((row) => String(row.external_event_id)));

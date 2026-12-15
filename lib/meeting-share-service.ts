@@ -1,6 +1,7 @@
 import { and, asc, eq, isNull, or, sql } from "drizzle-orm";
 
 import { databaseSql, db } from "@/db/client";
+import type { WorkspaceContext } from "@/lib/workspace";
 import {
   meetingAccessExclusions,
   meetingAccessSources,
@@ -350,28 +351,58 @@ export async function revokeMeetingSharePolicy(policyId: string) {
   `);
 }
 
-export async function revokeMeetingSharesSeededByMeeting(meetingId: string) {
-  await db.execute(sql`
-    with revoked_policies as (
-      update meeting_share_policies
-      set revoked_at = now(), updated_at = now()
-      where seed_meeting_id = ${meetingId}::uuid and revoked_at is null
-      returning id
-    ), affected as (
-      update meeting_access_sources
-      set revoked_at = now(), updated_at = now()
-      where source = 'share_policy'
-        and source_id in (select id::text from revoked_policies)
-        and revoked_at is null
-      returning meeting_id, recipient_email
-    ), revoked_access as (
-      update meeting_access as access
+// Lock the owned row before changing grants. The transaction-local marker
+// distinguishes an explicit deletion from rolling back a failed upload.
+export async function deleteOwnedMeetingWithShares(
+  workspace: Pick<WorkspaceContext, "teamId" | "userId">,
+  meetingId: string,
+) {
+  const [, , deleted] = await databaseSql.transaction((txn) => [
+    txn`
+      select set_config('tape.remove_meeting', id::text, true)
+      from meetings
+      where id = ${meetingId}::uuid and team_id = ${workspace.teamId}::uuid
+        and owner_user_id = ${workspace.userId}::uuid
+      for update
+    `,
+    txn`
+      with revoked_policies as (
+        update meeting_share_policies
+        set revoked_at = now(), updated_at = now()
+        where seed_meeting_id = ${meetingId}::uuid and revoked_at is null
+          and seed_meeting_id::text = current_setting('tape.remove_meeting', true)
+        returning id
+      ), affected as (
+        update meeting_access_sources
+        set revoked_at = now(), updated_at = now()
+        where source = 'share_policy'
+          and source_id in (select id::text from revoked_policies)
+          and revoked_at is null
+        returning meeting_id, recipient_email
+      ), revoked_access as (
+        update meeting_access as access
+        set revoked_at = now(), updated_at = now()
+        from affected
+        join users as app_user
+          on lower(app_user.email) = affected.recipient_email
+        where access.meeting_id = affected.meeting_id
+          and access.user_id = app_user.id
+          and not exists (
+            select 1
+            from meeting_access_sources as remaining
+            where remaining.meeting_id = affected.meeting_id
+              and remaining.recipient_email = affected.recipient_email
+              and remaining.revoked_at is null
+              and remaining.source_id not in (
+                select id::text from revoked_policies
+              )
+          )
+      )
+      update meeting_share_invites as invite
       set revoked_at = now(), updated_at = now()
       from affected
-      join users as app_user
-        on lower(app_user.email) = affected.recipient_email
-      where access.meeting_id = affected.meeting_id
-        and access.user_id = app_user.id
+      where invite.meeting_id = affected.meeting_id
+        and lower(invite.email) = affected.recipient_email
         and not exists (
           select 1
           from meeting_access_sources as remaining
@@ -382,21 +413,12 @@ export async function revokeMeetingSharesSeededByMeeting(meetingId: string) {
               select id::text from revoked_policies
             )
         )
-    )
-    update meeting_share_invites as invite
-    set revoked_at = now(), updated_at = now()
-    from affected
-    where invite.meeting_id = affected.meeting_id
-      and lower(invite.email) = affected.recipient_email
-      and not exists (
-        select 1
-        from meeting_access_sources as remaining
-        where remaining.meeting_id = affected.meeting_id
-          and remaining.recipient_email = affected.recipient_email
-          and remaining.revoked_at is null
-          and remaining.source_id not in (
-            select id::text from revoked_policies
-          )
-      )
-  `);
+    `,
+    txn`
+      delete from meetings where id = ${meetingId}::uuid
+        and id::text = current_setting('tape.remove_meeting', true)
+      returning id
+    `,
+  ]);
+  return deleted.length === 1;
 }
