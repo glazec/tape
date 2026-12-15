@@ -17,6 +17,7 @@ export async function markMeetingTranslationQueued(
     .set({
       translationCompletedAt: null,
       translationErrorMessage: null,
+      translationStartedAt: null,
       translationStatus: "queued",
       updatedAt: new Date(),
     })
@@ -24,6 +25,15 @@ export async function markMeetingTranslationQueued(
       and(
         eq(meetings.id, meetingId),
         translationGenerationCondition(meetingId, transcriptJobId),
+        // An older worker can have sent this same event before the outbox
+        // dispatches it. A deduplicated send won't run translation again.
+        transcriptJobId
+          ? sql`not exists (
+              select 1 from transcript_jobs job
+              where job.id = ${transcriptJobId}::uuid
+                and job.created_at <= greatest(${meetings.translationStartedAt}, ${meetings.translationCompletedAt})
+            )`
+          : undefined,
       ),
     );
 }

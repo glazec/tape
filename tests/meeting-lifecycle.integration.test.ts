@@ -42,13 +42,13 @@ vi.mock("@/inngest/client", async importOriginal => {
 });
 vi.mock("@/lib/team-configuration", () => ({ getMeetingTranslationLanguage: () => "en" }));
 vi.mock("@/lib/active-transcript-text", () => ({ getActiveTranscriptText: () => "这是中文会议记录" }));
-vi.mock("@/lib/meeting-translation-jobs", () => ({
-  markMeetingTranslationCompleted: vi.fn(), markMeetingTranslationQueued: vi.fn(),
-}));
 
 const teamId = randomUUID(), userId = randomUUID(), meetingId = randomUUID();
 async function status() {
   return (await client.query("select status from meetings where id = $1", [meetingId])).rows[0]?.status;
+}
+async function translationStatus() {
+  return (await client.query("select translation_status from meetings where id = $1", [meetingId])).rows[0].translation_status;
 }
 async function job(mode: string, state: string, hours: number) {
   const { rows } = await client.query(`insert into transcript_jobs (meeting_id, mode, status, created_at, updated_at)
@@ -196,9 +196,31 @@ describe.skipIf(!database)("meeting lifecycle on migrated PostgreSQL", () => {
     expect(queue.rows).toEqual(replace ? [] : [{ job_id: original }]);
   });
 
+  it.each([
+    ["running", 0, "running"],
+    ["completed", 0, "completed"],
+    ["completed", 3, "queued"],
+    ["running", 3, "queued"],
+  ] as const)("keeps newer translations and queues stale ones (%s, %i hours ago)", async (state, hours, expected) => {
+    const { deliverMeetingTasks } = await import("@/lib/meeting-outbox");
+    const transcriptJobId = await job("replace", "running", 1);
+    await client.query(`update transcript_jobs set status='completed', completion_email_ready_at=now(),
+      updated_at=now() where id=$1`, [transcriptJobId]);
+    await client.query(`update meetings set status='ready', translation_status=$2::job_status,
+      translation_started_at=now() - interval '1 hour' * $3,
+      translation_completed_at=case when $2::job_status='completed' then now() - interval '1 hour' * $3 end
+      where id=$1`, [meetingId, state, hours]);
+    expect(await deliverMeetingTasks({ meetingId, transcriptJobId })).toEqual({ claimed: 1, deferred: 0 });
+    expect(await translationStatus()).toBe(expected);
+    if (expected === "queued") {
+      const { rows } = await client.query("select translation_started_at from meetings where id=$1", [meetingId]);
+      expect(rows[0].translation_started_at).toBeNull();
+    }
+    expect(send).toHaveBeenCalledOnce();
+  });
+
   it("coalesces completed parts, survives a failed delivery and does not reset translation on retry", async () => {
     const { deliverMeetingTasks } = await import("@/lib/meeting-outbox");
-    const { markMeetingTranslationQueued } = await import("@/lib/meeting-translation-jobs");
     const { finalizeMeetingTranscriptGeneration } = await import("@/lib/transcript-job-failure");
     const first = await job("replace", "running", 2);
     const last = await job("append", "running", 1);
@@ -213,6 +235,8 @@ describe.skipIf(!database)("meeting lifecycle on migrated PostgreSQL", () => {
     send.mockRejectedValueOnce(new Error("queue unavailable"));
     const scope = { meetingId, transcriptJobId: last };
     expect(await deliverMeetingTasks(scope)).toEqual({ claimed: 1, deferred: 1 });
+    expect(await translationStatus()).toBe("queued");
+    await client.query("update meetings set translation_status='completed',translation_completed_at=now() where id=$1", [meetingId]);
     expect(send).toHaveBeenCalledWith({
       id: `transcript-enrichment:${last}`, name: "meeting/enrich.transcript",
       data: { ...scope, sendCompletionEmail: true, translationLanguage: "en", translateTranscript: true },
@@ -220,7 +244,7 @@ describe.skipIf(!database)("meeting lifecycle on migrated PostgreSQL", () => {
     await client.query("update app_private.meeting_outbox set due_at=now() where meeting_id=$1", [meetingId]);
     expect(await deliverMeetingTasks(scope)).toEqual({ claimed: 1, deferred: 0 });
     expect(send.mock.calls[1]).toEqual(send.mock.calls[0]);
-    expect(markMeetingTranslationQueued).toHaveBeenCalledTimes(1);
+    expect(await translationStatus()).toBe("completed");
     expect((await deliverMeetingTasks(scope)).claimed).toBe(0);
     expect(await status()).toBe("ready");
   });
