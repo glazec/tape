@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import main
+import mcp_auth
 
 
 class SpeakerDisplayProjectionTests(unittest.TestCase):
@@ -45,8 +46,8 @@ class SpeakerDisplayProjectionTests(unittest.TestCase):
 
 class ApiKeyAuthenticationTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        main._apikey_pool = None
-        self.provider = main.GoogleOrApiKeyProvider(
+        mcp_auth._apikey_pool = None
+        self.provider = mcp_auth.GoogleOrApiKeyProvider(
             client_id="test-client",
             client_secret="test-secret",
             base_url="https://mcp.example.com",
@@ -62,7 +63,7 @@ class ApiKeyAuthenticationTests(unittest.IsolatedAsyncioTestCase):
         }
 
         with patch.object(
-            main,
+            mcp_auth,
             "_resolve_api_key",
             AsyncMock(return_value=identity),
         ):
@@ -74,14 +75,14 @@ class ApiKeyAuthenticationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(token.claims["email"], identity["email"])
 
     async def test_non_api_key_falls_back_to_google_oauth(self):
-        oauth_token = main.AccessToken(
+        oauth_token = mcp_auth.AccessToken(
             token="oauth-token",
             client_id="google-client",
             scopes=["openid"],
         )
 
         with patch.object(
-            main.GoogleProvider,
+            mcp_auth.GoogleProvider,
             "verify_token",
             AsyncMock(return_value=oauth_token),
         ) as verify_google:
@@ -93,12 +94,12 @@ class ApiKeyAuthenticationTests(unittest.IsolatedAsyncioTestCase):
     async def test_invalid_shared_api_key_fails_closed(self):
         with (
             patch.object(
-                main,
+                mcp_auth,
                 "_resolve_api_key",
                 AsyncMock(return_value=None),
             ),
             patch.object(
-                main.GoogleProvider,
+                mcp_auth.GoogleProvider,
                 "verify_token",
                 AsyncMock(),
             ) as verify_google,
@@ -120,13 +121,13 @@ class ApiKeyAuthenticationTests(unittest.IsolatedAsyncioTestCase):
             def acquire(self):
                 return FailingConnection()
 
-        main._apikey_pool = FailingPool()
+        mcp_auth._apikey_pool = FailingPool()
         with patch.object(
-            main,
+            mcp_auth,
             "APIKEY_DATABASE_URL",
             "postgresql://example",
         ):
-            token = await main._resolve_api_key("sk_mcp_example")
+            token = await mcp_auth._resolve_api_key("sk_mcp_example")
 
         self.assertIsNone(token)
 
