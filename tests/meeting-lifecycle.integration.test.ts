@@ -32,7 +32,14 @@ vi.mock("@/lib/vendors/twenty", () => ({ getTwentyCrmCompanyDomains: async () =>
 vi.mock("@/lib/provider-usage", () => ({ recordElevenLabsTranscriptUsage: vi.fn() }));
 vi.mock("@/lib/vendors/recall", () => ({ deleteScheduledRecallBot: removeBot }));
 vi.mock("@/lib/meeting-media-cleanup", () => ({ deleteMeetingMediaObjects: removeMedia }));
-vi.mock("@/inngest/client", () => ({ inngest: { send } }));
+const sendEmail = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/vendors/resend", () => ({ sendResendEmail: sendEmail }));
+vi.mock("@/lib/vendors/openrouter", () => ({ generateMeetingNotes: async () => "Meeting notes" }));
+vi.mock("@/lib/provider-credit", () => ({ assertMeetingHasProviderCredit: async () => {} }));
+vi.mock("@/inngest/client", async importOriginal => {
+  const { inngest } = await importOriginal<typeof import("@/inngest/client")>();
+  return { inngest: { send, createFunction: inngest.createFunction.bind(inngest) } };
+});
 vi.mock("@/lib/team-configuration", () => ({ getMeetingTranslationLanguage: () => "en" }));
 vi.mock("@/lib/active-transcript-text", () => ({ getActiveTranscriptText: () => "这是中文会议记录" }));
 vi.mock("@/lib/meeting-translation-jobs", () => ({
@@ -69,6 +76,7 @@ describe.skipIf(!database)("meeting lifecycle on migrated PostgreSQL", () => {
     await client.query("rollback");
     await client.end();
     vi.resetAllMocks();
+    vi.unstubAllEnvs();
   });
 
   it("retires the bot and retries just failed media after an owner deletes the occurrence", async () => {
@@ -259,6 +267,49 @@ describe.skipIf(!database)("meeting lifecycle on migrated PostgreSQL", () => {
     await client.query("delete from meetings where id=$1", [meetingId]);
     expect((await deliverMeetingTasks({ meetingId, transcriptJobId: next })).claimed).toBe(0);
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it("delivers an imported transcript once and grants read access to the same eligible participants", async () => {
+    const { completeManualTranscriptUpload } = await import("@/lib/meeting-recovery-uploads");
+    const { syncMeetingParticipantAccess } = await import("@/lib/meeting-participant-access");
+    const { deliverMeetingTasks } = await import("@/lib/meeting-outbox");
+    const { shareMeetingWithParticipantsOnTranscript } = await import("@/inngest/meeting-participant-sharing");
+    const { sendMeetingEmail } = await import("@/inngest/meeting-email");
+    vi.stubEnv("RESEND_API_KEY", "mocked");
+    sendEmail.mockResolvedValue("receipt");
+    const domain = `${teamId}.test`;
+    const email = (id: string) => `${id}@${domain}`;
+    const invited = randomUUID(), recognized = randomUUID(), mentioned = randomUUID();
+    await client.query("insert into allowed_domains (team_id,domain) values ($1,$2)", [teamId,domain]);
+    for (const id of [invited, recognized, mentioned]) {
+      await client.query("insert into users (id,auth_user_id,email) values ($1::uuid,$1::uuid::text,$2)", [id,email(id)]);
+      await client.query("insert into team_memberships (team_id,user_id,role) values ($1,$2,'member')", [teamId,id]);
+    }
+    await syncMeetingParticipantAccess({ teamId, ownerUserId: userId, meetingId, attendeeEmails: [email(invited)] });
+    await client.query(`insert into meeting_participant_timeline (meeting_id,recall_participant_id,email,start_ms)
+      values ($1,'speaker',$2,0)`, [meetingId,email(recognized)]);
+    const { transcriptJobId } = await completeManualTranscriptUpload({
+      workspace: { teamId, userId, domain }, meetingId, transcriptText: `Ada: Please check with ${email(mentioned)}.`,
+    });
+    await deliverMeetingTasks({ meetingId, transcriptJobId });
+    const event = send.mock.calls[0][0];
+    const invoke = (handler: unknown) => (handler as { fn: (input: unknown) => Promise<unknown> }).fn({
+      event, step: { run: (_name: string, execute: () => unknown) => execute() },
+    });
+    expect(await invoke(shareMeetingWithParticipantsOnTranscript)).toMatchObject({ sharedCount: 1 });
+    expect(await invoke(sendMeetingEmail)).toEqual({ action: "sent", recipientCount: 3 });
+    expect(await invoke(sendMeetingEmail)).toMatchObject({ reason: "already_sent" });
+    expect(sendEmail).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      to: [`${userId}@test.invalid`], bcc: [email(invited),email(recognized)].sort(),
+    }), `meeting-email/${transcriptJobId}`);
+    await client.query("set local role tape_authenticated");
+    for (const id of [invited, recognized, mentioned]) {
+      await client.query("select set_config('request.jwt.claims', $1, true)", [
+        JSON.stringify({ app_context_trusted: true, app_team_id: teamId, app_user_id: id }),
+      ]);
+      const rows = await client.query("select id from transcript_segments where meeting_id=$1", [meetingId]);
+      expect(rows.rowCount).toBe(id === mentioned ? 0 : 1);
+    }
   });
 
   it("checks manual import email, access, revoked and external participants separately and refreshes only unsent attachments", async () => {

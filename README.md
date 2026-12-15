@@ -171,7 +171,7 @@ When Resend is configured, Tape emails AI generated notes and the full original 
 
 ### Share safely
 
-Workspace members can open workspace meetings. Named users outside the workspace receive explicit meeting access after sign in. Pending email invitations activate when the matching user signs in. Recipients can read and reshare an individual meeting with another person. This access does not let them share related meetings, revoke someone else’s access, or create, edit, or delete meetings in the owner’s workspace.
+Meeting owners, workspace administrators and owners, and people with an active meeting grant can open a meeting. Workspace membership alone does not grant access to every meeting. Named users outside the workspace receive explicit meeting access after sign in. Pending email invitations activate when the matching user signs in. Recipients can read and reshare an individual meeting with another person. This access does not let them share related meetings, revoke someone else’s access, or create, edit, or delete meetings in the owner’s workspace.
 
 ### Review billing and credits
 
