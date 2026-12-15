@@ -26,6 +26,7 @@ type SyncState =
   | "syncing"
   | "synced"
   | "partial"
+  | "account_failed"
   | "needs_connection"
   | "connecting"
   | "disconnecting"
@@ -46,6 +47,7 @@ type CalendarSyncButtonProps = {
 
 type CalendarSyncResponse = {
   error?: string;
+  failedAccounts?: { accountEmail: string | null; reconnect: boolean }[];
   failedEventCount?: number;
   reconnect?: boolean;
   syncedEventCount?: number;
@@ -77,16 +79,24 @@ export function getCalendarConnectHref(setupMode: boolean) {
 export function formatCalendarSyncMessage(result: CalendarSyncResponse) {
   const count = result.syncedEventCount ?? 0;
   const failedCount = result.failedEventCount ?? 0;
-  const historyMessage = result.historyRepairQueued
-    ? " Checking missing meetings from the past 30 days in the background. Refresh shortly to see recovered meetings."
-    : "";
+  const failures = result.failedAccounts ?? [];
+  const accountMessages = failures.map(({ accountEmail, reconnect }) =>
+    reconnect
+      ? `Reconnect ${accountEmail || "your calendar account"}.`
+      : `${accountEmail || "One calendar account"} did not sync after retry.`,
+  );
+  const details = accountMessages.length
+    ? " " + accountMessages.join(" ")
+    : result.historyRepairQueued
+      ? " Checking missing meetings from the past 30 days in the background. Refresh shortly to see recovered meetings."
+      : "";
   const capturedMessage =
     count === 1
       ? "Captured 1 upcoming calendar event."
       : `Captured ${count} upcoming calendar events.`;
 
   if (failedCount === 0) {
-    return capturedMessage + historyMessage;
+    return capturedMessage + details;
   }
 
   const reviewMessage =
@@ -95,10 +105,10 @@ export function formatCalendarSyncMessage(result: CalendarSyncResponse) {
       : `${failedCount} events need review.`;
 
   if (count === 0) {
-    return `Calendar checked. ${reviewMessage}${historyMessage}`;
+    return `Calendar checked. ${reviewMessage}${details}`;
   }
 
-  return `${capturedMessage} ${reviewMessage}${historyMessage}`;
+  return `${capturedMessage} ${reviewMessage}${details}`;
 }
 
 export function CalendarSyncButton({
@@ -114,6 +124,7 @@ export function CalendarSyncButton({
   const router = useRouter();
   const autoSyncAttempted = useRef(false);
   const [state, setState] = useState<SyncState>("idle");
+  const showAccounts = state === "account_failed";
   const [message, setMessage] = useState<string | null>(null);
 
   const syncCalendar = useCallback(async () => {
@@ -139,7 +150,8 @@ export function CalendarSyncButton({
         throw new Error(result.error ?? "Calendar sync failed");
       }
 
-      setState(result.failedEventCount ? "partial" : "synced");
+      const accountFailed = Boolean(result.failedAccounts?.length);
+      setState(accountFailed ? "account_failed" : result.failedEventCount ? "partial" : "synced");
       setMessage(formatCalendarSyncMessage(result));
 
       const postSuccessAction = getCalendarSyncPostSuccessAction(
@@ -147,7 +159,7 @@ export function CalendarSyncButton({
         setupMode,
       );
 
-      if (postSuccessAction.type === "replace") {
+      if (!accountFailed && postSuccessAction.type === "replace") {
         router.replace(postSuccessAction.href);
       } else {
         router.refresh();
@@ -299,19 +311,24 @@ export function CalendarSyncButton({
       </div>
       {message ? (
         <p
-          role="status"
+          role={showAccounts ? "alert" : "status"}
           className={cn(
             "flex items-start gap-1.5",
             size === "sm" ? "max-w-xs text-xs leading-5" : "text-sm",
-            state === "error" ? "text-destructive" : "text-muted-foreground",
+            state === "error" || showAccounts ? "text-destructive" : "text-muted-foreground",
           )}
         >
-          {state === "error" || needsConnection ? (
+          {state === "error" || showAccounts || needsConnection ? (
             <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
           ) : (
             <CalendarCheck className="mt-0.5 size-3.5 shrink-0" />
           )}
-          <span>{message}</span>
+          <span className="min-w-0 wrap-anywhere">
+            {message}
+            {showAccounts ? (
+              <> <a className="underline" href="/settings/team#connected-accounts">Manage accounts</a></>
+            ) : null}
+          </span>
         </p>
       ) : null}
     </div>

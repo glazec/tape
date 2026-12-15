@@ -59,6 +59,27 @@ describe("CalendarSyncButton interactions", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps account failures visible even when every returned event synced", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(response({
+      failedAccounts: [{ accountEmail: "work@example.com", reconnect: false }],
+      failedEventCount: 0, syncedEventCount: 2, historyRepairQueued: true,
+    }));
+    render(<CalendarSyncButton autoSync multipleAccounts />);
+    const warning = await screen.findByRole("alert");
+    expect(warning.textContent).toContain("work@example.com");
+    expect(warning.textContent).toContain("after retry");
+    expect(warning.textContent).toContain("Captured 2");
+    expect(screen.getByRole("link", { name: "Manage accounts" }).getAttribute("href")).toBe("/settings/team#connected-accounts");
+    expect(replace).not.toHaveBeenCalled();
+    expect(refresh).toHaveBeenCalled();
+
+    vi.mocked(fetch).mockResolvedValueOnce(response({ syncedEventCount: 3 }));
+    fireEvent.click(screen.getByRole("button", { name: "Sync calendar" }));
+    expect(await screen.findByText("Captured 3 upcoming calendar events.")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(replace).toHaveBeenCalledWith("/dashboard");
+  });
+
   it("offers reconnection when calendar access expired", async () => {
     vi.mocked(fetch).mockResolvedValueOnce(response({ reconnect: true }, 409));
     render(<CalendarSyncButton />);

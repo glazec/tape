@@ -10,6 +10,13 @@ describe("formatCalendarSyncMessage", () => {
   it("distinguishes queued history work from completed recent sync", () => {
     expect(formatCalendarSyncMessage({ syncedEventCount: 2, historyRepairQueued: true })).toContain("Checking missing meetings from the past 30 days in the background.");
   });
+  it("distinguishes reconnects from event failures", () => {
+    expect(formatCalendarSyncMessage({
+      failedAccounts: [{ accountEmail: "work@example.com", reconnect: true }],
+      failedEventCount: 1,
+    })).toBe("Calendar checked. 1 event needs review. Reconnect work@example.com.");
+  });
+
   it("shows the captured event count when sync succeeds cleanly", () => {
     expect(formatCalendarSyncMessage({ syncedEventCount: 2 })).toBe(
       "Captured 2 upcoming calendar events.",

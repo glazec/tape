@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { CalendarAccountSelectionError } from "@/lib/calendar-account-selection";
 import { z } from "zod";
 import { inngest } from "@/inngest/client";
@@ -5,7 +6,7 @@ import { inngest } from "@/inngest/client";
 import { getCurrentUser } from "@/lib/auth";
 import { selectOrganizationWorkspace } from "@/lib/organization-workspaces";
 import {
-  listCalendarConnectionIdsForWorkspace,
+  listCalendarAccountsForWorkspace,
   RecallCalendarConnectionError,
   syncRecallCalendarEventsForWorkspace,
 } from "@/lib/recall-calendar";
@@ -51,27 +52,41 @@ export async function POST(request: Request) {
     await assertCanCreateMeetings(workspace);
 
     // A sync that names no account covers every connected account.
-    const connectionIds = result.data.connectionId
-      ? [result.data.connectionId]
-      : await listCalendarConnectionIdsForWorkspace(workspace);
-    const targets = connectionIds.length > 1 ? connectionIds : [result.data.connectionId];
-    const syncResults: Awaited<ReturnType<typeof syncRecallCalendarEventsForWorkspace>>[] = [];
+    const accounts = result.data.connectionId
+      ? []
+      : await listCalendarAccountsForWorkspace(workspace);
+    const sync = (connectionId?: string) =>
+      syncRecallCalendarEventsForWorkspace({
+        workspace,
+        autoJoinEnabled: result.data.autoJoinEnabled,
+        ...(connectionId ? { connectionId } : {}),
+      });
+    const syncResults: Awaited<ReturnType<typeof sync>>[] = [];
+    const failedAccounts: { accountEmail: string | null; reconnect: boolean }[] = [];
     let firstError: unknown = null;
 
-    for (const connectionId of targets) {
-      try {
-        syncResults.push(
-          await syncRecallCalendarEventsForWorkspace({
-            workspace,
-            autoJoinEnabled: result.data.autoJoinEnabled,
-            ...(connectionId ? { connectionId } : {}),
-          }),
-        );
-      } catch (error) {
-        // One account failing should not hide events from the others.
-        if (targets.length === 1) throw error;
-        firstError ??= error;
-        console.error("calendar_sync_account_failed", { connectionId, error });
+    if (accounts.length <= 1) {
+      syncResults.push(await sync(result.data.connectionId));
+    } else {
+      let pending = accounts;
+      for (let attempt = 0; attempt < 2 && pending.length; attempt++) {
+        if (attempt) await delay(1000);
+        const retry: typeof accounts = [];
+        for (const account of pending) {
+          try {
+            syncResults.push(await sync(account.id));
+          } catch (error) {
+            const reconnect = error instanceof RecallCalendarConnectionError;
+            if (!attempt && !reconnect) {
+              retry.push(account);
+              continue;
+            }
+            firstError ??= error;
+            failedAccounts.push({ accountEmail: account.accountEmail ?? user.email, reconnect });
+            console.error("calendar_sync_account_failed", { connectionId: account.id, error });
+          }
+        }
+        pending = retry;
       }
     }
 
@@ -99,7 +114,11 @@ export async function POST(request: Request) {
             syncedEventCount: syncResults.reduce((sum, item) => sum + (item.syncedEventCount ?? 0), 0),
           };
 
-    return Response.json({ ...summary, historyRepairQueued: true }, { status: 202 });
+    return Response.json({
+      ...summary,
+      ...(failedAccounts.length ? { failedAccounts } : {}),
+      historyRepairQueued: true,
+    }, { status: 202 });
   } catch (error) {
     if (error instanceof CalendarAccountSelectionError) {
       return Response.json({ error: error.message, code: "calendar_account_required" }, { status: 409 });

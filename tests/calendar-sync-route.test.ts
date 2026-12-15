@@ -5,7 +5,7 @@ const {
   assertCanCreateMeetings,
   getCurrentUser,
   getWorkspace,
-  listCalendarConnectionIdsForWorkspace,
+  listCalendarAccountsForWorkspace,
   syncRecallCalendarEventsForWorkspace,
 } =
   vi.hoisted(() => ({
@@ -13,7 +13,7 @@ const {
     assertCanCreateMeetings: vi.fn(),
     getCurrentUser: vi.fn(),
     getWorkspace: vi.fn(),
-    listCalendarConnectionIdsForWorkspace: vi.fn(),
+    listCalendarAccountsForWorkspace: vi.fn(),
     syncRecallCalendarEventsForWorkspace: vi.fn(),
   }));
 
@@ -32,7 +32,7 @@ vi.mock("@/lib/workspace", () => ({
 
 vi.mock("@/lib/recall-calendar", () => ({
   RecallCalendarConnectionError,
-  listCalendarConnectionIdsForWorkspace,
+  listCalendarAccountsForWorkspace,
   syncRecallCalendarEventsForWorkspace,
 }));
 
@@ -53,7 +53,7 @@ async function postCalendarSync(body: unknown = { autoJoinEnabled: true }) {
 vi.mock("@/lib/organization-workspaces", () => ({ selectOrganizationWorkspace: vi.fn() }));
 
 describe("POST /api/calendar/sync", () => {
-  listCalendarConnectionIdsForWorkspace.mockResolvedValue([]);
+  listCalendarAccountsForWorkspace.mockResolvedValue([]);
 
   afterEach(() => {
     send.mockReset();
@@ -61,8 +61,8 @@ describe("POST /api/calendar/sync", () => {
     getCurrentUser.mockReset();
     getWorkspace.mockReset();
     syncRecallCalendarEventsForWorkspace.mockReset();
-    listCalendarConnectionIdsForWorkspace.mockReset();
-    listCalendarConnectionIdsForWorkspace.mockResolvedValue([]);
+    listCalendarAccountsForWorkspace.mockReset();
+    listCalendarAccountsForWorkspace.mockResolvedValue([]);
     vi.resetModules();
   });
 
@@ -126,22 +126,44 @@ describe("POST /api/calendar/sync", () => {
     getCurrentUser.mockResolvedValue({ id: "auth_user_123", email: "alice@example.com", name: null });
     getWorkspace.mockResolvedValue(workspace);
     assertCanCreateMeetings.mockResolvedValue(undefined);
-    listCalendarConnectionIdsForWorkspace.mockResolvedValue([first, second]);
+    listCalendarAccountsForWorkspace.mockResolvedValue([{ id: first }, { id: second, accountEmail: "work@example.com" }]);
     syncRecallCalendarEventsForWorkspace
       .mockResolvedValueOnce({ connectionId: first, failedEventCount: 0, syncedEventCount: 5 })
-      .mockRejectedValueOnce(new Error("Recall unavailable"));
+      .mockRejectedValue(new Error("Recall unavailable"));
 
     const response = await postCalendarSync({ autoJoinEnabled: true });
 
     expect(response.status).toBe(202);
     await expect(response.json()).resolves.toEqual({
       connectionId: first,
+      failedAccounts: [{ accountEmail: "work@example.com", reconnect: false }],
       failedEventCount: 0,
       syncedEventCount: 5,
       historyRepairQueued: true,
     });
     expect(syncRecallCalendarEventsForWorkspace).toHaveBeenCalledWith({ workspace, autoJoinEnabled: true, connectionId: second });
+    expect(syncRecallCalendarEventsForWorkspace.mock.calls.map(([input]) => input.connectionId)).toEqual([first, second, second]);
     expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("counts a recovered account once and skips retry for lost access", async () => {
+    getCurrentUser.mockResolvedValue({ id: "auth-user" });
+    getWorkspace.mockResolvedValue({ teamId: "team", userId: "user" });
+    listCalendarAccountsForWorkspace.mockResolvedValue([
+      { id: "a" }, { id: "b", accountEmail: "lost@example.com" }, { id: "c" },
+    ]);
+    syncRecallCalendarEventsForWorkspace
+      .mockRejectedValueOnce(new Error("network"))
+      .mockRejectedValueOnce(new RecallCalendarConnectionError())
+      .mockResolvedValueOnce({ connectionId: "c", syncedEventCount: 3, failedEventCount: 1 })
+      .mockResolvedValueOnce({ connectionId: "a", syncedEventCount: 2, failedEventCount: 0 });
+    const response = await postCalendarSync({ autoJoinEnabled: false });
+    expect(await response.json()).toMatchObject({
+      syncedEventCount: 5, failedEventCount: 1,
+      failedAccounts: [{ accountEmail: "lost@example.com", reconnect: true }],
+    });
+    expect(syncRecallCalendarEventsForWorkspace.mock.calls.map(([input]) => input.connectionId)).toEqual(["a", "b", "c", "a"]);
+    expect(send.mock.calls.map(([event]) => event.data.connectionId)).toEqual(["c", "a"]);
   });
 
   it("does not claim history is queued when the job dispatch fails", async () => {

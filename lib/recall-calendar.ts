@@ -659,9 +659,9 @@ async function findConnectionByRecallCalendarId(calendarId: string) {
 }
 
 /** Every Google calendar account this person has connected in the workspace. */
-export async function listCalendarConnectionIdsForWorkspace(workspace: WorkspaceContext) {
-  const connections = await db
-    .select({ id: calendarConnections.id })
+export async function listCalendarAccountsForWorkspace(workspace: WorkspaceContext) {
+  return db
+    .select({ id: calendarConnections.id, accountEmail: calendarConnections.accountEmail })
     .from(calendarConnections)
     .where(
       and(
@@ -670,9 +670,7 @@ export async function listCalendarConnectionIdsForWorkspace(workspace: Workspace
         eq(calendarConnections.provider, "google"),
       ),
     )
-    .limit(10);
-
-  return connections.map((connection) => connection.id);
+    .limit(100);
 }
 
 async function findConnectionByWorkspace(workspace: WorkspaceContext, connectionId?: string) {

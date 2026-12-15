@@ -153,7 +153,7 @@ The New meeting page supports four sources:
 3. Pasted transcript text or a TXT, Markdown, SRT, or VTT file
 4. A focused phone recording flow
 
-Google Calendar can be connected for automatic Recall Calendar V2 capture and repair. Microsoft Teams calendar meetings stay visible in the dashboard and prompt the macOS recorder for local capture instead of scheduling a bot. The recorder also provides a fallback for missed cloud recordings.
+Google Calendar can be connected for automatic Recall Calendar V2 capture and repair. When syncing multiple accounts, Tape retries failed accounts once unless they need to reconnect. If only some accounts sync, the dashboard identifies the remaining accounts. Open Manage accounts to sync one account or reconnect it. Microsoft Teams calendar meetings stay visible in the dashboard and prompt the macOS recorder for local capture instead of scheduling a bot. The recorder also provides a fallback for missed cloud recordings.
 
 Timed invitations with at least two distinct participant emails remain visible as local recording meetings even without a link or location. Past eligible invitations are restored as missed by calendar history repair. Copies on the same owner's calendars share one meeting when the title, start time, and guest emails match after excluding each calendar's own address.
 
@@ -167,7 +167,7 @@ When Resend is configured, Tape emails AI generated notes and the full original 
 
 ### Share safely
 
-Workspace members can open workspace meetings. Named users outside the workspace receive explicit meeting access after sign in. Pending email invitations activate when the matching user signs in. Shared only users can read granted transcripts but cannot create, edit, delete, or reshare meetings.
+Workspace members can open workspace meetings. Named users outside the workspace receive explicit meeting access after sign in. Pending email invitations activate when the matching user signs in. Recipients can read and reshare an individual meeting with another person. This access does not let them share related meetings, revoke someone else’s access, or create, edit, or delete meetings in the owner’s workspace.
 
 ### Review billing and credits
 
