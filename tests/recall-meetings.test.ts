@@ -120,6 +120,14 @@ afterEach(() => {
 });
 
 describe("buildRecallMeetingUpdate", () => {
+  it("ignores retention events for archived recording parts", () => {
+    expect(buildRecallMeetingUpdate({
+      eventType: "recording.deleted", botId: "bot", recordingId: "old",
+      meetingUrl: null, statusCode: "deleted", code: "deleted", subCode: null,
+      updatedAt: "2026-06-23T12:00:00Z", metadata: { meetingId: "meeting" },
+    })).toEqual({ action: "skip", reason: "recording_deleted" });
+  });
+
   it("marks meetings as processing when Recall reports recording done", () => {
     expect(
       buildRecallMeetingUpdate({

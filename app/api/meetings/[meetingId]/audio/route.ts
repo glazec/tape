@@ -1,3 +1,4 @@
+import { archivedRecordingUrls } from "@/lib/recording-archive";
 import { currentAudioAssetPriority } from "@/lib/current-audio-asset";
 import { and, desc, eq, or, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -140,6 +141,25 @@ export async function GET(
     return shouldProxy
       ? proxyAudio(request, audioUrl, downloadFilename)
       : Response.redirect(audioUrl);
+  }
+
+  const archived = await archivedRecordingUrls(meetingId, meeting?.recallRecordingId);
+  if (archived) {
+    if (shouldGenerateWaveform) return waveformResponse(archived.videoUrl, `archive:${meeting.recallRecordingId}`);
+    if (downloadFilename) {
+      const { recordingMp3 } = await import("@/lib/media-conversion");
+      const mp3 = await recordingMp3(archived.videoUrl);
+      return new Response(new Uint8Array(mp3), {
+        headers: {
+          "cache-control": "private, no-store",
+          "content-type": "audio/mpeg",
+          "content-disposition": `attachment; filename="${downloadFilename}"`,
+        },
+      });
+    }
+    return shouldProxy
+      ? proxyAudio(request, archived.videoUrl)
+      : Response.redirect(archived.videoUrl);
   }
 
   const recallAudioUrl = await resolveRecallAudioUrl({

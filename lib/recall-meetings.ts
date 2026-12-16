@@ -47,12 +47,16 @@ type RecallMeetingUpdate =
     }
   | {
       action: "skip";
-      reason: "missing_meeting_id";
+      reason: "missing_meeting_id" | "recording_deleted";
     };
 
 export function buildRecallMeetingUpdate(
   event: RecallWebhookEvent,
 ): RecallMeetingUpdate {
+  if (event.eventType.toLowerCase() === "recording.deleted") {
+    return { action: "skip", reason: "recording_deleted" };
+  }
+
   const meetingId = getMetadataString(
     event.metadata,
     "meetingId",

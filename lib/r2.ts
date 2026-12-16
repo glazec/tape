@@ -242,3 +242,11 @@ export function createR2Client() {
     },
   });
 }
+
+export function isArchiveHost(host: string) {
+  const account = process.env.R2_ACCOUNT_ID?.trim();
+  const bucket = process.env.R2_BUCKET?.trim();
+  if (!account || !bucket) return false;
+  const endpoint = `${account}.r2.cloudflarestorage.com`;
+  return host === endpoint || host === `${bucket}.${endpoint}`;
+}

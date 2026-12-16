@@ -429,7 +429,8 @@ describe("meeting form interactions", () => {
     );
   });
 
-  it("keeps session recovery inside the meeting choice dialog", async () => {
+  it.each([401, 402])("shows the %i error inside the meeting choice dialog", async (status) => {
+    const billingError = "Tape couldn’t add the bot because the team’s recording account needs more credits. To record now, use Tape Desktop on your Mac. Ask your Tape admin to add credits.";
     vi.mocked(fetch)
       .mockResolvedValueOnce(
         json(
@@ -448,7 +449,7 @@ describe("meeting form interactions", () => {
           409,
         ),
       )
-      .mockResolvedValueOnce(json({}, 401));
+      .mockResolvedValueOnce(json(status === 402 ? { error: billingError } : {}, status));
 
     render(<MeetingLinkForm />);
     fillLink();
@@ -462,10 +463,12 @@ describe("meeting form interactions", () => {
       }),
     );
 
-    expect(await screen.findByRole("link", { name: "Sign in" })).toBeTruthy();
-    expect(
-      screen.getByRole("dialog", { name: "Which meeting uses this link?" }),
-    ).toBeTruthy();
+    const dialog = screen.getByRole("dialog", { name: "Which meeting uses this link?" });
+    if (status === 402) {
+      expect(dialog.contains(await screen.findByText(billingError))).toBe(true);
+    } else {
+      expect(dialog.contains(await screen.findByRole("link", { name: "Sign in" }))).toBe(true);
+    }
   });
 
   it("closes the recovery choice with Escape and restores focus", async () => {

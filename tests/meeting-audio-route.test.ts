@@ -59,8 +59,11 @@ vi.mock("@/lib/vendors/recall", () => ({
   retrieveRecallRecording,
 }));
 
+const { execute, recordingMp3 } = vi.hoisted(() => ({ execute: vi.fn(), recordingMp3: vi.fn() }));
+vi.mock("@/lib/media-conversion", () => ({ recordingMp3 }));
 vi.mock("@/db/client", () => ({
   db: {
+    execute,
     select: () => ({
       from: () => ({
         innerJoin: () => ({
@@ -92,6 +95,8 @@ async function getMeetingAudio(
 
 describe("GET /api/meetings/[meetingId]/audio", () => {
   afterEach(() => {
+    execute.mockReset();
+    recordingMp3.mockReset();
     generateAudioWaveform.mockReset();
     createReadUrl.mockReset();
     findRecallRecordingMediaUrl.mockReset();
@@ -411,6 +416,38 @@ describe("GET /api/meetings/[meetingId]/audio", () => {
     expect(response.headers.get("location")).toBeNull();
     expect(fetchMock).toHaveBeenCalledWith("https://r2.example.com/audio.mp3", expect.objectContaining({ cache: "no-store" }));
     await expect(response.text()).resolves.toBe("fake mp3");
+  });
+
+  it("serves a verified recording part without contacting Recall", async () => {
+    const id = "33333333-3333-4333-8333-333333333333";
+    const key = `recall/${id}/video_mixed`;
+    getCurrentUser.mockResolvedValue({ id: "user_123", email: "user@example.com" });
+    getWorkspace.mockResolvedValue({ teamId: "team_123" });
+    limit.mockResolvedValue([{ recallBotId: "bot", recallRecordingId: id }]);
+    execute.mockResolvedValueOnce({ rows: [{ object_key: key }] });
+    createReadUrl.mockResolvedValue("https://bucket.example.com/video");
+
+    const response = await getMeetingAudio();
+
+    expect(response.headers.get("location")).toBe("https://bucket.example.com/video");
+    expect(createReadUrl).toHaveBeenCalledWith({ key });
+    expect(toQuery(execute.mock.calls[0][0]).params).toContain("11111111-1111-4111-8111-111111111111");
+    expect(retrieveRecallBot).not.toHaveBeenCalled();
+    expect(retrieveRecallRecording).not.toHaveBeenCalled();
+  });
+
+  it("exports MP3 audio from archived video", async () => {
+    const id = "33333333-3333-4333-8333-333333333333";
+    getCurrentUser.mockResolvedValue({ id: "user_123", email: "user@example.com" });
+    getWorkspace.mockResolvedValue({ teamId: "team_123" });
+    limit.mockResolvedValue([{ recallRecordingId: id, title: "Meeting" }]);
+    execute.mockResolvedValueOnce({ rows: [{ object_key: `recall/${id}/video_mixed` }] });
+    createReadUrl.mockResolvedValue("https://bucket.example.com/video");
+    recordingMp3.mockResolvedValue(new TextEncoder().encode("mp3"));
+    const response = await getMeetingAudio("https://app.example.com/audio?download=1");
+    expect(recordingMp3).toHaveBeenCalledWith("https://bucket.example.com/video");
+    expect(response.headers.get("content-type")).toBe("audio/mpeg");
+    await expect(response.text()).resolves.toBe("mp3");
   });
 
   it("redirects Recall recordings to the vendor audio URL when no R2 asset exists", async () => {

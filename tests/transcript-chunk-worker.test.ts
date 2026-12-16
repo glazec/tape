@@ -18,8 +18,10 @@ const {
   select: vi.fn(),
 }));
 
+const { execute } = vi.hoisted(() => ({ execute: vi.fn() }));
 vi.mock("@/db/client", () => ({
   db: {
+    execute,
     select,
   },
 }));
@@ -182,6 +184,30 @@ describe("transcript chunk worker", () => {
       }),
     ).rejects.toThrow("unsafe");
     expect(runProcess).not.toHaveBeenCalled();
+  });
+
+  it("extracts transcript chunks from archived MP4 after provider expiry", async () => {
+    const id = "33333333-3333-4333-8333-333333333333";
+    select.mockReturnValue({ from: () => ({ where: () => ({
+      limit: async () => [{ teamId: "team" }],
+    }) }) });
+    execute.mockResolvedValueOnce({ rows: [{ object_key: `recall/${id}/video_mixed` }] });
+    const url = "https://bucket.account.r2.cloudflarestorage.com/recording";
+    createReadUrl.mockResolvedValue(url);
+    const runProcess = vi.fn()
+      .mockResolvedValueOnce(new TextEncoder().encode("60"))
+      .mockResolvedValueOnce(new Uint8Array([1, 2, 3]));
+    const { createTranscriptChunkWorkerAdapter } = await import("@/lib/transcript-chunk-worker");
+    const adapter = createTranscriptChunkWorkerAdapter({
+      createReadUrl, ffmpegPath: "ffmpeg", ffprobePath: "ffprobe", putObject: vi.fn(), runProcess,
+    });
+    await adapter.prepareTranscriptAudioChunks({
+      keyterms: [], meetingId: "meeting", recallBotId: "bot",
+      recallRecordingId: id, transcriptJobId: "job",
+    });
+    expect(runProcess.mock.calls[0][1]).toContain(url);
+    expect(retrieveRecallBot).not.toHaveBeenCalled();
+    expect(retrieveRecallRecording).not.toHaveBeenCalled();
   });
 
   it("retrieves a fresh Recall URL when the recovery worker starts", async () => {

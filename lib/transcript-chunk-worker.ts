@@ -1,3 +1,4 @@
+import { archivedRecordingUrls } from "@/lib/recording-archive";
 import { eq } from "drizzle-orm";
 import { NonRetriableError } from "inngest";
 
@@ -138,6 +139,8 @@ async function resolveTranscriptSourceUrl(
   }
 
   if (input.recallBotId || input.recallRecordingId) {
+    const archived = await archivedRecordingUrls(input.meetingId, input.recallRecordingId);
+    if (archived) return archived.videoUrl;
     const artifact = input.recallBotId
       ? await retrieveRecallBot(input.recallBotId)
       : await retrieveRecallRecording(input.recallRecordingId as string);

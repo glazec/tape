@@ -1321,6 +1321,7 @@ describe("vendor job creation", () => {
       body.automatic_video_output.in_call_not_recording.b64_data,
     );
     expect(body.recording_config).toEqual({
+      retention: { type: "timed", hours: 168 },
       video_mixed_participant_video_when_screenshare: "hide",
       realtime_endpoints: [
         {
@@ -1443,6 +1444,7 @@ describe("vendor job creation", () => {
         source: "local_recorder_sdk",
       },
       recording_config: {
+        retention: { type: "timed", hours: 168 },
         metadata: {
           clientRecordingId: "local_recording_123",
           fallbackIntentId: "intent_123",
@@ -1587,6 +1589,7 @@ describe("vendor job creation", () => {
         },
       },
       recording_config: {
+        retention: { type: "timed", hours: 168 },
         video_mixed_participant_video_when_screenshare: "hide",
         realtime_endpoints: [
           {

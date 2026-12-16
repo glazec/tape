@@ -137,7 +137,31 @@ export const transcribeMeetingInChunks = imageWorkerInngest.createFunction(
   },
 );
 
+const archiveRecallRecordings = imageWorkerInngest.createFunction(
+  {
+    id: "archive-recall-recordings",
+    concurrency: 1,
+    retries: 2,
+    triggers: [{ cron: "*/15 * * * *" }, { event: "meeting/archive.reconcile" }],
+  },
+  async ({ step }) => {
+    const { pendingRecordingArchives, archiveRecording } = await import("@/lib/archive-recall");
+    const pending = await step.run("find-recordings", pendingRecordingArchives);
+    let failed = 0;
+    for (const { id } of pending) {
+      try {
+        await step.run(`archive-${id}`, () => archiveRecording(id));
+      } catch {
+        failed++;
+      }
+    }
+    if (failed) throw new Error(`Failed to archive ${failed} recordings`);
+    return { checked: pending.length };
+  },
+);
+
 export const functions = [
   extractMeetingVideoFrames,
   transcribeMeetingInChunks,
+  archiveRecallRecordings,
 ];

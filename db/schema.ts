@@ -111,6 +111,7 @@ export const assetType = pgEnum("asset_type", [
   "synthesized_audio",
   "video_frame",
   "transcript_source",
+  "recall_archive",
 ]);
 export const jobStatus = pgEnum("job_status", [
   "queued",

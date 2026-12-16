@@ -1,3 +1,4 @@
+import { isArchiveHost } from "@/lib/r2";
 import { spawn } from "node:child_process";
 import { basename } from "node:path";
 import type { Readable } from "node:stream";
@@ -438,7 +439,7 @@ function parseTrustedVideoUrl(videoUrl: string) {
     throw new Error("Video URL must be a valid public HTTPS URL");
   }
 
-  if (!TRUSTED_VIDEO_HOSTS.has(parsed.hostname)) {
+  if (!TRUSTED_VIDEO_HOSTS.has(parsed.hostname) && !isArchiveHost(parsed.hostname)) {
     throw new Error("Video URL must use a trusted Recall S3 hostname");
   }
 

@@ -36,7 +36,8 @@ vi.mock("@/lib/auth", () => ({
   getCurrentUser,
 }));
 
-vi.mock("@/lib/vendors/recall", () => ({
+vi.mock("@/lib/vendors/recall", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/vendors/recall")>()),
   scheduleRecallBot,
 }));
 
@@ -1012,6 +1013,27 @@ describe("POST /api/meetings/link", () => {
     });
     expect(scheduleRecallBot).not.toHaveBeenCalled();
     expect(createScheduledMeetingBot).not.toHaveBeenCalled();
+  });
+
+  it("explains provider billing when adding a Meet bot from the choice dialog", async () => {
+    const { RecallBotSchedulingError } = await import("@/lib/vendors/recall");
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://app.example.com");
+    getCurrentUser.mockResolvedValue({ id: "user_123", email: "user@example.com" });
+    createScheduledMeetingBot.mockResolvedValue({ meetingId: "meeting", teamId: "team" });
+    scheduleRecallBot.mockRejectedValue(new RecallBotSchedulingError(402, "Payment Required"));
+
+    const response = await postMeetingLink({
+      meetingUrl: "https://meet.google.com/abc-defg-hij",
+      createSeparateMeeting: true,
+      showExistingBot: true,
+    });
+
+    expect(response.status).toBe(402);
+    await expect(response.json()).resolves.toMatchObject({
+      code: "bot_provider_payment_required",
+      error: "Tape couldn’t add the bot because the team’s recording account needs more credits. To record now, use Tape Desktop on your Mac. Ask your Tape admin to add credits.",
+    });
+    expect(markMeetingBotFailed).toHaveBeenCalledWith({ meetingId: "meeting" });
   });
 
   it("returns 502 when Recall scheduling fails", async () => {
