@@ -321,11 +321,19 @@ enum LocalRecorderSnapshot {
         let permissions = RecorderAppModel(snapshotBearerToken: "token")
         permissions.permissionChecklist.microphone = .granted
         permissions.statusText = "Finish access setup"
+        let requestingAccess = RecorderAppModel(snapshotBearerToken: "token")
+        requestingAccess.permissionChecklist = permissions.permissionChecklist
+        requestingAccess.isRequestingPermissions = true
+        let retryAccess = RecorderAppModel(snapshotBearerToken: "token", hasRequestedAccessibility: true)
+        retryAccess.permissionChecklist = permissions.permissionChecklist
+        retryAccess.permissionChecklist.accessibility = .denied
+        retryAccess.statusText = "Enable accessibility in Settings"
 
         return [
             ("signed-out", signedOut), ("upcoming", upcoming), ("recording", recording),
             ("interrupted", interrupted), ("audio-gaps", gaps),
             ("upload-issue", uploadIssue), ("settings", settings), ("permissions", permissions),
+            ("permissions-requesting", requestingAccess), ("permissions-retry", retryAccess),
             ("meeting-picker", picker), ("end-prompt", prompt),
             ("upload-receipt", receipt), ("recording-conflict", conflict),
             ("recording-unavailable", serverUnavailable),
@@ -359,6 +367,10 @@ enum LocalRecorderSnapshot {
 
         let frameView = window.contentView?.superview ?? controller.view
         frameView.layoutSubtreeIfNeeded()
+        if frameView.bounds.isEmpty {
+            window.setContentSize(controller.view.fittingSize)
+            frameView.layoutSubtreeIfNeeded()
+        }
         let bounds = frameView.bounds
         let rep = NSBitmapImageRep(
             bitmapDataPlanes: nil,

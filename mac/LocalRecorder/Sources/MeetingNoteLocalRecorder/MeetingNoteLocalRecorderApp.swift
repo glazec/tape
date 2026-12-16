@@ -345,7 +345,7 @@ final class RecorderAppModel: NSObject, ObservableObject, UNUserNotificationCent
     private var recallSDKMeterSession: SystemAudioTrackRecorder?
     var recallSDKMeterGeneration = 0
     private var monitoringTimer: Timer?
-    private var permissionRefreshTask: Task<Void, Never>?
+    private(set) var hasRequestedAccessibility = false
     private var fallbackNotificationCountsByIntentId: [String: Int] = [:]
     private var fallbackNotificationNextDatesByIntentId: [String: Date] = [:]
     var endPromptPolicy = RecorderEndPromptPolicy(scheduledEnd: nil)
@@ -424,13 +424,14 @@ final class RecorderAppModel: NSObject, ObservableObject, UNUserNotificationCent
 
 
     #if DEBUG
-    init(snapshotBearerToken: String) {
+    init(snapshotBearerToken: String, hasRequestedAccessibility: Bool = false) {
         self.credentialStore = LocalRecorderKeychainCredentialStore(service: "snapshot", account: "snapshot")
         self.uploadQueue = LocalRecordingUploadQueue(
             directoryURL: FileManager.default.temporaryDirectory.appendingPathComponent("tape-snapshot-queue")
         )
         self.serverURLText = "https://tape.example"
         self.bearerToken = snapshotBearerToken
+        self.hasRequestedAccessibility = hasRequestedAccessibility
         super.init()
     }
     #endif
@@ -464,7 +465,7 @@ final class RecorderAppModel: NSObject, ObservableObject, UNUserNotificationCent
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor in
-                await self?.refreshPermissionsAndStartIfReady()
+                await self?.refreshPermissionsAndStartIfReady(onActivation: true)
             }
         }
         Task {
@@ -712,7 +713,6 @@ final class RecorderAppModel: NSObject, ObservableObject, UNUserNotificationCent
                 statusText = "Permissions ready"
             }
 
-            await refreshPermissions()
             if canMonitor {
                 startMonitoring()
             }
@@ -1337,8 +1337,6 @@ final class RecorderAppModel: NSObject, ObservableObject, UNUserNotificationCent
         stopLevelTest()
         monitoringTimer?.invalidate()
         monitoringTimer = nil
-        permissionRefreshTask?.cancel()
-        permissionRefreshTask = nil
         activeClient = nil
         activeRecordingTitle = nil
         resetAudioLevels()
@@ -1493,18 +1491,25 @@ final class RecorderAppModel: NSObject, ObservableObject, UNUserNotificationCent
     }
 
     private func refreshPermissions() async {
-        permissionChecklist = PermissionChecklist(
+        let notifications = await currentNotificationPermission()
+        let current = PermissionChecklist(
             microphone: currentMicrophonePermission(),
             screenCapture: currentScreenCapturePermission(),
             accessibility: currentAccessibilityPermission(),
-            notifications: await currentNotificationPermission(),
+            notifications: notifications,
             startAtLogin: currentStartAtLoginPermission()
         )
+        if current != permissionChecklist {
+            permissionChecklist = current
+        }
     }
 
-    private func refreshPermissionsAndStartIfReady() async {
+    private func refreshPermissionsAndStartIfReady(onActivation: Bool = false) async {
         guard !isRestoringSession else { return }
+        if onActivation && isRequestingPermissions { return }
+        let previous = permissionChecklist
         await refreshPermissions()
+        if onActivation && !canMonitor && previous == permissionChecklist { return }
         if isSignedIn {
             startMonitoring()
         }
@@ -1555,49 +1560,36 @@ final class RecorderAppModel: NSObject, ObservableObject, UNUserNotificationCent
     }
 
     private func requestAccessibilityPermission() -> PermissionGrant {
+        if currentAccessibilityPermission() == .granted { return .granted }
+        // The macOS prompt opens Settings itself. Only an explicit retry needs a deep link.
+        if hasRequestedAccessibility {
+            openAccessibilitySettings()
+            return .denied
+        }
+        hasRequestedAccessibility = true
         // Literal key avoids kAXTrustedCheckOptionPrompt, a global var that
         // Swift 6 strict concurrency rejects on the main actor.
         let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
-
-        if AXIsProcessTrustedWithOptions(options) {
-            return .granted
-        }
-
-        openAccessibilitySettings()
-        return .denied
+        return AXIsProcessTrustedWithOptions(options) ? .granted : .denied
     }
 
     private func openAccessibilitySettings() {
-        openPrivacySettings(
-            pane: "Privacy_Accessibility",
-            until: { $0.accessibility == .granted }
-        )
+        openPrivacySettings(pane: "Privacy_Accessibility")
     }
 
     private func openMicrophoneSettings() {
-        openPrivacySettings(
-            pane: "Privacy_Microphone",
-            until: { $0.microphone == .granted }
-        )
+        openPrivacySettings(pane: "Privacy_Microphone")
     }
 
     private func openScreenCaptureSettings() {
-        openPrivacySettings(
-            pane: "Privacy_ScreenCapture",
-            until: { $0.screenCapture == .granted }
-        )
+        openPrivacySettings(pane: "Privacy_ScreenCapture")
     }
 
-    private func openPrivacySettings(
-        pane: String,
-        until isSatisfied: @escaping (PermissionChecklist) -> Bool
-    ) {
+    private func openPrivacySettings(pane: String) {
         let value = "x-apple.systempreferences:com.apple.preference.security?\(pane)"
-        guard let url = URL(string: value), NSWorkspace.shared.open(url) else {
-            return
+        if let url = URL(string: value) {
+            NSWorkspace.shared.open(url)
         }
-
-        pollPermissionsUntil(isSatisfied)
     }
 
     private func openNotificationSettings() {
@@ -1612,7 +1604,6 @@ final class RecorderAppModel: NSObject, ObservableObject, UNUserNotificationCent
             }
 
             if NSWorkspace.shared.open(url) {
-                pollPermissionsUntil { $0.notifications == .granted }
                 return
             }
         }
@@ -1626,25 +1617,6 @@ final class RecorderAppModel: NSObject, ObservableObject, UNUserNotificationCent
         }
 
         NSWorkspace.shared.open(url)
-    }
-
-    private func pollPermissionsUntil(
-        _ isSatisfied: @escaping (PermissionChecklist) -> Bool
-    ) {
-        permissionRefreshTask?.cancel()
-        permissionRefreshTask = Task { @MainActor in
-            for _ in 0..<30 {
-                try? await Task.sleep(for: .seconds(1))
-                guard !Task.isCancelled else {
-                    return
-                }
-
-                await refreshPermissionsAndStartIfReady()
-                if isSatisfied(permissionChecklist) {
-                    return
-                }
-            }
-        }
     }
 
     private func currentScreenCapturePermission() -> PermissionGrant {

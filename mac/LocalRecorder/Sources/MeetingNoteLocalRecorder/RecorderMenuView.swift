@@ -614,7 +614,7 @@ struct RecorderMenuView: View {
                 isActionDisabled: true
             )
         }
-        if model.isRequestingPermissions {
+        if model.isRequestingPermissions && model.nextPermissionStep == nil {
             return RecorderSummaryState(
                 eyebrow: "Setting up",
                 tone: TapePalette.amber,
@@ -670,15 +670,19 @@ struct RecorderMenuView: View {
             )
         }
         if let step = model.nextPermissionStep {
-            let opensSettings = step == .alerts && model.permissionChecklist.notifications == .denied
+            let actionTitle = switch step {
+            case .alerts where model.permissionChecklist.notifications == .denied: "Open Alerts Settings"
+            case .accessibility where model.hasRequestedAccessibility: "Open Accessibility Settings"
+            default: step.actionTitle
+            }
             return RecorderSummaryState(
                 eyebrow: "Setup · \(model.permissionChecklist.grantedSetupCount + 1) of 4",
                 tone: TapePalette.amber,
                 title: step.statusTitle,
                 detail: step.statusDetail,
-                actionTitle: opensSettings ? "Open Alerts Settings" : step.actionTitle,
+                actionTitle: actionTitle,
                 actionKind: .primary,
-                isActionDisabled: false
+                isActionDisabled: model.isRequestingPermissions
             )
         }
         if model.recordingStartFailure == .signInRequired {

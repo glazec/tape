@@ -45,6 +45,7 @@ void installMicrophoneMock(void) {
   writeFileSync(join(directory, "Probe.swift"), `
 import AVFoundation
 import Foundation
+import CoreFoundation
 import Combine
 ${meterLevelsType}
 @_silgen_name("installMicrophoneMock") func installMicrophoneMock()
@@ -55,7 +56,7 @@ struct SilenceTracker {
 }
 enum PermissionGrant: Sendable { case unknown, granted, denied }
 enum RecorderPermissionStep { case microphone, accessibility, screenAndSystemAudio, alerts }
-struct Checklist {
+struct Checklist: Equatable {
   var microphone = PermissionGrant.unknown
   var screenCapture = PermissionGrant.unknown
   var accessibility = PermissionGrant.unknown
@@ -64,7 +65,11 @@ struct Checklist {
 }
 typealias PermissionChecklist = Checklist
 func CGPreflightScreenCaptureAccess() -> Bool { CommandLine.arguments.contains("screen-granted") }
-func AXIsProcessTrusted() -> Bool { CommandLine.arguments.contains("accessibility-granted") }
+@MainActor final class NSWorkspace {
+  static let shared = NSWorkspace()
+  var opened: [URL] = []
+  @discardableResult func open(_ url: URL) -> Bool { opened.append(url); return true }
+}
 struct NotificationSettings {
   enum Status { case authorized, provisional, ephemeral, notDetermined, denied }
   var authorizationStatus: Status
@@ -75,10 +80,40 @@ struct NotificationCenterStub {
   }
 }
 @MainActor final class RefreshProbe {
-  var permissionChecklist = Checklist()
+  var permissionChecklist = Checklist() { didSet { updates += 1 } }
+  var updates = 0
+  var checks = 0
+  var monitoringStarts = 0
+  var isRestoringSession = false
+  var isRequestingPermissions = false
+  var isSignedIn = true
+  var canMonitor: Bool {
+    isSignedIn && permissionChecklist.microphone == .granted && permissionChecklist.screenCapture == .granted
+      && permissionChecklist.accessibility == .granted && permissionChecklist.notifications == .granted
+  }
+  var accessibilityGranted = CommandLine.arguments.contains("accessibility-granted")
+  func AXIsProcessTrusted() -> Bool { checks += 1; return accessibilityGranted }
+  var hasRequestedAccessibility = false
+  var prompts = 0
+  func AXIsProcessTrustedWithOptions(_ options: CFDictionary) -> Bool {
+    precondition((options as NSDictionary)["AXTrustedCheckOptionPrompt"] as? Bool == true)
+    prompts += 1
+    return accessibilityGranted
+  }
+  func startMonitoring() { monitoringStarts += 1 }
   let notificationCenter = NotificationCenterStub()
   func currentStartAtLoginPermission() -> PermissionGrant { .unknown }
-${method("refreshPermissions()", "private func refreshPermissionsAndStartIfReady()")}
+${method("refreshPermissions()", "private func refreshPermissionsAndStartIfReady(")}
+${method("refreshPermissionsAndStartIfReady(", "private func requestMicrophonePermission()")}
+${method("requestAccessibilityPermission()", "private func openAccessibilitySettings()")}
+${method("openAccessibilitySettings()", "private func currentScreenCapturePermission()")}
+  func openSettings() {
+    openAccessibilitySettings()
+    openMicrophoneSettings()
+    openScreenCaptureSettings()
+    openNotificationSettings()
+  }
+  func activate() async { await refreshPermissionsAndStartIfReady(onActivation: true) }
 ${method("currentScreenCapturePermission()", "private func currentAccessibilityPermission()")}
 ${method("currentAccessibilityPermission()", "private func currentMicrophonePermission()")}
 ${method("currentMicrophonePermission()", "private func currentNotificationPermission()")}
@@ -164,7 +199,45 @@ ${method("observeAudioLevel(source:", "func toggleLevelTest()")}
   @MainActor static func main() async {
     installMicrophoneMock()
     let probe = Probe()
-    if CommandLine.arguments.contains("refresh") {
+    if CommandLine.arguments.contains("accessibility-prompt") {
+      let refresh = RefreshProbe()
+      precondition(refresh.requestAccessibilityPermission() == .denied)
+      precondition(refresh.prompts == 1 && NSWorkspace.shared.opened.isEmpty)
+      precondition(refresh.requestAccessibilityPermission() == .denied)
+      precondition(NSWorkspace.shared.opened.first?.query == "Privacy_Accessibility")
+      refresh.accessibilityGranted = true
+      precondition(refresh.requestAccessibilityPermission() == .granted)
+      print("prompts=\\(refresh.prompts);opens=\\(NSWorkspace.shared.opened.count)")
+    } else if CommandLine.arguments.contains("activation") {
+      let refresh = RefreshProbe()
+      refresh.isRestoringSession = true
+      await refresh.activate()
+      refresh.isRestoringSession = false
+      refresh.isRequestingPermissions = true
+      await refresh.activate()
+      precondition(refresh.checks == 0 && refresh.monitoringStarts == 0)
+      refresh.isRequestingPermissions = false
+      refresh.isSignedIn = false
+      await refresh.activate()
+      precondition(refresh.checks == 1 && refresh.monitoringStarts == 0)
+      refresh.isSignedIn = true
+      await refresh.refreshPermissionsAndStartIfReady()
+      print("ready=\\(refresh.canMonitor);updates=\\(refresh.updates);monitoring=\\(refresh.monitoringStarts)")
+    } else if CommandLine.arguments.contains("settings") {
+      let refresh = RefreshProbe()
+      await refresh.refreshPermissions()
+      refresh.openSettings()
+      try? await Task.sleep(for: .milliseconds(1400))
+      print("opens=\\(NSWorkspace.shared.opened.count);checks=\\(refresh.checks);updates=\\(refresh.updates);monitoring=\\(refresh.monitoringStarts)")
+      await refresh.activate()
+      print("unchanged=\\(refresh.updates);monitoring=\\(refresh.monitoringStarts)")
+      refresh.accessibilityGranted = true
+      await refresh.activate()
+      print("ready=\\(refresh.canMonitor);updates=\\(refresh.updates);monitoring=\\(refresh.monitoringStarts)")
+      refresh.accessibilityGranted = false
+      await refresh.activate()
+      print("ready=\\(refresh.canMonitor);updates=\\(refresh.updates);monitoring=\\(refresh.monitoringStarts)")
+    } else if CommandLine.arguments.contains("refresh") {
       let refresh = RefreshProbe()
       // Simulate stale UI state from an older process. Live checks must replace it.
       refresh.permissionChecklist = Checklist(microphone: .granted, screenCapture: .granted, accessibility: .granted, notifications: .granted)
@@ -241,6 +314,21 @@ for (const [name, status, granted, expected] of [
 }
 test("Accessibility Allow works before sign in and serializes duplicate clicks", () => {
   assert.equal(run(["setup"], 0, 0).stdout.trim(), "setup completed");
+});
+test("Accessibility prompts once and only an explicit retry opens Settings", () => {
+  assert.equal(run(["accessibility-prompt"], 0, 0).stdout.trim(), "prompts=1;opens=1");
+});
+test("activation ignores pending prompts but login still reports missing grants", () => {
+  assert.equal(run(["activation"], 3, 0).stdout.trim(), "ready=false;updates=1;monitoring=1");
+});
+test("Settings stays quiet until activation, then a changed grant resumes monitoring once", () => {
+  const result = run(["settings", "screen-granted", "notifications-granted"], 3, 0);
+  assert.deepEqual(result.stdout.trim().split("\n"), [
+    "opens=4;checks=1;updates=1;monitoring=0",
+    "unchanged=1;monitoring=0",
+    "ready=true;updates=2;monitoring=1",
+    "ready=false;updates=3;monitoring=2",
+  ]);
 });
 test("restart waits for a replacement and ignores duplicate clicks", () => {
   assert.equal(run(["restart"], 0, 0).stdout.trim(), "terminations=1;launches=1;status=");

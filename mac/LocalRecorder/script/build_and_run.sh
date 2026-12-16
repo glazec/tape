@@ -12,7 +12,9 @@ BUILD_VERSION="${BUILD_VERSION:-$(date -u +%Y%m%d%H%M%S)}"
 BUILD_CONFIGURATION="${BUILD_CONFIGURATION:-debug}"
 LOGIN_SCHEME="meetingnote-local-recorder"
 AUTOMATIC_UPDATES=true
+SIGNING_PROFILE=Release
 if [[ "$BUILD_CONFIGURATION" != "release" ]]; then
+  SIGNING_PROFILE=Development
   APP_NAME="MeetingNoteLocalRecorderDev"
   APP_DISPLAY_NAME="Tape Desktop Dev"
   BUNDLE_ID="tech.inevitable.meeting-note.local-recorder.dev"
@@ -51,23 +53,15 @@ SIDECAR_DEST="$APP_RESOURCES/RecallDesktopSDKSidecar"
 
 # Check identity before stopping an app or replacing a bundle. The certificate
 # name is insufficient: a newly created certificate can reuse that name.
-if [[ "$BUILD_CONFIGURATION" == "release" ]]; then
-  RELEASE_CERT_SHA1="$(sed -n 's/.*certificate leaf = H"\([^" ]*\)".*/\1/p' "$ROOT_DIR/Resources/Release.requirement" | tr '[:lower:]' '[:upper:]')"
-  CODESIGN_IDENTITY="$(printf '%s' "${CODESIGN_IDENTITY:-$RELEASE_CERT_SHA1}" | tr '[:lower:]' '[:upper:]')"
-  if [[ "$CODESIGN_IDENTITY" != "$RELEASE_CERT_SHA1" ]]; then
-    echo "Refusing a different signing identity for the production app. Use the existing release certificate fingerprint." >&2
-    exit 1
-  fi
-  if ! security find-identity -v -p codesigning | grep -qF "$RELEASE_CERT_SHA1"; then
-    echo "The existing release certificate and private key are required. No app or permission was changed." >&2
-    exit 1
-  fi
-else
-  CODESIGN_IDENTITY="${CODESIGN_IDENTITY:-Meeting Note Local Dev}"
-  if ! security find-identity -v -p codesigning | grep -qF "$CODESIGN_IDENTITY"; then
-    echo "A stable development signing identity is required. Run script/create_signing_cert.sh once." >&2
-    exit 1
-  fi
+CERT_SHA1="$(sed -n 's/.*certificate leaf = H"\([[:xdigit:]]\{40\}\)"$/\1/p' "$ROOT_DIR/Resources/$SIGNING_PROFILE.requirement" | tr '[:lower:]' '[:upper:]')"
+CODESIGN_IDENTITY="$(printf '%s' "${CODESIGN_IDENTITY:-$CERT_SHA1}" | tr '[:lower:]' '[:upper:]')"
+if [[ ! "$CERT_SHA1" =~ ^[0-9A-F]{40}$ || "$CODESIGN_IDENTITY" != "$CERT_SHA1" ]]; then
+  echo "Refusing a different signing identity for $APP_DISPLAY_NAME. Use the pinned $SIGNING_PROFILE certificate fingerprint." >&2
+  exit 1
+fi
+if ! security find-identity -v -p codesigning | awk -v fingerprint="$CERT_SHA1" '$2 == fingerprint { found = 1 } END { exit !found }'; then
+  echo "The pinned $SIGNING_PROFILE certificate and private key are required ($CERT_SHA1). No app or permission was changed." >&2
+  exit 1
 fi
 
 cd "$ROOT_DIR"
@@ -201,11 +195,7 @@ codesign \
   --entitlements "$ADHOC_APP_ENTITLEMENTS" \
   --sign "$CODESIGN_IDENTITY" \
   "$APP_BUNDLE"
-if [[ "$BUILD_CONFIGURATION" == "release" ]]; then
-  "$ROOT_DIR/script/verify_release_identity.sh" "$APP_BUNDLE"
-else
-  codesign --verify --deep --strict "$APP_BUNDLE"
-fi
+"$ROOT_DIR/script/verify_app_identity.sh" "$APP_BUNDLE" "$SIGNING_PROFILE"
 
 if [[ "$MODE" == "--package" || "$MODE" == "package" ]]; then
   printf '%s\n' "$APP_BUNDLE"

@@ -117,18 +117,37 @@ describe("local recorder app packaging", () => {
     );
   });
 
-  it("rejects production bundles with a different permission identity", () => {
+  it.each([
+    ["Release", "tech.inevitable.meeting-note.local-recorder", "e4f95f1c739561ab5e86758f54d9488bc8c1c5c0"],
+    ["Development", "tech.inevitable.meeting-note.local-recorder.dev", "32c5927b5df05f13b90001de1c2069a810346524"],
+  ])("pins the %s bundle identifier and permission identity", (profile, bundleId, fingerprint) => {
     const buildScript = readFileSync(join(packageRoot, "script", "build_and_run.sh"), "utf8");
-    const verifier = readFileSync(join(packageRoot, "script", "verify_release_identity.sh"), "utf8");
-    const requirement = readFileSync(join(packageRoot, "Resources", "Release.requirement"), "utf8");
-    expect(requirement).toContain('identifier "tech.inevitable.meeting-note.local-recorder"');
-    expect(requirement).toContain('certificate leaf = H"e4f95f1c739561ab5e86758f54d9488bc8c1c5c0"');
-    expect(buildScript).toContain('"$ROOT_DIR/script/verify_release_identity.sh" "$APP_BUNDLE"');
+    const verifier = readFileSync(join(packageRoot, "script", "verify_app_identity.sh"), "utf8");
+    const requirement = readFileSync(join(packageRoot, "Resources", `${profile}.requirement`), "utf8");
+    expect(requirement.trim()).toBe(`identifier "${bundleId}" and certificate leaf = H"${fingerprint}"`);
+    expect(buildScript).toContain('"$ROOT_DIR/script/verify_app_identity.sh" "$APP_BUNDLE" "$SIGNING_PROFILE"');
     expect(buildScript).not.toContain('CODESIGN_IDENTITY="-"');
     expect(buildScript).toContain('APP_DISPLAY_NAME="Tape Desktop Dev"');
     expect(verifier).toContain('--test-requirement "=$REQUIREMENT"');
     expect(verifier).toContain('"$ACTUAL_REQUIREMENT" != "$REQUIREMENT"');
   });
+
+  it.each(["", "Meeting Note Local Dev", "-", "07E93D4E573498A9626CD41AC95690D4CF619225", "E4F95F1C739561AB5E86758F54D9488BC8C1C5C0"])(
+    "refuses an unpinned Dev identity before building, even with a matching name (%s)",
+    (identity) => {
+      const bin = makeTemporaryDirectory();
+      writeFileSync(join(bin, "security"), `#!/bin/sh
+echo '  1) 07E93D4E573498A9626CD41AC95690D4CF619225 "Meeting Note Local Dev"'
+`, { mode: 0o755 });
+      writeFileSync(join(bin, "swift"), "#!/bin/sh\nexit 77\n", { mode: 0o755 });
+      const result = spawnSync("bash", [join(packageRoot, "script", "build_and_run.sh"), "--package"], {
+        encoding: "utf8",
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, BUILD_CONFIGURATION: "debug", CODESIGN_IDENTITY: identity },
+      });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toMatch(/Refusing a different signing identity|pinned .*certificate and private key/);
+    },
+  );
 
   it.each(["-", "Tape Desktop Release", "32C5927B5DF05F13B90001DE1C2069A810346524"])(
     "rejects incompatible signing identity %s before building or launching",
