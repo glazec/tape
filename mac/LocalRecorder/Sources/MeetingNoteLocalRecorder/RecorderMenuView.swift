@@ -163,18 +163,18 @@ struct RecorderMenuView: View {
                     .transition(.tapeRevealContainer(reduceMotion: reduceMotion))
             }
         }
-        // Settings open and close on the same curve PanelWindowFitter uses for the
-        // window edge, so the content and the edge move together.
         .animation(reduceMotion ? nil : PanelWindowFitter.animation, value: model.isAdvancedExpanded)
         .frame(width: 340)
         .fixedSize(horizontal: false, vertical: true)
-        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
-            panelWindow.fit(contentHeight: height)
+        // MenuBarExtra sizes its own rounded panel from the content's ideal height.
+        .background {
+            if showsWindowChrome {
+                HostingWindowReader { panelWindow.window = $0 }
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
+                        panelWindow.fit(contentHeight: height)
+                    }
+            }
         }
-        // While the window and the content resize together, keep the content against the
-        // top edge so sections open downward instead of the whole window shifting.
-        .frame(maxHeight: .infinity, alignment: .top)
-        .background(HostingWindowReader { panelWindow.window = $0 })
         .background(TapePalette.paper.ignoresSafeArea())
         .foregroundStyle(TapePalette.ink)
     }
@@ -241,7 +241,7 @@ struct RecorderMenuView: View {
                     } else {
                         RecordingLevelsView(
                             levels: model.meterLevels,
-                            isInputPreview: model.activeRecordingBackend == .recallDesktopSDK
+                            isPlaybackPreview: model.activeRecordingBackend == .recallDesktopSDK
                         )
                             .transition(Self.captureStatusTransition)
                     }
@@ -803,15 +803,14 @@ struct RecorderMenuView: View {
     }
 }
 
-/// The menu bar panel grows with its content but does not shrink back, which leaves
-/// an empty translucent band. Resize it to the content, keeping the top edge pinned
-/// under the menu bar.
+/// Resize the standalone recorder window while keeping its top edge pinned.
 @MainActor
 final class PanelWindowFitter {
     weak var window: NSWindow? {
-        didSet { if let pendingHeight { fit(contentHeight: pendingHeight) } }
+        didSet { scheduleFit() }
     }
     private var pendingHeight: CGFloat?
+    private var isFitScheduled = false
     /// Height changes use a strong ease-out rather than a near-linear curve: the edge
     /// leaves quickly and settles softly. Content transitions and the window frame
     /// share these exact numbers so they move as one.
@@ -820,8 +819,24 @@ final class PanelWindowFitter {
     static let animation = Animation.timingCurve(curve.c0x, curve.c0y, curve.c1x, curve.c1y, duration: duration)
 
     func fit(contentHeight: CGFloat) {
-        guard let window else { pendingHeight = contentHeight; return }
-        pendingHeight = nil
+        pendingHeight = contentHeight
+        scheduleFit()
+    }
+
+    private func scheduleFit() {
+        guard window != nil, pendingHeight != nil, !isFitScheduled else { return }
+        isFitScheduled = true
+        // Geometry callbacks can run during constraint updates. Resize after that layout pass.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            isFitScheduled = false
+            guard let window, let pendingHeight else { return }
+            self.pendingHeight = nil
+            fitWindow(window, contentHeight: pendingHeight)
+        }
+    }
+
+    private func fitWindow(_ window: NSWindow, contentHeight: CGFloat) {
         // Measure against the content view: with a full-size content view the content
         // also fills the area under the titlebar, which contentLayoutRect excludes.
         let chrome = window.frame.height - (window.contentView?.frame.height ?? window.contentLayoutRect.height)
@@ -1199,25 +1214,27 @@ struct RecordingDestinationCard: View {
     }
 }
 
-/// Levels from the native recording tracks, or an input preview for SDK recordings.
+/// Levels from the native recording tracks, or a playback preview for SDK recordings.
 struct RecordingLevelsView: View {
     @ObservedObject var levels: RecorderMeterLevels
-    var isInputPreview: Bool
+    var isPlaybackPreview: Bool
     @State private var lastHeard = Date()
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let recent = levels.recentAudioLevels(at: context.date)
             HStack(spacing: 14) {
-                SourceLevel(title: "Mic", level: recent.microphone)
+                if !isPlaybackPreview {
+                    SourceLevel(title: "Mic", level: recent.microphone)
+                }
                 SourceLevel(title: "Mac sound", level: recent.systemAudio)
                 Spacer(minLength: 0)
-                if isInputPreview {
-                    Text("Mac input preview")
+                if isPlaybackPreview {
+                    Text("Playback preview")
                         .font(TapeType.sans(11))
                         .foregroundStyle(TapePalette.ash)
                         .fixedSize()
-                        .help("These levels show Mac input. The meeting recorder uses its own audio capture.")
+                        .help("Shows Mac playback volume. Recall captures the meeting microphone.")
                 } else {
                     silenceIndicator
                 }

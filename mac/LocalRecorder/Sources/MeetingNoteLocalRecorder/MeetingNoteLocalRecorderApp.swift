@@ -89,16 +89,19 @@ private final class LocalRecorderAppDelegate: NSObject, NSApplicationDelegate {
     @MainActor
     private func showRecorderWindow() {
         if recorderWindow == nil {
-            let controller = NSHostingController(rootView: RecorderMenuView(model: recorderAppModel, showsWindowChrome: true))
-            controller.safeAreaRegions = []
-            // PanelWindowFitter animates this window's height on the same curve as the
-            // content, so the hosting controller must not snap the frame to the content first.
-            controller.sizingOptions = []
-            let window = NSWindow(contentViewController: controller)
-            window.setContentSize(controller.view.fittingSize)
+            let content = NSHostingView(rootView: RecorderMenuView(model: recorderAppModel, showsWindowChrome: true))
+            content.safeAreaRegions = []
+            let size = content.fittingSize
+            content.sizingOptions = []
+            let window = NSWindow(
+                contentRect: NSRect(origin: .zero, size: size),
+                styleMask: [.titled, .closable, .miniaturizable],
+                backing: .buffered,
+                defer: false
+            )
             window.title = LocalRecorderAppIdentity.name
-            window.styleMask = [.titled, .closable, .miniaturizable]
             RecorderWindowChrome.apply(to: window)
+            window.contentView = content
             window.isReleasedWhenClosed = false
             window.center()
             recorderWindow = window
@@ -339,7 +342,7 @@ final class RecorderAppModel: NSObject, ObservableObject, UNUserNotificationCent
     private var levelTestTask: Task<Void, Never>?
     private var levelTestGeneration = 0
     private var levelTestTimeoutTask: Task<Void, Never>?
-    private var recallSDKMeterSession: AudioLevelTestSession?
+    private var recallSDKMeterSession: SystemAudioTrackRecorder?
     var recallSDKMeterGeneration = 0
     private var monitoringTimer: Timer?
     private var permissionRefreshTask: Task<Void, Never>?
@@ -1040,18 +1043,12 @@ final class RecorderAppModel: NSObject, ObservableObject, UNUserNotificationCent
         }
     }
 
-    /// The Recall Desktop SDK records in a separate process and reports no
-    /// audio levels, so run a meter-only capture alongside it to keep the
-    /// level bars, waveform, and silence detection alive.
+    /// Preview Mac playback without opening a second microphone stream alongside Recall.
     func startRecallSDKLevelMetering() {
         endPromptPolicy = RecorderEndPromptPolicy(scheduledEnd: activeTarget?.endsAt)
         audioLevels = Array(repeating: 0, count: Self.audioLevelSampleCount)
 
-        // The session takes ~1s to spin up (SCStream). A stop or a second
-        // start can land during that window, so tag this attempt with a
-        // generation token and stop any prior session; if the token is stale
-        // (or recording has since ended) once startup finishes, tear the new
-        // session down instead of leaking a live mic tap / SCStream.
+        // Stop the preview if recording ends while SCStream is starting.
         recallSDKMeterGeneration += 1
         let generation = recallSDKMeterGeneration
         recordingAudioGeneration += 1
@@ -1065,17 +1062,13 @@ final class RecorderAppModel: NSObject, ObservableObject, UNUserNotificationCent
                 await previousSession.stop()
             }
 
-            let session = AudioLevelTestSession(
-                microphoneDeviceUID: selectedMicrophoneUID,
-                usesVoiceProcessing: false,
-                onAudioLevel: { [weak self] source, level in
-                    let observedAt = Date()
-                    Task { @MainActor in
-                        guard self?.captureSessionID == captureID, self?.recordingAudioGeneration == audioGeneration else { return }
-                        self?.observeAudioLevel(source: source, level: level, at: observedAt)
-                    }
+            let session = SystemAudioTrackRecorder { [weak self] level in
+                let observedAt = Date()
+                Task { @MainActor in
+                    guard self?.captureSessionID == captureID, self?.recordingAudioGeneration == audioGeneration else { return }
+                    self?.observeAudioLevel(source: .computerAudio, level: level, at: observedAt)
                 }
-            )
+            }
 
             do {
                 try await session.start()

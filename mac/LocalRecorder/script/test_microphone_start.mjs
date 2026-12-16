@@ -5,6 +5,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
+test("Recall recording opens only a system audio preview alongside the SDK", () => {
+  const source = readFileSync(new URL("../Sources/MeetingNoteLocalRecorder/MeetingNoteLocalRecorderApp.swift", import.meta.url), "utf8");
+  const start = source.indexOf("func startRecallSDKLevelMetering()");
+  const end = source.indexOf("func stopRecallSDKLevelMetering()", start);
+  assert.ok(start >= 0 && end > start);
+  const metering = source.slice(start, end);
+  assert.match(metering, /SystemAudioTrackRecorder\s*\{/);
+  assert.doesNotMatch(metering, /AudioLevelTestSession|MicrophoneTrackRecorder|selectedMicrophoneUID/);
+});
+
 test("microphone retries processing failures with a fresh engine and cleans failed taps", () => {
   const directory = mkdtempSync(join(tmpdir(), "tape-mic-"));
   try {

@@ -361,12 +361,10 @@ final class AudioLevelTestSession {
 
     init(
         microphoneDeviceUID: String?,
-        usesVoiceProcessing: Bool = true,
         onAudioLevel: @escaping @Sendable (LocalRecorderAudioSource, Float) -> Void
     ) {
         self.microphoneRecorder = MicrophoneTrackRecorder(
             deviceUID: microphoneDeviceUID,
-            usesVoiceProcessing: usesVoiceProcessing,
             onAudioLevel: { level in
                 onAudioLevel(.microphone, level)
             }
