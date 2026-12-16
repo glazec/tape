@@ -107,6 +107,8 @@ GOOGLE_CLIENT_SECRET = os.environ.get("GOOGLE_CLIENT_SECRET", "").strip()
 FASTMCP_JWT_SIGNING_KEY = os.environ.get("FASTMCP_JWT_SIGNING_KEY", "").strip()
 OAUTH_STORAGE_PATH = os.environ.get("OAUTH_STORAGE_PATH", "./oauth_data").strip()
 ALLOWED_CLIENT_REDIRECT_URIS = [
+    "https://antigravity.google/oauth-callback",
+    "https://capy.ai/web/callbacks/mcp",
     "https://claude.ai/api/mcp/auth_callback",
     "https://chatgpt.com/connector/oauth/*",
     "https://chatgpt.com/connector_platform_oauth_redirect",

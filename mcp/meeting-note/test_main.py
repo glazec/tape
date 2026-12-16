@@ -139,6 +139,34 @@ class OAuthConfigurationTests(unittest.TestCase):
             main.ALLOWED_CLIENT_REDIRECT_URIS,
         )
 
+    def test_allows_only_the_documented_antigravity_callback(self):
+        from fastmcp.server.auth.redirect_validation import validate_redirect_uri
+
+        self.assertTrue(validate_redirect_uri(
+            "https://antigravity.google/oauth-callback", main.ALLOWED_CLIENT_REDIRECT_URIS,
+        ))
+        for uri in (
+            "https://antigravity.google/other",
+            "https://antigravity.google.attacker.example/oauth-callback",
+            "http://antigravity.google/oauth-callback",
+        ):
+            with self.subTest(uri=uri):
+                self.assertFalse(validate_redirect_uri(uri, main.ALLOWED_CLIENT_REDIRECT_URIS))
+
+    def test_allows_only_the_documented_capy_callback(self):
+        from fastmcp.server.auth.redirect_validation import validate_redirect_uri
+
+        self.assertTrue(validate_redirect_uri(
+            "https://capy.ai/web/callbacks/mcp", main.ALLOWED_CLIENT_REDIRECT_URIS,
+        ))
+        for uri in (
+            "https://capy.ai/other",
+            "https://capy.ai.attacker.example/web/callbacks/mcp",
+            "http://capy.ai/web/callbacks/mcp",
+        ):
+            with self.subTest(uri=uri):
+                self.assertFalse(validate_redirect_uri(uri, main.ALLOWED_CLIENT_REDIRECT_URIS))
+
     def test_allows_ipv6_loopback_callback(self):
         from fastmcp.server.auth.redirect_validation import validate_redirect_uri
 
