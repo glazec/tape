@@ -1,3 +1,9 @@
+import { createWriteStream } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Writable } from "node:stream";
+
 import { createReadUrl, putObject } from "@/lib/r2";
 import {
   createProcessRunner,
@@ -32,7 +38,7 @@ export function createMediaConversionAdapter(
     const sourceUrl = await dependencies.createReadUrl({
       key: input.sourceObjectKey,
     });
-    const body = await recordingMp3(sourceUrl, dependencies);
+    const body = await encodeMp3(sourceUrl, dependencies);
 
     await dependencies.putObject({
       key: input.audioObjectKey,
@@ -42,7 +48,28 @@ export function createMediaConversionAdapter(
   };
 }
 
-export function recordingMp3(
+// The bundled Linux ffmpeg crashes during DNS resolution. Give it a seekable
+// local file and keep the signed URL out of the process arguments.
+export async function recordingMp3(sourceUrl: string) {
+  const directory = await mkdtemp(join(tmpdir(), "tape-export-"));
+  try {
+    const path = join(directory, "video.mp4");
+    const response = await fetch(sourceUrl, {
+      redirect: "error",
+      signal: AbortSignal.timeout(600_000),
+    });
+    if (response.status !== 200 || !response.body) {
+      await response.body?.cancel();
+      throw new Error("Archived recording unavailable");
+    }
+    await response.body.pipeTo(Writable.toWeb(createWriteStream(path, { mode: 0o600 })));
+    return await encodeMp3(path);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
+function encodeMp3(
   sourceUrl: string,
   dependencies: Pick<MediaConversionDependencies, "ffmpegPath" | "runProcess"> = {
     ffmpegPath: getFfmpegPath(),
