@@ -32,34 +32,7 @@ export function createMediaConversionAdapter(
     const sourceUrl = await dependencies.createReadUrl({
       key: input.sourceObjectKey,
     });
-    const body = await dependencies.runProcess(
-      dependencies.ffmpegPath,
-      [
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-i",
-        sourceUrl,
-        "-vn",
-        "-map",
-        "0:a:0",
-        "-acodec",
-        "libmp3lame",
-        "-ar",
-        "44100",
-        "-ac",
-        "2",
-        "-b:a",
-        "128k",
-        "-f",
-        "mp3",
-        "pipe:1",
-      ],
-      {
-        maxStdoutBytes: MAX_CONVERTED_AUDIO_BYTES,
-        timeoutMs: MEDIA_CONVERSION_TIMEOUT_MS,
-      },
-    );
+    const body = await recordingMp3(sourceUrl, dependencies);
 
     await dependencies.putObject({
       key: input.audioObjectKey,
@@ -67,6 +40,43 @@ export function createMediaConversionAdapter(
       contentType: "audio/mpeg",
     });
   };
+}
+
+export function recordingMp3(
+  sourceUrl: string,
+  dependencies: Pick<MediaConversionDependencies, "ffmpegPath" | "runProcess"> = {
+    ffmpegPath: getFfmpegPath(),
+    runProcess: createProcessRunner(),
+  },
+) {
+  return dependencies.runProcess(
+    dependencies.ffmpegPath,
+    [
+      "-hide_banner",
+      "-loglevel",
+      "error",
+      "-i",
+      sourceUrl,
+      "-vn",
+      "-map",
+      "0:a:0",
+      "-acodec",
+      "libmp3lame",
+      "-ar",
+      "44100",
+      "-ac",
+      "2",
+      "-b:a",
+      "128k",
+      "-f",
+      "mp3",
+      "pipe:1",
+    ],
+    {
+      maxStdoutBytes: MAX_CONVERTED_AUDIO_BYTES,
+      timeoutMs: MEDIA_CONVERSION_TIMEOUT_MS,
+    },
+  );
 }
 
 export const convertVideoObjectToAudio = createMediaConversionAdapter({

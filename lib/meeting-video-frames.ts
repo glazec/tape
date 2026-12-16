@@ -1,3 +1,4 @@
+import { archivedRecordingUrls } from "@/lib/recording-archive";
 import { createHash } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 
@@ -10,6 +11,7 @@ import {
 import {
   assertSafeObjectKeySegment,
   buildMeetingObjectKey,
+  isArchiveHost,
   parseR2Env,
   putObject,
 } from "@/lib/r2";
@@ -59,13 +61,15 @@ export async function persistRecallMeetingVideoFrames(input: {
     throw new Error("Meeting not found");
   }
 
-  const recallArtifact = input.recallBotId
-    ? await retrieveRecallBot(input.recallBotId)
-    : await retrieveRecallRecording(input.recallRecordingId);
-  const artifacts = findRecallVideoFrameArtifacts(
-    recallArtifact,
-    input.recallRecordingId,
-  );
+  const archived = await archivedRecordingUrls(input.meetingId, input.recallRecordingId);
+  const artifacts = archived?.participantEventsUrl
+    ? { ...archived, participantEventsUrl: archived.participantEventsUrl }
+    : findRecallVideoFrameArtifacts(
+        input.recallBotId
+          ? await retrieveRecallBot(input.recallBotId)
+          : await retrieveRecallRecording(input.recallRecordingId),
+        input.recallRecordingId,
+      );
 
   if (!artifacts) {
     throw new Error("Recall video frame artifacts are unavailable");
@@ -231,7 +235,8 @@ function parseParticipantEventsUrl(value: string): URL {
   }
 
   const trustedHostname =
-    url.hostname === "recall.ai" || url.hostname.endsWith(".recall.ai");
+    url.hostname === "recall.ai" || url.hostname.endsWith(".recall.ai") ||
+    isArchiveHost(url.hostname);
 
   if (
     url.protocol !== "https:" ||

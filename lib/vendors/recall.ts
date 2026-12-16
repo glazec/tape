@@ -234,6 +234,7 @@ function groqAudioEndpoint(scope: string) {
 function buildRecallRealtimeRecordingConfig(webhookUrl: string) {
   const audio = groqAudioEndpoint("bot");
   return {
+    retention: { type: "timed", hours: 168 },
     ...(audio.length ? { audio_mixed_raw: {} } : {}),
     video_mixed_participant_video_when_screenshare: "hide",
     realtime_endpoints: [
@@ -257,6 +258,7 @@ function buildRecallDesktopSdkRealtimeRecordingConfig(
 ) {
   const audio = metadata?.meetingId ? groqAudioEndpoint(metadata.meetingId) : [];
   return {
+    retention: { type: "timed", hours: 168 },
     ...(audio.length ? { audio_mixed_raw: {} } : {}),
     metadata,
     participant_events: {},

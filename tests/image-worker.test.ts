@@ -106,7 +106,12 @@ describe("image worker", () => {
   it("registers serialized media functions with two retries", async () => {
     const { functions } = await import("@/services/image-worker/functions");
 
-    expect(functions).toHaveLength(2);
+    expect(functions).toHaveLength(3);
+    expect(functions[2].opts).toMatchObject({
+      id: "archive-recall-recordings",
+      concurrency: 1,
+      triggers: [{ cron: "*/15 * * * *" }, { event: "meeting/archive.reconcile" }],
+    });
     expect(functions[0].opts).toMatchObject({
       concurrency: 1,
       id: "extract-meeting-video-frames",

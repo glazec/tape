@@ -192,6 +192,8 @@ Continue recording accepts a Zoom or Google Meet link for one hour after the las
 
 Combined meetings show chronological recording parts with separate audio and transcript controls. Note questions, text and image exports, and completed followups include readable parts. Sharing a combined meeting does not grant access to its original sources. Speaker corrections link an immutable speaker group to a workspace contact. Select a name or meeting email, customize the preferred name, and reopen without losing the link. Change person and Unlink are explicit actions; contacts can have multiple confirmed emails or no email.
 
+New bot and Desktop SDK recordings use 168 hours of Recall retention. Every 15 minutes the image worker checks recent Tape recordings, copies available video, raw audio and participant data to private R2 storage, and verifies SHA256 against a full readback before linking files to the meeting. Playback, transcription recovery and frame extraction use the verified archive. After deploying the worker, run `npm run inngest:sync:image-worker` with the production worker URL and confirm that `archive-recall-recordings` is registered. Investigate failed runs before the source expires.
+
 Recall recording recovery checks started bot meetings every five minutes, independently of webhooks. Missing completion notifications and queued transcription dispatches are retried without creating another job. Started and unfinished meetings remain visible in the library.
 
 ### Intel search
