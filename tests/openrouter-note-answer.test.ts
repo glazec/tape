@@ -34,13 +34,14 @@ describe("note question model request", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ choices: [{ finish_reason: "length", message: { content: "{}" } }] })));
     await expect(generateMeetingNoteAnswer(input)).rejects.toThrow("token limit");
   });
-  it("sends validation feedback with the remaining deadline", async () => {
+  it.each([0, 1])("sends validation feedback with the time remaining after %i ms", async (elapsedMs) => {
     const fetch = vi.fn().mockResolvedValue(Response.json({ choices: [{ message: { content: "{}" } }] }));
     vi.stubGlobal("fetch", fetch);
     const timeout = vi.spyOn(AbortSignal, "timeout");
+    vi.spyOn(Date, "now").mockReturnValueOnce(0).mockReturnValue(elapsedMs);
     await generateMeetingNoteAnswer({ ...input, correction: "previous invalid answer", timeoutMs: 12_000 });
     const body = JSON.parse(fetch.mock.calls[0][1].body);
-    expect(timeout).toHaveBeenCalledWith(12_000);
+    expect(timeout).toHaveBeenCalledWith(12_000 - elapsedMs);
     expect(body.messages[2]).toEqual({ role: "assistant", content: "previous invalid answer" });
     expect(body.messages[3].content).toContain("Do not combine adjacent segments");
   });
