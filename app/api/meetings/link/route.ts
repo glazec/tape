@@ -39,7 +39,7 @@ import {
   getTeamBotProfile,
   getMeetingBotRecallCreateInput,
 } from "@/lib/meeting-bot-profile";
-import { scheduleRecallBot } from "@/lib/vendors/recall";
+import { RecallBotSchedulingError, scheduleRecallBot } from "@/lib/vendors/recall";
 import { retireScheduledRecallBot } from "@/lib/meeting-bot-retirement";
 import { SharedOnlyAccessError } from "@/lib/access-errors";
 import { providerCreditErrorResponse } from "@/lib/provider-credit";
@@ -319,6 +319,9 @@ async function createAndDispatchMeetingBot({
         userId: user.id,
       });
 
+      const billingResponse = botBillingErrorResponse(error);
+      if (billingResponse) return billingResponse;
+
       return Response.json(
         { error: "Meeting bot could not join" },
         { status: 502 },
@@ -387,6 +390,9 @@ async function createAndDispatchMeetingBot({
       userId: user.id,
     });
     await markMeetingBotFailed({ meetingId: scheduledMeeting.meetingId });
+
+    const billingResponse = botBillingErrorResponse(error);
+    if (billingResponse) return billingResponse;
 
     return Response.json({ error: "Meeting bot unavailable" }, { status: 502 });
   }
@@ -498,11 +504,25 @@ function selectBackToBackMeetings(meetings: PotentialMeeting[], now: Date) {
   });
 }
 
+function botBillingErrorResponse(error: unknown) {
+  if (!(error instanceof RecallBotSchedulingError) || error.status !== 402) {
+    return null;
+  }
+
+  return Response.json(
+    {
+      code: "bot_provider_payment_required",
+      error: "Tape couldn’t add the bot because the team’s recording account needs more credits. To record now, use Tape Desktop on your Mac. Ask your Tape admin to add credits.",
+    },
+    { status: 402 },
+  );
+}
+
 function handleMeetingLinkError(error: unknown) {
   if (error instanceof MeetingBotOrganizationError) {
     return Response.json({ error: error.message }, { status: 403 });
   }
-  const creditResponse = providerCreditErrorResponse(error);
+  const creditResponse = botBillingErrorResponse(error) ?? providerCreditErrorResponse(error);
 
   if (creditResponse) {
     return creditResponse;

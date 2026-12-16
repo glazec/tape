@@ -263,11 +263,12 @@ export function MeetingLinkForm() {
           response.status === 402 &&
           typeof responseBody?.error === "string"
         ) {
-          setState("error");
-          setMessage(responseBody.error);
           if (isConfirmingChoice) {
             setChoiceError(responseBody.error);
             setState("idle");
+          } else {
+            setState("error");
+            setMessage(responseBody.error);
           }
           return;
         }
