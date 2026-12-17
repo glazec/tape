@@ -32,10 +32,7 @@ export default async function SignInPage({
           <ProductLogo variant="light" />
         </div>
         <div className="relative">
-          <p className="font-mono text-label uppercase tracking-[0.2em] text-brand">
-            Meeting intelligence, owned by you
-          </p>
-          <h2 className="font-display mt-5 max-w-[16ch] text-display-2 tracking-[-0.02em] text-balance">
+          <h2 className="font-display max-w-[16ch] text-display-2 tracking-[-0.02em] text-balance">
             It&rsquo;s all on <em className="italic text-paper/55">Tape.</em>
           </h2>
           <ul className="mt-11 flex max-w-[36ch] flex-col gap-4">
@@ -76,10 +73,7 @@ export default async function SignInPage({
         </header>
         <div className="relative flex flex-1 items-center px-6 pb-16 sm:px-10 lg:px-16">
           <div className="w-full max-w-[26rem]">
-            <p className="font-mono text-label uppercase tracking-[0.2em] text-brand-ink">
-              Workspace access
-            </p>
-            <h1 className="font-display mt-5 text-display-3 tracking-[-0.02em] text-ink">
+            <h1 className="font-display text-display-3 tracking-[-0.02em] text-ink">
               Sign in to Tape.
             </h1>
             <p className="mt-4 text-[0.9375rem] leading-[1.7] text-pretty text-graphite">
@@ -98,7 +92,7 @@ export default async function SignInPage({
               <SignInForm callbackUrl={signInCallbackUrl} />
             </div>
             <p className="mt-9 border-t border-ink/10 pt-6 text-[0.875rem] leading-[1.7] text-pretty text-graphite">
-              New personal workspaces include $5 of provider credit. Existing
+              New personal workspaces include $5 of credit. Existing
               organization workspaces keep their current access.
             </p>
           </div>

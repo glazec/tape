@@ -22,7 +22,7 @@ describe("sign in page", () => {
     render(page);
     expect(screen.getByRole("heading", { name: "Sign in to Tape." })).toBeTruthy();
     expect(screen.getByText(/Use any Google account/)).toBeTruthy();
-    expect(screen.getByText(/include \$5 of provider credit/)).toBeTruthy();
+    expect(screen.getByText(/include \$5 of credit/)).toBeTruthy();
     expect(screen.getAllByRole("link", { name: /Tape home|Back to site/ })).toHaveLength(2);
   });
 

@@ -138,7 +138,7 @@ describe("MeetingRecoveryUploadPanel", () => {
       fireEvent.click(screen.getByRole("button", { name: "Upload audio" }));
 
       expect(
-        await screen.findByText("Recording uploaded. Transcription queued"),
+        await screen.findByText("Recording uploaded. Transcription started"),
       ).toBeTruthy();
       expect(fetch).toHaveBeenNthCalledWith(
         2,

@@ -31,16 +31,22 @@ export function MeetingHeaderMetadata({
     status,
   });
 
+  const showStatus = status !== "Ready" && status !== "Completed";
+
   return (
     <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm text-muted-foreground tabular-nums">
-      <span className="inline-flex items-center gap-1.5 text-foreground">
-        <span
-          aria-hidden="true"
-          className={cn("size-1.5 rounded-full", getStatusDotClassName(status))}
-        />
-        {status}
-      </span>
-      <MetadataPart>{platform}</MetadataPart>
+      {showStatus ? (
+        <span className="inline-flex items-center gap-1.5 text-foreground">
+          <span
+            aria-hidden="true"
+            className={cn("size-1.5 rounded-full", getStatusDotClassName(status))}
+          />
+          {status}
+        </span>
+      ) : (
+        <span className="sr-only">{status}</span>
+      )}
+      {showStatus ? <MetadataPart>{platform}</MetadataPart> : <span>{platform}</span>}
       {durationLabel ? <MetadataPart>{durationLabel}</MetadataPart> : null}
       {dateLabel ? <MetadataPart>{dateLabel}</MetadataPart> : null}
     </div>

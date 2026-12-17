@@ -84,8 +84,7 @@ export default async function UsagePage({ searchParams }: UsagePageProps) {
             Billing &amp; credits
           </h1>
           <p className="mt-2 text-sm leading-6 text-muted-foreground">
-            Review available credit and the provider costs created by your
-            workspace.
+            Review available credit and usage costs for your workspace.
           </p>
         </header>
 
@@ -109,7 +108,7 @@ export default async function UsagePage({ searchParams }: UsagePageProps) {
               <p className="mt-2 max-w-xl text-sm leading-6 text-muted-foreground">
                 {hasCreditLimit
                   ? summary.isCreditExhausted
-                    ? "New provider work is paused. Existing meetings remain available."
+                    ? "New recordings and AI features are paused. Existing meetings remain available."
                     : `${formatUsdMicros(summary.organizationAllTimeUsdMicros)} of ${formatUsdMicros(summary.creditLimitUsdMicros ?? 0)} consumed.`
                   : "This workspace does not have a credit limit."}
               </p>

@@ -510,7 +510,7 @@ export default async function TeamSettingsPage({ searchParams }: {
           </dl>
           {billingOverview.isCreditExhausted ? (
             <p className="mt-3 text-sm text-destructive">
-              New provider work is paused because the workspace has used its
+              New recordings and AI features are paused because the workspace has used its
               credit.
             </p>
           ) : null}

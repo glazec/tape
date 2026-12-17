@@ -322,10 +322,7 @@ export function MobileMeetingRecorder({
       </header>
       <section className="mx-auto flex w-full max-w-xl flex-col items-center gap-6 px-4 py-8 sm:px-6 sm:py-12">
         <div className="text-center">
-          <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-            Mobile recorder
-          </p>
-          <h1 className="mt-2 text-3xl font-semibold tracking-tight">
+          <h1 className="text-3xl font-semibold tracking-tight">
             Record this meeting
           </h1>
         </div>
@@ -333,7 +330,7 @@ export function MobileMeetingRecorder({
       <CardHeader className="border-b bg-muted/35">
         <CardTitle>{meetingTitle}</CardTitle>
         <CardDescription>
-          Record this meeting with your phone microphone.
+          Uses your phone microphone.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col items-center gap-6 py-8 text-center">

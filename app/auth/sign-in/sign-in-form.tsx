@@ -60,9 +60,6 @@ export function SignInForm({ callbackUrl }: { callbackUrl?: string }) {
         <GoogleMark />
         {isPending ? "Opening Google…" : "Continue with Google"}
       </button>
-      <p className="text-center font-mono text-label uppercase tracking-[0.16em] text-ash">
-        Any Google account · $5 included credit
-      </p>
       {error ? (
         <div
           role="alert"

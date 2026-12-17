@@ -21,7 +21,7 @@ it("shows a truthful queue state before a worker starts", async () => {
     job: { id: "job", input: { kind: "content", text: "Inference" }, status: "queued", completed: 0, total: 0, createdAt: new Date().toISOString() },
   })));
   render(<IntelSearch />);
-  await waitFor(() => expect(screen.getByRole("status").textContent).toContain("Waiting for a search worker"));
+  await waitFor(() => expect(screen.getByRole("status").textContent).toContain("Starting your search"));
   expect(screen.queryByText("Reading your meetings")).toBeNull();
 });
 it("ignores a late catalog response after search results supply a newer catalog", async () => {

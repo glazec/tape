@@ -232,7 +232,7 @@ export function MeetingList({
           {meetings.length === 0 ? (
             <TableRow className="border-0 hover:bg-transparent">
               <TableCell colSpan={3} className="p-0 whitespace-normal">
-                <EmptyState label="Meetings" title={emptyMessage} />
+                <EmptyState title={emptyMessage} />
               </TableCell>
             </TableRow>
           ) : (

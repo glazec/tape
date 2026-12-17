@@ -77,7 +77,7 @@ describe("AdminPage", () => {
     const { default: AdminPage } = await import("@/app/admin/page");
     const html = renderToStaticMarkup(await AdminPage());
 
-    expect(html).toContain("Admin");
+    expect(html).toContain("User view control");
     expect(html).toContain("Signed in as owner@example.com");
     expect(html).toContain("Currently viewing as target@example.com");
     expect(html).toContain('action="/api/admin/impersonation"');

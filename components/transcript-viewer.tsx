@@ -167,7 +167,7 @@ function emptyTranscriptMessage(status: MeetingDisplayStatus | undefined, hasAud
     case "recording":
       return "Recording in progress. The transcript will appear here after processing.";
     case "queued":
-      return "Transcription queued. The transcript will appear here automatically.";
+      return "Starting transcription. The transcript will appear here automatically.";
     case "transcribing":
       return "Transcribing the recording. The transcript will appear here automatically.";
     case "processing":

@@ -625,7 +625,7 @@ describe("TranscriptViewer", () => {
     ["recording", null, "Recording in progress"],
     ["processing", null, "Preparing recording"],
     ["processing", "/audio", "Preparing transcript"],
-    ["queued", null, "Transcription queued"],
+    ["queued", null, "Starting transcription"],
     ["transcribing", "/audio", "Transcribing the recording"],
     ["failed", null, "Transcript unavailable"],
   ] as const)("explains empty %s meetings with audio %s", (meetingStatus, audioUrl, message) => {

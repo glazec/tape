@@ -10,7 +10,6 @@ import { NoteDate, notePermalink } from "@/components/person-notes";
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogClose } from "@/components/ui/dialog";
 import { personNameKey } from "@/lib/person-names";
 import { cn } from "@/lib/utils";
-import { INTEL_SEARCH_PARALLEL_BATCHES } from "@/lib/intel/limits";
 import { kindLabels, relevanceLabels, type Evidence, type HistoryEntry, type IntelBrowserCatalog as IntelCatalog, type IntelBrowserPerson as Person, type Match, type PersonNoteSource, type SearchInput, type SearchResult } from "@/lib/intel/types";
 
 function dateLabel(date: string) { return new Date(date).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }); }
@@ -342,7 +341,6 @@ export function IntelSearch({ historyCacheKey }: { historyCacheKey?: string } = 
     </aside>
     <section aria-label="Intel search" className="min-w-0 flex-1 pt-2 md:pt-8">
       <header className="mb-7">
-        <p className="mb-3 text-xs font-medium tracking-[0.16em] text-muted-foreground">INTEL</p>
         <h1 className="text-3xl font-medium tracking-tight sm:text-4xl">Who should know?</h1>
         <p className="mt-3 max-w-lg text-sm leading-6 text-muted-foreground">Find the right person for an idea. Or the right idea for a person.</p>
       </header>
@@ -361,7 +359,7 @@ export function IntelSearch({ historyCacheKey }: { historyCacheKey?: string } = 
             ? <>{estimateLabel(quote.estimate)}{quote.estimate.batches ? ` · ${quote.estimate.batches} ${quote.estimate.batches === 1 ? "group" : "groups"} of meetings` : ""}. This search is larger than usual.</>
             : busy && !job ? "Estimating…"
             : job?.estimate && running ? `${estimateLabel(job.estimate)} AI cost`
-            : selected?.kind === "person" ? "Find people with relevant requests or offers" : "Find people who may be interested"}</span>
+            : selected?.kind === "person" ? "Find people with relevant requests or offers" : ""}</span>
           {quote ? <span className="flex shrink-0 gap-1"><Button type="button" variant="ghost" className="min-h-11" onClick={() => setQuote(null)}>Cancel</Button><Button type="submit" className="min-h-11 rounded-xl">Run anyway</Button></span>
             : <Button type="submit" disabled={busy || (!selected && text.trim().length < 3)} className="min-h-11 shrink-0 rounded-xl px-4">{busy ? <><LoaderCircle aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />{job ? "Searching…" : "Preparing…"}</> : "Find people"}</Button>}
         </div>
@@ -380,13 +378,12 @@ export function IntelSearch({ historyCacheKey }: { historyCacheKey?: string } = 
           const matched = Math.min(groups, job?.completed ?? 0);
           const finalizing = job?.stage === "finalizing" || (groups > 0 && done === groups);
           const queued = job?.status === "queued";
-          const status = reconnecting ? "Reconnecting to your search…" : queued ? "Waiting for a search worker…" : !groups ? "Reading your meetings…" : finalizing ? "Final check on matches…" : `Matching ${groups} ${groups === 1 ? "group" : "groups"} of meetings · ${done} checked`;
+          const status = reconnecting ? "Reconnecting to your search…" : queued ? "Starting your search…" : !groups ? "Reading your meetings…" : finalizing ? "Final check on matches…" : `Matching ${groups} ${groups === 1 ? "group" : "groups"} of meetings · ${done} checked`;
           return <>
             <p role="status" className="sr-only">{status}</p>
             <ol className="mt-4 space-y-3">
-              <Stage state={groups ? "done" : "active"}>{groups ? `Read your meetings and grouped them into ${groups} ${groups === 1 ? "batch" : "batches"}` : queued ? "Waiting for a search worker" : "Reading your meetings"}</Stage>
-              <Stage state={!groups ? "waiting" : matched < groups ? "active" : "done"}>Scoring everyone from the past three months{groups ? ` · ${matched} of ${groups}` : ""}
-                {groups > 0 && matched === 0 && <span className="block text-xs text-muted-foreground">Each batch takes a few seconds. {Math.min(INTEL_SEARCH_PARALLEL_BATCHES, groups)} run at once.</span>}</Stage>
+              <Stage state={groups ? "done" : "active"}>{groups ? `Read your meetings and grouped them into ${groups} ${groups === 1 ? "group" : "groups"}` : queued ? "Starting your search" : "Reading your meetings"}</Stage>
+              <Stage state={!groups ? "waiting" : matched < groups ? "active" : "done"}>Scoring everyone from the past three months{groups ? ` · ${matched} of ${groups}` : ""}</Stage>
               <Stage state={finalizing ? "active" : "waiting"}>Ranking scores and checking access</Stage>
             </ol>
             <progress aria-label="Search progress" aria-valuetext={groups ? `${matched} of ${groups} groups scored; final access check pending` : status} className="mt-5 block h-1 w-full accent-primary" max={groups ? groups + 1 : 1} value={groups ? Math.min(job?.completed ?? 0, groups) : undefined} />
@@ -400,12 +397,12 @@ export function IntelSearch({ historyCacheKey }: { historyCacheKey?: string } = 
         </div>
       </div>}
       {!result && job && (running || job.partial?.length) ? <div className="mt-8 max-w-3xl">
-        <p className="mb-4 text-xs font-medium tracking-wide text-muted-foreground">{running ? `PRELIMINARY MATCHES · ${job.batchesDone ?? 0} OF ${(job.total || 0) || "?"} BATCHES SCORED` : `MATCHES FOUND BEFORE THE SEARCH STOPPED`}</p>
+        <p className="mb-4 text-xs font-medium tracking-wide text-muted-foreground">{running ? `PRELIMINARY MATCHES · ${job.batchesDone ?? 0} OF ${(job.total || 0) || "?"} CHECKED` : `MATCHES FOUND BEFORE THE SEARCH STOPPED`}</p>
         <div className="space-y-2">
           {[...new Map((job.partial ?? []).map(m => [m.id, m])).values()].sort((a, b) => (b.score ?? 0) - (a.score ?? 0)).map(match => <MatchCard key={match.id} match={match} fresh onOpen={openMatch} identity={ambiguousMatchIdentity(match)} />)}
           {running && !job.partial?.length && <><SkeletonCard /><SkeletonCard /></>}
         </div>
-        {running && (job.batchesDone ?? 0) > 0 && !job.partial?.length && <p className="text-sm text-muted-foreground">No scores yet. Still processing the remaining batches.</p>}
+        {running && (job.batchesDone ?? 0) > 0 && !job.partial?.length && <p className="text-sm text-muted-foreground">No matches yet. Still checking the rest.</p>}
       </div> : null}
       {result && <div className="mt-9">
         <div className="mb-1 flex items-center justify-between gap-3"><h2 aria-live="polite" className="text-base font-semibold">{result.matches.length ? `${result.matches.length} ${result.matches.length === 1 ? "person" : "people"} ranked` : "No people to rank"}</h2><Button variant="ghost" className="min-h-11" onClick={reset}>New search</Button></div>

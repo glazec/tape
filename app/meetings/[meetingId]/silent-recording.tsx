@@ -29,7 +29,7 @@ export function SilentRecording({ meetingId, jobId }: { meetingId: string; jobId
   return (
     <div className="order-3 mt-2 flex basis-full flex-wrap items-center gap-2 text-sm text-muted-foreground">
       <span role="status">
-        {state === "queued" ? "Transcription queued." : state === "error"
+        {state === "queued" ? "Transcription started." : state === "error"
           ? "Could not start transcription. Please try again."
           : "The recording is silent. Automatic transcription was skipped."}
       </span>

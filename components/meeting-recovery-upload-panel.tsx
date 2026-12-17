@@ -207,7 +207,7 @@ export function MeetingRecoveryUploadPanel({
 
         setState("complete");
         setMessage(
-          `${audioFiles.length} recordings uploaded. Transcription queued`,
+          `${audioFiles.length} recordings uploaded. Transcription started`,
         );
         router.replace(queuedResult.redirectTo ?? `/meetings/${meetingId}`);
         router.refresh();
@@ -226,7 +226,7 @@ export function MeetingRecoveryUploadPanel({
       });
 
       setState("complete");
-      setMessage("Recording uploaded. Transcription queued");
+      setMessage("Recording uploaded. Transcription started");
       router.replace(queuedResult.redirectTo ?? `/meetings/${meetingId}`);
       router.refresh();
       onComplete?.();

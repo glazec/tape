@@ -33,10 +33,7 @@ export default async function AdminPage() {
     <AppShell activeHref="/admin">
       <section className="flex flex-col gap-6">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-            Admin
-          </p>
-          <h1 className="mt-2 text-3xl font-semibold tracking-tight">
+          <h1 className="text-3xl font-semibold tracking-tight">
             User view control
           </h1>
           <p className="mt-3 max-w-2xl text-base leading-7 text-muted-foreground">

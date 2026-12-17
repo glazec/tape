@@ -245,7 +245,7 @@ describe("UploadDropzone", () => {
       fireEvent.click(screen.getByRole("button", { name: "Upload recording" }));
 
       expect(
-        await screen.findByText("Upload complete. Transcription queued"),
+        await screen.findByText("Upload complete. Transcription started"),
       ).toBeTruthy();
       expect(fetch).toHaveBeenNthCalledWith(
         2,

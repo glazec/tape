@@ -187,7 +187,7 @@ export function UploadDropzone({ teamId }: { teamId?: string }) {
 
         setState("complete");
         setMessage(
-          `${selectedFiles.length} recordings uploaded. Transcription queued`,
+          `${selectedFiles.length} recordings uploaded. Transcription started`,
         );
         router.replace(queuedResult.redirectTo ?? "/dashboard");
         router.refresh();
@@ -283,7 +283,7 @@ export function UploadDropzone({ teamId }: { teamId?: string }) {
       }
 
       setState("complete");
-      setMessage("Upload complete. Transcription queued");
+      setMessage("Upload complete. Transcription started");
       router.replace(getPostUploadPath(queuedResult));
       router.refresh();
     } catch (error) {
@@ -430,7 +430,7 @@ export function UploadDropzone({ teamId }: { teamId?: string }) {
           <Alert variant={state === "error" ? "destructive" : "default"}>
             {state === "error" ? <AlertCircle /> : <CheckCircle2 />}
             <AlertTitle>
-              {state === "error" ? "Upload failed" : "Upload queued"}
+              {state === "error" ? "Upload failed" : "Upload complete"}
             </AlertTitle>
             <AlertDescription>
               {message}
