@@ -2,7 +2,7 @@
 
 import { useRef } from "react";
 import Image from "next/image";
-import { Play, X } from "lucide-react";
+import { Play, X } from "kubai-icons-react/line";
 
 /**
  * The launch film opens in a dialog from the hero rather than sitting on the

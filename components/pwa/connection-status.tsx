@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { WifiOff } from "lucide-react";
+import { WifiOff } from "kubai-icons-react/line";
 
 import { cn } from "@/lib/utils";
 

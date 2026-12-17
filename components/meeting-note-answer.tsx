@@ -7,7 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { ArrowUpRight, RotateCw } from "lucide-react";
+import { ArrowUpRight, RotateCw } from "kubai-icons-react/line";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,

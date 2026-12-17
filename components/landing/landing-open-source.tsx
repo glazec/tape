@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { ArrowUpRight, Check, GitFork } from "lucide-react";
+import { ArrowUpRight, Check, GitFork } from "kubai-icons-react/line";
 
 import {
   formatGithubActivity,

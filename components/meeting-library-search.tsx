@@ -7,7 +7,7 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
-import { LoaderCircle } from "lucide-react";
+import { LoaderCircle } from "kubai-icons-react/line";
 import { useRouter } from "next/navigation";
 
 import { defaultMeetingLibraryViewConfig } from "@/lib/meeting-library-view-options";

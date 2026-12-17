@@ -12,7 +12,7 @@
  * attributed to real people.
  */
 
-import { Check, Languages, Play } from "lucide-react";
+import { Check, Languages, Play } from "kubai-icons-react/line";
 
 import { cn } from "@/lib/utils";
 

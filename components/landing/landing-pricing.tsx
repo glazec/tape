@@ -33,7 +33,7 @@ import {
   type DatabaseProviderId,
   type RecordingProviderId,
 } from "@/lib/pricing-calculator";
-import { Plus } from "lucide-react";
+import { Plus } from "kubai-icons-react/line";
 
 import { cn } from "@/lib/utils";
 import {

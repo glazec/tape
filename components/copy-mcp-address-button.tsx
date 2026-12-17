@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, Copy } from "lucide-react";
+import { Check, Copy } from "kubai-icons-react/line";
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";

@@ -1,4 +1,4 @@
-import { Eye, RotateCcw } from "lucide-react";
+import { Eye, RotateCcw } from "kubai-icons-react/line";
 
 import { AppShell } from "@/components/app-shell";
 import { buttonVariants } from "@/components/ui/button";

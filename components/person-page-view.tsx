@@ -1,6 +1,6 @@
 import type React from "react";
 import Link from "next/link";
-import { Globe, Mail } from "lucide-react";
+import { Globe, Mail } from "kubai-icons-react/line";
 
 import { AppLabel } from "@/components/app-label";
 import { LocalDateTime } from "@/components/local-date-time";

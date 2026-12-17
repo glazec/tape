@@ -12,7 +12,7 @@ import {
   type ReactNode,
 } from "react";
 import { useRouter } from "next/navigation";
-import { Check, LoaderCircle } from "lucide-react";
+import { Check, LoaderCircle } from "kubai-icons-react/line";
 
 import {
   Select,

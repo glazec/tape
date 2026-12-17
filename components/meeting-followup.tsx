@@ -4,7 +4,7 @@ import { appLabelClassName } from "@/components/app-label";
 import { useEffect, useId, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Popover } from "@base-ui/react/popover";
-import { Check, Copy, LoaderCircle, Pencil, Sparkles } from "lucide-react";
+import { Check, Copy, LoaderCircle, Pencil, Sparkles } from "kubai-icons-react/line";
 
 import { TodoStatusButton } from "@/components/todo-status-button";
 import type { TodoStatus } from "@/lib/people";

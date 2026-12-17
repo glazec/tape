@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { AudioLines, Sparkles } from "lucide-react";
+import { AudioLines, Sparkles } from "kubai-icons-react/line";
 import { LayoutGroup, MotionConfig, motion } from "framer-motion";
 
 import { NOTE_MOMENT_NAVIGATE } from "@/lib/note-moments";

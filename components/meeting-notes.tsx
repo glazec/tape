@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { Check, Copy, LockKeyhole } from "lucide-react";
+import { Check, Copy, LockKeyhole } from "kubai-icons-react/line";
 import { NoteMarkdown } from "@/components/note-markdown";
 import { MeetingNoteImage } from "@/components/meeting-note-image";
 import { noteClipboardMarkdown } from "@/lib/note-markdown";

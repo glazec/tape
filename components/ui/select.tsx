@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { Select as SelectPrimitive } from "@base-ui/react/select";
-import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from "kubai-icons-react/line";
 
 import { cn } from "@/lib/utils";
 
@@ -47,11 +47,7 @@ function SelectTrigger({
       {...props}
     >
       {children}
-      <SelectPrimitive.Icon
-        render={
-          <ChevronDownIcon className="pointer-events-none size-4 text-muted-foreground" />
-        }
-      />
+      <ChevronDownIcon className="pointer-events-none size-4 text-muted-foreground" />
     </SelectPrimitive.Trigger>
   );
 }

@@ -3,15 +3,15 @@
 import { FormEvent, useEffect, useState } from "react";
 import { z } from "zod";
 import {
-  AlertCircle,
-  Building2,
-  CheckCircle2,
+  CircleAlert as AlertCircle,
+  BuildingOffice as Building2,
+  CircleCheck as CheckCircle2,
   Send,
   Share2,
   UserRound,
   Users,
   X,
-} from "lucide-react";
+} from "kubai-icons-react/line";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";

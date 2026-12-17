@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from "react";
 import Link from "next/link";
-import { Loader2 } from "lucide-react";
+import { LoaderCircle as Loader2 } from "kubai-icons-react/line";
 import { useRouter } from "next/navigation";
 
 import { cn } from "@/lib/utils";

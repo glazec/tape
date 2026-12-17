@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronDown, CheckCircle2, ExternalLink } from "lucide-react";
+import { ChevronDown, CircleCheck as CheckCircle2, ExternalLink } from "kubai-icons-react/line";
 import { useState, type ReactNode } from "react";
 
 import { CalendarSyncButton } from "@/components/calendar-sync-button";

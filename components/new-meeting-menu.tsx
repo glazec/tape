@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Bot, ChevronDown, FileText, Plus, UploadCloud } from "lucide-react";
+import { Bot, ChevronDown, FileText, Plus, CloudUpload as UploadCloud } from "kubai-icons-react/line";
 
 import { Button, buttonVariants } from "@/components/ui/button";
 import {

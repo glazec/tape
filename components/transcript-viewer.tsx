@@ -13,7 +13,7 @@ import {
   useState,
 } from "react";
 import { useRouter } from "next/navigation";
-import { CircleAlert, Languages, LoaderCircle, Pencil, Play } from "lucide-react";
+import { CircleAlert, Languages, LoaderCircle, Pencil, Play } from "kubai-icons-react/line";
 import { PersonLink } from "@/components/person-link";
 import { inferredSpeakerName, personNameKey } from "@/lib/person-names";
 import { Button } from "@/components/ui/button";

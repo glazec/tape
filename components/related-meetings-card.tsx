@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { FileText, Layers, Loader2, Plus, Search, X } from "lucide-react";
+import { FileText, Layers, LoaderCircle as Loader2, Plus, Search, X } from "kubai-icons-react/line";
 import { useEffect, useId, useState } from "react";
 
 import { LocalDateTime } from "@/components/local-date-time";

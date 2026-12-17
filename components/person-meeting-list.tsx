@@ -2,7 +2,7 @@
 
 import { useMemo, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
-import { Lock } from "lucide-react";
+import { Lock } from "kubai-icons-react/line";
 
 import { AppLabel } from "@/components/app-label";
 import { Button } from "@/components/ui/button";

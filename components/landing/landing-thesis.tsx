@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUpRight } from "lucide-react";
+import { ArrowUpRight } from "kubai-icons-react/line";
 
 import { Container, FadeIn } from "./landing-section";
 

@@ -8,7 +8,7 @@ import {
   type ChangeEvent,
   type KeyboardEvent,
 } from "react";
-import { Globe, LoaderCircle } from "lucide-react";
+import { Globe, LoaderCircle } from "kubai-icons-react/line";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";

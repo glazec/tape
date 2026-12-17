@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useSyncExternalStore } from "react";
-import { AlertCircle } from "lucide-react";
+import { CircleAlert as AlertCircle } from "kubai-icons-react/line";
 
 import { authClient } from "@/lib/auth/client";
 import { buildGoogleSignInOptions } from "@/lib/google-auth";

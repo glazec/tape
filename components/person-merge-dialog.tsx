@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Check, Loader2, MoreHorizontal, Search } from "lucide-react";
+import { Check, LoaderCircle as Loader2, MoreHorizontal, Search } from "kubai-icons-react/line";
 
 import { AppLabel } from "@/components/app-label";
 import { Button } from "@/components/ui/button";

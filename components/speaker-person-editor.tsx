@@ -10,7 +10,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
-import { AtSign, Check, CornerDownLeft, Pencil, Play, Plus, Type } from "lucide-react";
+import { AtSign, Check, CornerDownLeft, Pencil, Play, Plus, Type } from "kubai-icons-react/line";
 
 import { appLabelClassName } from "@/components/app-label";
 import { Button } from "@/components/ui/button";

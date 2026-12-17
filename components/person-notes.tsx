@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import type React from "react";
-import { Link2, Link2Off, Loader2, MoreHorizontal, Pencil, Trash2, Users } from "lucide-react";
+import { Link2, Unlink as Link2Off, LoaderCircle as Loader2, MoreHorizontal, Pencil, Trash as Trash2, Users } from "kubai-icons-react/line";
 
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";

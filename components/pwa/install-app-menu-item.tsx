@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useSyncExternalStore } from "react";
-import { Download, Share, SquarePlus } from "lucide-react";
+import { Download, Share, PlusSquare as SquarePlus } from "kubai-icons-react/line";
 
 import {
   Dialog,

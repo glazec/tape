@@ -2,13 +2,13 @@ import Link from "next/link";
 import { cookies } from "next/headers";
 import { Suspense } from "react";
 import {
-  AlertCircle,
+  CircleAlert as AlertCircle,
   ChevronLeft,
   ChevronRight,
   Search,
-  SlidersHorizontal,
+  Sliders as SlidersHorizontal,
   Star,
-} from "lucide-react";
+} from "kubai-icons-react/line";
 
 import { AppShell } from "@/components/app-shell";
 import { AutoSubmitSelect } from "@/components/auto-submit-select";

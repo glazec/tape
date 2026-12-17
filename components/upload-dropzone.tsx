@@ -2,7 +2,7 @@
 
 import { DragEvent, FormEvent, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { AlertCircle, CheckCircle2, UploadCloud } from "lucide-react";
+import { CircleAlert as AlertCircle, CircleCheck as CheckCircle2, CloudUpload as UploadCloud } from "kubai-icons-react/line";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { RecordingFilePicker } from "@/components/recording-file-picker";

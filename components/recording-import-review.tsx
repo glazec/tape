@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useMemo, useState } from "react";
-import { CalendarDays, Plus, ArrowUpRight } from "lucide-react";
+import { CalendarDays, Plus, ArrowUpRight } from "kubai-icons-react/line";
 import { RecordingFilePreview } from "@/components/recording-file-preview";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";

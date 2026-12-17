@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { motion } from "framer-motion";
-import { Menu, X } from "lucide-react";
+import { Menu, X } from "kubai-icons-react/line";
 import Link from "next/link";
 
 import { ProductLogo } from "@/components/product-logo";

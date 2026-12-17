@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { LogOut } from "lucide-react";
+import { LogOut } from "kubai-icons-react/line";
 
 import { Button } from "@/components/ui/button";
 import { resetAmplitudeUser } from "@/lib/amplitude/client";

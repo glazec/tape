@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle } from "lucide-react";
+import { TriangleAlert as AlertTriangle } from "kubai-icons-react/line";
 
 export default function DashboardError() {
   return (

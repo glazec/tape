@@ -2,7 +2,7 @@
 
 import { ChangeEvent, FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Bot, CalendarDays, ChevronDown, Clock, FileText, Mic, UploadCloud } from "lucide-react";
+import { Bot, CalendarDays, ChevronDown, Clock, FileText, Mic, CloudUpload as UploadCloud } from "kubai-icons-react/line";
 import { format } from "date-fns";
 
 import { MeetingLinkForm } from "@/components/meeting-link-form";

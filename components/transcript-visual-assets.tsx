@@ -1,6 +1,6 @@
 import { appLabelClassName } from "@/components/app-label";
 import { useEffect, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, Images, LoaderCircle, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Images, LoaderCircle, X } from "kubai-icons-react/line";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { formatTimestamp, type TranscriptSegment } from "@/components/transcript-timing";

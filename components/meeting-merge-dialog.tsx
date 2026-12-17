@@ -7,11 +7,11 @@ import {
   ArrowUp,
   ArrowUpDown,
   Check,
-  Loader2,
+  LoaderCircle as Loader2,
   Search,
   Undo2,
   X,
-} from "lucide-react";
+} from "kubai-icons-react/line";
 
 import { Button } from "@/components/ui/button";
 import {

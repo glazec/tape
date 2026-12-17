@@ -2,7 +2,7 @@
 
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Bot, CheckCircle2, Link2 } from "lucide-react";
+import { Bot, CircleCheck as CheckCircle2, Link2 } from "kubai-icons-react/line";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";

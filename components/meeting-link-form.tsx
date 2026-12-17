@@ -2,7 +2,7 @@
 
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { AlertCircle, CalendarPlus, CheckCircle2 } from "lucide-react";
+import { CircleAlert as AlertCircle, CalendarPlus, CircleCheck as CheckCircle2 } from "kubai-icons-react/line";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button, buttonVariants } from "@/components/ui/button";

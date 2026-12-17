@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { FolderOpen } from "lucide-react";
+import { FolderOpen } from "kubai-icons-react/line";
 
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";

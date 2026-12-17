@@ -2,7 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { X } from "lucide-react";
+import { X } from "kubai-icons-react/line";
 
 import { Input } from "@/components/ui/input";
 import { useSettingsSaveStatus } from "@/components/settings-autosave";

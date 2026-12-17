@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useState, type KeyboardEvent } from "react";
-import { X } from "lucide-react";
+import { X } from "kubai-icons-react/line";
 
 import { useAutosaveForm } from "@/components/settings-autosave";
 

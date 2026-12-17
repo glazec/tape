@@ -1,6 +1,6 @@
 "use client";
 
-import { Plus } from "lucide-react";
+import { Plus } from "kubai-icons-react/line";
 
 import { FAQ_ITEMS } from "./faq-items";
 import {

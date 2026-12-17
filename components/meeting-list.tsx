@@ -17,7 +17,7 @@ import {
   History,
   LogIn,
   RotateCcw,
-} from "lucide-react";
+} from "kubai-icons-react/line";
 
 import { AppLabel } from "@/components/app-label";
 import { EmptyState } from "@/components/empty-state";

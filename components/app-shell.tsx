@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { UserRound } from "lucide-react";
+import { UserRound } from "kubai-icons-react/line";
 
 import { AmplitudeIdentity } from "@/components/amplitude-identity";
 import { DetailsDismiss } from "@/components/details-dismiss";

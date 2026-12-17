@@ -6,7 +6,7 @@ import {
   CalendarX,
   ChevronDown,
   TriangleAlert,
-} from "lucide-react";
+} from "kubai-icons-react/line";
 
 import { AppShell } from "@/components/app-shell";
 import { BotAvatarPicker } from "@/components/bot-avatar-picker";

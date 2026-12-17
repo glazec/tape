@@ -11,13 +11,13 @@ import {
 } from "react";
 import { useRouter } from "next/navigation";
 import {
-  AlertCircle,
-  CheckCircle2,
+  CircleAlert as AlertCircle,
+  CircleCheck as CheckCircle2,
   FileAudio,
   FileText,
-  UploadCloud,
+  CloudUpload as UploadCloud,
   X,
-} from "lucide-react";
+} from "kubai-icons-react/line";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { RecordingFilePicker } from "@/components/recording-file-picker";

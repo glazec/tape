@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useSyncExternalStore } from "react";
-import { ArrowUpRight, CircleAlert, Loader2 } from "lucide-react";
+import { ArrowUpRight, CircleAlert, LoaderCircle as Loader2 } from "kubai-icons-react/line";
 
 import { MeetingAutoRefresh } from "@/components/meeting-auto-refresh";
 import { formatMeetingHeaderDateTime } from "@/components/meeting-header-metadata";

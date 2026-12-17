@@ -3,14 +3,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
-  AlertCircle,
+  CircleAlert as AlertCircle,
   CalendarCheck,
   ChevronDown,
   Plus,
-  RefreshCw,
-  Settings2,
+  RotateCw as RefreshCw,
+  Sliders as Settings2,
   Unplug,
-} from "lucide-react";
+} from "kubai-icons-react/line";
 
 import { Button } from "@/components/ui/button";
 import {

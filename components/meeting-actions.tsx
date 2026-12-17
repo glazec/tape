@@ -8,11 +8,11 @@ import {
   Copy,
   Download,
   MoreHorizontal,
-  Combine,
+  Merge as Combine,
   Link2,
-  UploadCloud,
-  Trash2,
-} from "lucide-react";
+  CloudUpload as UploadCloud,
+  Trash as Trash2,
+} from "kubai-icons-react/line";
 
 import { MeetingLinkReplaceDialog } from "@/components/meeting-link-replace-dialog";
 import { MeetingMergeDialog } from "@/components/meeting-merge-dialog";

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Loader2, RefreshCw } from "lucide-react";
+import { LoaderCircle as Loader2, RotateCw as RefreshCw } from "kubai-icons-react/line";
 
 import { AppLabel } from "@/components/app-label";
 import { PersonTimeline } from "@/components/person-timeline";

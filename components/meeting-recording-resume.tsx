@@ -2,7 +2,7 @@
 
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Loader2 } from "lucide-react";
+import { ArrowRight, LoaderCircle as Loader2 } from "kubai-icons-react/line";
 
 import { Button } from "@/components/ui/button";
 import {

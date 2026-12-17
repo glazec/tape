@@ -3,7 +3,7 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { startSearchTiming } from "@/lib/sentry/search-timing";
 import type { ReactNode } from "react";
-import { ArrowUpRight, Check, Clock3, Plus, Users, X, LoaderCircle, ChevronDown } from "lucide-react";
+import { ArrowUpRight, Check, Clock as Clock3, Plus, Users, X, LoaderCircle, ChevronDown } from "kubai-icons-react/line";
 import { connectionRelationshipLabels } from "@/lib/meeting-connections";
 import { Button } from "@/components/ui/button";
 import { NoteDate, notePermalink } from "@/components/person-notes";

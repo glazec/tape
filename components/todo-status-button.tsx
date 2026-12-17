@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { CheckCircle2, Circle, CircleX } from "lucide-react";
+import { CircleCheck as CheckCircle2, Circle, CircleX } from "kubai-icons-react/line";
 import type { TodoState, TodoStatus } from "@/lib/people";
 
 const next: Record<TodoStatus, TodoStatus> = { todo: "done", done: "cancelled", cancelled: "todo" };

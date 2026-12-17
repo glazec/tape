@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { AlertCircle, ArrowLeft, LoaderCircle, Mic, Square } from "lucide-react";
+import { CircleAlert as AlertCircle, ArrowLeft, LoaderCircle, Mic, Square } from "kubai-icons-react/line";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";

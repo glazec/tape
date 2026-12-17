@@ -1,4 +1,4 @@
-import { ArrowUpRight } from "lucide-react";
+import { ArrowUpRight } from "kubai-icons-react/line";
 import { AppLabel } from "@/components/app-label";
 import { LocalDateTime } from "@/components/local-date-time";
 import type { PersonTimelineTopic } from "@/lib/person-timeline";

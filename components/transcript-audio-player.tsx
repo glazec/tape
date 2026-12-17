@@ -7,7 +7,7 @@ import {
   useMemo,
   useState,
 } from "react";
-import { Pause, Play, RotateCcw, RotateCw } from "lucide-react";
+import { Pause, Play, RotateCcw, RotateCw } from "kubai-icons-react/line";
 import { Button } from "@/components/ui/button";
 import { normalizeAudioPeaks, resampleAudioPeaks } from "@/lib/audio-waveform";
 import { captureClientAction } from "@/lib/telemetry/client";

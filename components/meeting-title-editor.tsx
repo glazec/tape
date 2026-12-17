@@ -2,7 +2,7 @@
 
 import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Check, Pencil, X } from "lucide-react";
+import { Check, Pencil, X } from "kubai-icons-react/line";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
