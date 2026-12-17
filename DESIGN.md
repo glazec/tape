@@ -16,7 +16,7 @@ Calendar sync feedback distinguishes completed recent sync from a queued scan of
 
 Hide unnecessary information. Make the next useful action obvious. Keep every screen intuitive and clean.
 
-Use [Kubai Icons](https://icons.kubai.design/) for interface icons. Import web icons from `kubai-icons-react/line`.
+Use [Kubai Icons](https://icons.kubai.design/) for interface icons. Use `kubai-icons-react/line` for navigation, buttons, toolbars, and status indicators. Use layered icons from `kubai-icons-react` for larger illustrations in empty states, the phone recorder, and setup steps.
 
 The desktop permission panel uses one continuous surface. Keep audio checks collapsed and omit meters until capture permissions are ready. Permission recovery is available during setup under “Already enabled in Settings?” and beside the settings permission list. Offer restart without resetting grants before explicit per permission repair. Do not promise that repair removes a visible macOS Settings entry. Restart failures stay visible. Settings show the paired account and workspace, with no editable credentials in release builds. Meeting titles allow two lines, the Record button names its destination (“Record this meeting”, “Record into this meeting”, or “Record new meeting”), and live meters expose their percentage values to accessibility. Secondary text meets 4.5:1 contrast in both appearances.
 

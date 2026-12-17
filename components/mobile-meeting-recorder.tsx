@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { Mic as RecorderMic } from "kubai-icons-react";
 import { CircleAlert as AlertCircle, ArrowLeft, LoaderCircle, Mic, Square } from "kubai-icons-react/line";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -339,10 +340,10 @@ export function MobileMeetingRecorder({
           className={`flex size-24 items-center justify-center rounded-full ${
             state === "recording"
               ? "bg-destructive/15 text-destructive"
-              : "bg-muted text-muted-foreground"
+              : "bg-muted text-primary"
           }`}
         >
-          <Mic className="size-10" />
+          <RecorderMic className="size-10" trigger="none" />
         </div>
 
         {state === "recording" ? (

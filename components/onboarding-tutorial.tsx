@@ -1,5 +1,6 @@
 "use client";
 
+import { Calendar, Laptop, Plug } from "kubai-icons-react";
 import { ChevronDown, CircleCheck as CheckCircle2, ExternalLink } from "kubai-icons-react/line";
 import { useState, type ReactNode } from "react";
 
@@ -137,14 +138,14 @@ export function OnboardingTutorial({
               ? "Finish calendar sync to turn on automatic capture."
               : "Tape can capture supported Google Meet and Zoom calls from your schedule."
           }
-          number={1}
+          icon={Calendar}
           title="Connect your calendar"
         />
         <OnboardingStep
           action={<DesktopDownloadLink />}
           description="Record your microphone and system audio when a meeting bot is not the right fit."
           details={<DesktopSetupSteps />}
-          number={2}
+          icon={Laptop}
           title="Get the desktop app"
         />
         <OnboardingStep
@@ -153,7 +154,7 @@ export function OnboardingTutorial({
           }
           description="Let Claude, Cursor, and other assistants search meetings you can access."
           details={<McpSetupSteps />}
-          number={3}
+          icon={Plug}
           supporting={<McpServerAddress />}
           title="Connect the MCP server"
         />
@@ -166,25 +167,20 @@ function OnboardingStep({
   action,
   description,
   details,
-  number,
+  icon: Icon,
   supporting,
   title,
 }: {
   action?: ReactNode;
   description: string;
   details?: ReactNode;
-  number: number;
+  icon: typeof Calendar;
   supporting?: ReactNode;
   title: string;
 }) {
   return (
     <li className="grid grid-cols-[2rem_minmax(0,1fr)] gap-x-3 gap-y-3 sm:grid-cols-[2rem_minmax(0,1fr)_auto] sm:items-start">
-      <span
-        aria-hidden="true"
-        className="pt-0.5 font-mono text-xs tabular-nums tracking-[0.08em] text-muted-foreground"
-      >
-        {String(number).padStart(2, "0")}
-      </span>
+      <Icon aria-hidden="true" className="size-8 text-primary" trigger="none" />
       <div className="min-w-0">
         <h2 className="font-semibold">{title}</h2>
         <p className="mt-1 max-w-2xl leading-6 text-muted-foreground">

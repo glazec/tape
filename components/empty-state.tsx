@@ -1,3 +1,4 @@
+import { Folder } from "kubai-icons-react";
 import type { ReactNode } from "react";
 
 import { AppLabel } from "@/components/app-label";
@@ -27,6 +28,7 @@ export function EmptyState({
         className,
       )}
     >
+      <Folder aria-hidden="true" className="size-10 text-primary" trigger="none" />
       {label ? <AppLabel>{label}</AppLabel> : null}
       <p className="text-sm font-medium text-foreground text-balance">{title}</p>
       {description ? (
