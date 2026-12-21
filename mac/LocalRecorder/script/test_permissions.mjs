@@ -96,7 +96,7 @@ struct NotificationCenterStub {
   var hasRequestedAccessibility = false
   var prompts = 0
   func AXIsProcessTrustedWithOptions(_ options: CFDictionary) -> Bool {
-    precondition((options as NSDictionary)["AXTrustedCheckOptionPrompt"] as? Bool == true)
+    print((options as NSDictionary)["AXTrustedCheckOptionPrompt"] as? Bool == true)
     prompts += 1
     return accessibilityGranted
   }
@@ -197,18 +197,17 @@ ${method("observeAudioLevel(source:", "func toggleLevelTest()")}
 }
 @main struct Main {
   @MainActor static func main() async {
-    installMicrophoneMock()
-    let probe = Probe()
     if CommandLine.arguments.contains("accessibility-prompt") {
       let refresh = RefreshProbe()
-      precondition(refresh.requestAccessibilityPermission() == .denied)
-      precondition(refresh.prompts == 1 && NSWorkspace.shared.opened.isEmpty)
-      precondition(refresh.requestAccessibilityPermission() == .denied)
-      precondition(NSWorkspace.shared.opened.first?.query == "Privacy_Accessibility")
+      print(refresh.requestAccessibilityPermission(), refresh.prompts, NSWorkspace.shared.opened.count)
+      print(refresh.requestAccessibilityPermission(), NSWorkspace.shared.opened.first?.query ?? "missing")
       refresh.accessibilityGranted = true
-      precondition(refresh.requestAccessibilityPermission() == .granted)
-      print("prompts=\\(refresh.prompts);opens=\\(NSWorkspace.shared.opened.count)")
-    } else if CommandLine.arguments.contains("activation") {
+      print(refresh.requestAccessibilityPermission(), refresh.prompts, NSWorkspace.shared.opened.count)
+      return
+    }
+    installMicrophoneMock()
+    let probe = Probe()
+    if CommandLine.arguments.contains("activation") {
       let refresh = RefreshProbe()
       refresh.isRestoringSession = true
       await refresh.activate()
@@ -316,7 +315,12 @@ test("Accessibility Allow works before sign in and serializes duplicate clicks",
   assert.equal(run(["setup"], 0, 0).stdout.trim(), "setup completed");
 });
 test("Accessibility prompts once and only an explicit retry opens Settings", () => {
-  assert.equal(run(["accessibility-prompt"], 0, 0).stdout.trim(), "prompts=1;opens=1");
+  assert.deepEqual(run(["accessibility-prompt"], 0, 0).stdout.trim().split("\n"), [
+    "true", // AXTrustedCheckOptionPrompt
+    "denied 1 0",
+    "denied Privacy_Accessibility",
+    "granted 1 1",
+  ]);
 });
 test("activation ignores pending prompts but login still reports missing grants", () => {
   assert.equal(run(["activation"], 3, 0).stdout.trim(), "ready=false;updates=1;monitoring=1");

@@ -5,6 +5,7 @@ vi.mock("@/lib/meeting-composition", () => ({ getMeetingCompositionForWorkspace:
 vi.mock("@/lib/share-recipient-suggestions", () => ({ listShareRecipientSuggestions: vi.fn() }));
 import { describe, expect, it, vi } from "vitest";
 
+import { dynamic as dashboardRendering } from "@/app/dashboard/page";
 import { getTranscriptViewerRenderKey } from "@/lib/meeting-transcript-render-key";
 
 vi.mock("@/lib/auth", () => ({
@@ -65,10 +66,8 @@ vi.mock("@/lib/organization-workspaces", () => ({}));
 vi.mock("@/lib/connected-calendar-accounts", () => ({}));
 
 describe("page rendering configuration", () => {
-  it("renders dashboard dynamically because it reads auth cookies", async () => {
-    const page = await import("@/app/dashboard/page");
-
-    expect(page.dynamic).toBe("force-dynamic");
+  it("renders dashboard dynamically because it reads auth cookies", () => {
+    expect(dashboardRendering).toBe("force-dynamic");
   });
 
   it("renders meeting detail dynamically because it reads auth cookies", async () => {

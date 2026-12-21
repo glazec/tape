@@ -2,6 +2,8 @@ import type { ReactNode } from "react";
 import { renderToReadableStream } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import DashboardPage from "@/app/dashboard/page";
+
 const {
   cookies,
   getCalendarConnectionSummaryForWorkspace,
@@ -140,7 +142,6 @@ describe("DashboardPage", () => {
     getWorkspaceAccessSummary.mockReset();
     listMeetingLibraryPageForWorkspace.mockReset();
     requireCurrentUser.mockReset();
-    vi.resetModules();
   });
 
   it("returns the dashboard shell while access summary is loading", async () => {
@@ -168,7 +169,6 @@ describe("DashboardPage", () => {
     );
     getDefaultMeetingLibraryView.mockResolvedValue(null);
 
-    const { default: DashboardPage } = await import("@/app/dashboard/page");
     const pagePromise = DashboardPage({
       searchParams: Promise.resolve({}),
     });
@@ -228,7 +228,6 @@ describe("DashboardPage", () => {
       new Promise(() => {}),
     );
 
-    const { default: DashboardPage } = await import("@/app/dashboard/page");
     const page = await DashboardPage({
       searchParams: Promise.resolve({}),
     });
@@ -266,7 +265,6 @@ describe("DashboardPage", () => {
       page: 1, historyMonths: 6, relatedHistoryMonths: 2,
     });
     loadDetails.mockImplementationOnce(() => new Promise(() => {}));
-    const { default: DashboardPage } = await import("@/app/dashboard/page");
     const page = await DashboardPage({ searchParams: Promise.resolve({}) });
     const stream = await renderToReadableStream(page);
     const reader = stream.getReader();
@@ -312,7 +310,6 @@ describe("DashboardPage", () => {
       new Promise(() => {}),
     );
 
-    const { default: DashboardPage } = await import("@/app/dashboard/page");
     const page = await DashboardPage({
       searchParams: Promise.resolve({}),
     });
@@ -400,7 +397,6 @@ describe("DashboardPage", () => {
       relatedHistoryMonths: 18,
     });
 
-    const { default: DashboardPage } = await import("@/app/dashboard/page");
     const html = await renderDashboard(
       await DashboardPage({
         searchParams: Promise.resolve({
@@ -526,7 +522,6 @@ describe("DashboardPage", () => {
       relatedHistoryMonths: 2,
     });
 
-    const { default: DashboardPage } = await import("@/app/dashboard/page");
     const html = await renderDashboard(
       await DashboardPage({
         searchParams: Promise.resolve({}),
@@ -607,7 +602,6 @@ describe("DashboardPage", () => {
       relatedHistoryMonths: 2,
     });
 
-    const { default: DashboardPage } = await import("@/app/dashboard/page");
     const html = await renderDashboard(
       await DashboardPage({
         searchParams: Promise.resolve({}),
@@ -740,7 +734,6 @@ describe("DashboardPage", () => {
       usedUsdMicros: 4_000_000,
     });
 
-    const { default: DashboardPage } = await import("@/app/dashboard/page");
     const availableHtml = await renderDashboard(
       await DashboardPage({
         searchParams: Promise.resolve({}),
