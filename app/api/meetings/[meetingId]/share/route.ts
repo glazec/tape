@@ -420,7 +420,6 @@ async function shareWithAudience(
   audience: "organization" | "team_group",
   access: AccessibleMeetingAccess,
 ) {
-  const currentUserEmail = normalizeEmail(access.user.email);
   const teamConfiguration =
     audience === "team_group"
       ? await getTeamConfiguration(access.workspace.teamId)
@@ -440,8 +439,7 @@ async function shareWithAudience(
         name: null,
       })) ?? []);
   const recipients = audienceMembers.filter(
-    ({ email }) =>
-      email !== currentUserEmail && email !== access.meeting.ownerEmail,
+    ({ email }) => email !== access.meeting.ownerEmail,
   );
 
   const results = await Promise.all(

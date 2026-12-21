@@ -496,21 +496,26 @@ describe("POST /api/meetings/[meetingId]/share", () => {
     ).toEqual(["alice@example.com", "bob@example.com"]);
   });
 
-  it("shares with every configured group member except the current user", async () => {
+  it.each([
+    ["owner@example.com", "owner_user_id"],
+    ["partner@example.com", "partner_user_id"],
+    ["admin@example.com", "admin_user_id"],
+  ])("shares with every group member except the owner when sent by %s", async (email, userId) => {
     getCurrentUser.mockResolvedValue({
-      email: "owner@example.com",
-      id: "auth_owner",
+      email,
+      id: `auth_${userId}`,
       name: "YiPing Lu",
     });
     getWorkspace.mockResolvedValue({
       domain: "iosg.vc",
       teamId: "team_123",
-      userId: "owner_user_id",
+      userId,
     });
     mockMeetingRows([
       {
         attendeeEmails: [],
         id: meetingId,
+        ownerEmail: "owner@example.com",
         ownerUserId: "owner_user_id",
         title: "IC meeting",
       },
