@@ -200,7 +200,7 @@ ${method("observeAudioLevel(source:", "func toggleLevelTest()")}
     if CommandLine.arguments.contains("accessibility-prompt") {
       let refresh = RefreshProbe()
       print(refresh.requestAccessibilityPermission(), refresh.prompts, NSWorkspace.shared.opened.count)
-      print(refresh.requestAccessibilityPermission(), NSWorkspace.shared.opened.first?.query ?? "missing")
+      print(refresh.requestAccessibilityPermission(), NSWorkspace.shared.opened.first?.absoluteString ?? "missing")
       refresh.accessibilityGranted = true
       print(refresh.requestAccessibilityPermission(), refresh.prompts, NSWorkspace.shared.opened.count)
       return
@@ -318,7 +318,7 @@ test("Accessibility prompts once and only an explicit retry opens Settings", () 
   assert.deepEqual(run(["accessibility-prompt"], 0, 0).stdout.trim().split("\n"), [
     "true", // AXTrustedCheckOptionPrompt
     "denied 1 0",
-    "denied Privacy_Accessibility",
+    "denied x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
     "granted 1 1",
   ]);
 });
