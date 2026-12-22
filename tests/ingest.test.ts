@@ -1250,12 +1250,14 @@ describe("vendor job creation", () => {
 
   it("sends request correlation and usage metadata with the ElevenLabs webhook", async () => {
     vi.stubEnv("ELEVENLABS_API_KEY", "elevenlabs-key\n");
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({ request_id: "req_123" }), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      }),
-    );
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json({ webhooks: [{
+        webhook_url: "https://app.example.com/api/elevenlabs/webhook",
+        webhook_id: "app-webhook", auth_type: "hmac",
+        is_disabled: false, is_auto_disabled: false,
+        usage: [{ usage_type: "Speech to Text" }],
+      }] }))
+      .mockResolvedValueOnce(Response.json({ request_id: "req_123" }));
     vi.stubGlobal("fetch", fetchMock);
 
     await createElevenLabsTranscriptJob({
@@ -1263,10 +1265,11 @@ describe("vendor job creation", () => {
       webhookUrl: "https://app.example.com/api/elevenlabs/webhook",
     });
 
-    const [, init] = fetchMock.mock.calls[0];
+    const [, init] = fetchMock.mock.calls[1];
     expect(init.headers).toEqual({ "xi-api-key": "elevenlabs-key" });
     expect(init.body).toBeInstanceOf(FormData);
     expect(init.body.get("webhook")).toBe("true");
+    expect(init.body.get("webhook_id")).toBe("app-webhook");
     expect(init.body.get("diarize")).toBe("true");
     expect(init.body.get("timestamps_granularity")).toBe("word");
     expect(JSON.parse(String(init.body.get("webhook_metadata")))).toEqual({

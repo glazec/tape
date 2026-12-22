@@ -128,6 +128,8 @@ npm run verify:all
 
 Run a focused suite while developing, then run the applicable release gate before handing off the change.
 
+Run `npx vitest run tests/elevenlabs-vendor.test.ts tests/ingest.test.ts tests/inngest-functions.test.ts` to check that asynchronous audio targets the app's own active webhook in a shared workspace. Verify that a failed lookup, duplicate match or disabled destination blocks the upload. Use a simulated provider for delivery tests.
+
 For long recording transcription changes, verify the 60 minute routing boundary, overlap ownership, synchronous ElevenLabs file upload, web fan out, and Railway worker checkpoints:
 
 ```bash

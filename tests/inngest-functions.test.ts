@@ -510,7 +510,7 @@ describe("Inngest functions", () => {
     createElevenLabsTranscriptJob.mockResolvedValue({
       request_id: "provider_job_123",
     });
-    vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://app.example.com");
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://app.example.com/");
     const { transcribeAudio } = await import("@/inngest/functions");
 
     await expect(
@@ -530,6 +530,9 @@ describe("Inngest functions", () => {
       "create-elevenlabs-transcript-job",
       expect.any(Function),
     );
+    expect(createElevenLabsTranscriptJob).toHaveBeenCalledWith(expect.objectContaining({
+      webhookUrl: "https://app.example.com/api/elevenlabs/webhook",
+    }));
     expect(run.mock.invocationCallOrder[0]).toBeLessThan(
       set.mock.invocationCallOrder[0],
     );

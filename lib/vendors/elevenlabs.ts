@@ -134,6 +134,39 @@ export function getElevenLabsWebhookIdempotencyKey(
   return event.requestId ?? event.transcriptId ?? null;
 }
 
+// Without webhook_id, ElevenLabs broadcasts the transcript to every speech
+// webhook in the workspace. Metadata alone does not select a destination.
+async function transcriptionWebhookId(apiKey: string, webhookUrl: string) {
+  const response = await fetch("https://api.elevenlabs.io/v1/workspace/webhooks?include_usages=true", {
+    headers: { "xi-api-key": apiKey },
+    cache: "no-store",
+    redirect: "error",
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!response.ok) {
+    throw new Error(`ElevenLabs webhook lookup failed with ${response.status}`);
+  }
+
+  const { webhooks } = z.object({ webhooks: z.array(z.unknown()) }).parse(await response.json());
+  const destination = z.object({
+    webhook_id: z.string().trim().min(1),
+    webhook_url: z.literal(webhookUrl),
+    auth_type: z.literal("hmac"),
+    is_disabled: z.literal(false),
+    is_auto_disabled: z.literal(false),
+    usage: z.array(z.object({ usage_type: z.string() })),
+  });
+  const matches = webhooks.flatMap((hook) => {
+    const parsed = destination.safeParse(hook);
+    return parsed.success && parsed.data.usage.some((use) => use.usage_type === "Speech to Text")
+      ? [parsed.data.webhook_id] : [];
+  });
+  if (matches.length !== 1) {
+    throw new Error("Expected one active ElevenLabs transcription webhook for this app");
+  }
+  return matches[0];
+}
+
 export async function createElevenLabsTranscriptJob(input: {
   audioUrl: string;
   webhookUrl: string;
@@ -147,7 +180,7 @@ export async function createElevenLabsTranscriptJob(input: {
 
   body.append("source_url", parsedInput.audioUrl);
   body.append("webhook", "true");
-  // ElevenLabs delivers webhooks to workspace configured endpoints. This metadata only correlates the request with our app URL.
+  body.append("webhook_id", await transcriptionWebhookId(env.ELEVENLABS_API_KEY, parsedInput.webhookUrl));
   body.append(
     "webhook_metadata",
     JSON.stringify({

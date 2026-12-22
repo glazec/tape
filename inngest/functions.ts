@@ -252,7 +252,7 @@ export const transcribeAudio = inngest.createFunction(
         () =>
           createElevenLabsTranscriptJob({
             audioUrl,
-            webhookUrl: `${appUrl}/api/elevenlabs/webhook`,
+            webhookUrl: new URL("/api/elevenlabs/webhook", appUrl).href,
             keyterms,
             metadata: buildTranscriptMetadata(data),
           }),

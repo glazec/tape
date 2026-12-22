@@ -316,7 +316,7 @@ Recall.ai, ElevenLabs, Google Calendar OAuth, and Inngest require a stable publi
 | Landing pricing calculator calendar | `/api/pricing-calendar/callback` |
 | Inngest | `/api/inngest` |
 
-Keep only the current Tape transcription webhook enabled in the ElevenLabs workspace. Legacy deployments sharing the database can claim the same callback before the current deployment and bypass newer completion behavior.
+Configure one active [ElevenLabs](https://elevenlabs.io/docs/api-reference/webhooks/list) Speech to Text webhook with HMAC authentication at the exact public Tape URL ending in `/api/elevenlabs/webhook`. The web service key must be able to list workspace webhooks. Before submitting asynchronous audio, Tape selects that endpoint and sends its [webhook ID](https://elevenlabs.io/docs/api-reference/speech-to-text/convert). If the lookup fails or the match is missing or ambiguous, the task retries without submitting audio. Synchronous chunk uploads do not use webhooks. Retire legacy Tape endpoints to prevent other workspace clients from delivering transcripts to an obsolete deployment.
 
 Both calendar routes use the same `GOOGLE_CALENDAR_CLIENT_ID`, so add **both** callback paths to the Authorized redirect URIs of that OAuth client. Without `/api/pricing-calendar/callback` registered, the landing page pricing calculator returns `?calendar=error` instead of an estimate.
 
