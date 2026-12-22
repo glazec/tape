@@ -748,7 +748,6 @@ describe("listMeetingDetailRelatedMeetingsForWorkspace", () => {
             id: "11111111-1111-4111-8111-111111111111",
             title: "Nascent intro",
             startedAt: new Date("2026-06-20T12:00:00.000Z"),
-            recordedStartedAt: new Date("2026-06-20T12:05:00.000Z"),
             createdAt: new Date("2026-06-20T11:59:00.000Z"),
             calendarAttendeeEmails: ["bob@iosg.vc", "founder@nascent.xyz"],
           },
@@ -786,6 +785,12 @@ describe("listMeetingDetailRelatedMeetingsForWorkspace", () => {
             where: meetingWhere,
           }),
         }),
+      })
+      .mockReturnValueOnce({
+        from: () => ({ where: async () => [{
+          id: "11111111-1111-4111-8111-111111111111",
+          startedAt: new Date("2026-06-20T12:05:00.000Z"),
+        }] }),
       })
       .mockReturnValueOnce({
         from: () => ({
@@ -860,6 +865,12 @@ describe("listMeetingDetailRelatedMeetingsForWorkspace", () => {
             }),
           }),
         }),
+      })
+      .mockReturnValueOnce({
+        from: () => ({ where: async () => [{
+          id: "11111111-1111-4111-8111-111111111111",
+          startedAt: new Date("2026-06-20T12:05:00.000Z"),
+        }] }),
       })
       .mockReturnValueOnce({
         from: () => ({

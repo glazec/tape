@@ -1,3 +1,7 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { Suspense } from "react";
+import * as Sentry from "@sentry/nextjs";
+import type { WorkspaceContext } from "@/lib/workspace";
 import { SilentRecording } from "./silent-recording";
 import Link from "next/link";
 import { PersonLink } from "@/components/person-link";
@@ -67,10 +71,7 @@ export default async function MeetingPage({
   ]);
   const initialView = query.view === "transcript" ? "transcript" : "notes";
   const workspace = await getOrCreateWorkspaceForSessionUser(user, { meetingId });
-  const [composition, relatedMeetings] = await Promise.all([
-    getMeetingCompositionForWorkspace(workspace, meetingId),
-    listMeetingDetailRelatedMeetingsForWorkspace(workspace, meetingId),
-  ]);
+  const composition = await getMeetingCompositionForWorkspace(workspace, meetingId);
 
   if (!composition) {
     notFound();
@@ -85,7 +86,7 @@ export default async function MeetingPage({
   const canManage = meeting.canManage;
   const invitees = [...new Map(parts.flatMap(part => part.speakerSuggestions)
     .map(person => [person.email.trim().toLowerCase(), person])).values()];
-  const canEditRelations = await canEditMeetingRelations(workspace, meetingId);
+
   const followupSource = getFollowupSource(followupMeeting);
   const followupResult = getCurrentMeetingFollowup(followupMeeting);
   const followupSourceHash = getFollowupSourceHash(followupMeeting);
@@ -233,6 +234,7 @@ export default async function MeetingPage({
       />
       {isFollowupReady(followupMeeting) ? (
         <MeetingFollowup
+          followupRevision={meeting.followupRevision}
           autoGenerate
           lastSpeakerEditMs={followupMeeting.lastSpeakerEditMs}
           waitForBackground={followupJobMayBeRunning}
@@ -303,8 +305,10 @@ export default async function MeetingPage({
       oneSignalExternalId={workspace.userId}
     >
       <div className="flex w-full min-w-0 flex-col gap-10 has-[[data-persistent-player]]:pb-48">
-        <section className="flex min-w-0 flex-wrap items-start gap-x-6">
+        <section data-meeting-header className="flex min-w-0 flex-wrap items-start gap-x-6">
           <MeetingAutoRefresh
+            meetingId={meeting.id}
+            updatedAt={meeting.updatedAt}
             meetingStatus={meeting.status}
             segmentCount={meeting.segments.length}
             transcriptJobStatus={meeting.transcriptJobStatus}
@@ -380,29 +384,22 @@ export default async function MeetingPage({
                 : "Ask the meeting owner to add a recording or transcript."}
             </p>
           ) : null}
-          {participants.length > 0 || relatedMeetings.length > 0 || canEditRelations ? (
-            <div className="order-3 mt-1 flex basis-full flex-wrap items-baseline gap-x-3 gap-y-1">
-              {participants.length > 0 ? (
-                <ParticipantList
-                  canOpenPeople={canOpenPeople}
-                  meetingId={canManage ? meetingId : undefined}
-                  participants={participants}
-                />
-              ) : null}
-              {participants.length > 0 && (relatedMeetings.length > 0 || canEditRelations) ? (
-                <span aria-hidden="true" className="text-muted-foreground/50">
-                  ·
-                </span>
-              ) : null}
-              {relatedMeetings.length > 0 || canEditRelations ? (
-                <RelatedMeetingsCard
-                  canEdit={canEditRelations}
-                  meetingId={meetingId}
-                  meetings={relatedMeetings}
-                />
-              ) : null}
-            </div>
-          ) : null}
+          <div className="order-3 mt-1 flex basis-full flex-wrap items-baseline gap-x-3 gap-y-1 empty:hidden">
+            {participants.length > 0 ? (
+              <ParticipantList
+                canOpenPeople={canOpenPeople}
+                meetingId={canManage ? meetingId : undefined}
+                participants={participants}
+              />
+            ) : null}
+            <Suspense key={meetingId} fallback={null}>
+              <MeetingRelations
+                load={AsyncLocalStorage.bind(() => loadMeetingRelations(workspace, meetingId))}
+                meetingId={meetingId}
+                separator={participants.length > 0}
+              />
+            </Suspense>
+          </div>
           {canManage ? null : (
             <p className="order-3 mt-3 basis-full text-sm text-muted-foreground">
               Shared transcript. You can read and share this transcript.
@@ -411,7 +408,7 @@ export default async function MeetingPage({
           )}
         </section>
 
-        <section className="min-w-0">
+        <section data-meeting-content className="min-w-0">
           <div>
             {shouldCenterMeetingSource ? notesContent : null}
                 {shouldOfferRecordingResume && latestPart.meetingUrl && latestPart.lastRecordingEndedAt ? (
@@ -579,4 +576,26 @@ function ParticipantList({
       ) : null}
     </div>
   );
+}
+
+// Bind at the call site so deferred rendering retains the authenticated database context.
+function loadMeetingRelations(workspace: WorkspaceContext, meetingId: string) {
+  return Promise.all([
+    Sentry.startSpan({ name: "meeting.related", op: "meeting.read" }, () =>
+      listMeetingDetailRelatedMeetingsForWorkspace(workspace, meetingId)),
+    canEditMeetingRelations(workspace, meetingId),
+  ]);
+}
+
+async function MeetingRelations({ load, meetingId, separator }: {
+  load: () => ReturnType<typeof loadMeetingRelations>;
+  meetingId: string;
+  separator: boolean;
+}) {
+  const [meetings, canEdit] = await load();
+  if (!meetings.length && !canEdit) return null;
+  return <>
+    {separator ? <span aria-hidden="true" className="text-muted-foreground/50">·</span> : null}
+    <RelatedMeetingsCard canEdit={canEdit} meetingId={meetingId} meetings={meetings} />
+  </>;
 }

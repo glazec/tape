@@ -1,5 +1,6 @@
 "use client";
 
+import { pollMeetingStatus } from "@/lib/poll-meeting-status";
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 
@@ -22,21 +23,42 @@ type MeetingAutoRefreshProps = {
   translationStatus?: MeetingTranslationStatus | null;
 };
 
-export function MeetingAutoRefresh(props: MeetingAutoRefreshProps) {
+export function MeetingAutoRefresh(
+  props: MeetingAutoRefreshProps & { meetingId: string; updatedAt: string },
+) {
   const router = useRouter();
   const shouldRefresh = shouldAutoRefreshMeeting(props);
+  const {
+    meetingId,
+    updatedAt,
+    meetingStatus,
+    transcriptJobStatus,
+    translationStatus,
+  } = props;
 
   useEffect(() => {
-    if (!shouldRefresh) {
-      return;
-    }
-
-    const intervalId = window.setInterval(() => {
-      router.refresh();
-    }, MEETING_AUTO_REFRESH_INTERVAL_MS);
-
-    return () => window.clearInterval(intervalId);
-  }, [router, shouldRefresh]);
+    if (!shouldRefresh) return;
+    return pollMeetingStatus(
+      meetingId,
+      MEETING_AUTO_REFRESH_INTERVAL_MS,
+      (status) =>
+        status.updatedAt !== updatedAt ||
+        status.meetingStatus !== meetingStatus ||
+        status.transcriptJobStatus !== (transcriptJobStatus ?? null) ||
+        (translationStatus && isTranslationActive(translationStatus)
+          ? status.translationStatus !== translationStatus
+          : false),
+      () => router.refresh(),
+    );
+  }, [
+    router,
+    shouldRefresh,
+    meetingId,
+    updatedAt,
+    meetingStatus,
+    transcriptJobStatus,
+    translationStatus,
+  ]);
 
   return null;
 }

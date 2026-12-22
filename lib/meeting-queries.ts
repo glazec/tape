@@ -117,6 +117,7 @@ export type MeetingTranscript = {
   transcriptQuotaExhausted?: boolean;
   transcriptJobStatus: TranscriptJobStatus | null;
   translationLanguage: TranslationLanguage;
+  followupRevision?: string | null;
   translationSummary: MeetingTranslationSummary;
   audioUrl: string | null;
   recordingParts: MeetingRecordingPart[];
@@ -273,6 +274,29 @@ function getTranscriptStartedAt(
   )?.toISOString() ?? null;
 }
 
+const latestTranscriptStatus = sql<TranscriptJobStatus | null>`(
+  select ${transcriptJobs.status}
+  from ${transcriptJobs}
+  where ${transcriptJobs.meetingId} = ${meetings.id}
+  order by ${transcriptJobs.createdAt} desc
+  limit 1
+)`;
+const followupRevision = sql<string | null>`md5(${meetings.aiFollowup}::text)`;
+
+export async function getMeetingRefreshStatus(workspace: WorkspaceContext, meetingId: string) {
+  const [row] = await db.select({
+    meetingStatus: meetings.status,
+    updatedAt: meetings.updatedAt,
+    transcriptJobStatus: latestTranscriptStatus,
+    translationStatus: meetings.translationStatus,
+    followupRevision,
+  }).from(meetings).where(and(
+    eq(meetings.id, meetingId),
+    getReadableMeetingsCondition(workspace),
+  )).limit(1);
+  return row;
+}
+
 export async function getMeetingTranscriptForWorkspace(
   workspace: WorkspaceContext,
   meetingId: string,
@@ -314,13 +338,8 @@ export async function getMeetingTranscriptForWorkspace(
       recordedDurationMs: latestRecordingDurationMsSubquery(meetings.id),
       recordedStartedAt: latestRecordingStartedAtSubquery(meetings.id),
       recordedEndedAt: latestRecordingEndedAtSubquery(meetings.id),
-      transcriptJobStatus: sql<TranscriptJobStatus | null>`(
-        select ${transcriptJobs.status}
-        from ${transcriptJobs}
-        where ${transcriptJobs.meetingId} = ${meetings.id}
-        order by ${transcriptJobs.createdAt} desc
-        limit 1
-      )`,
+      transcriptJobStatus: latestTranscriptStatus,
+      followupRevision,
       silentJobId: silentTranscriptJobId(meetings.id),
       transcriptQuotaExhausted: sql<boolean>`exists (
         select 1 from ${transcriptJobs}
@@ -510,6 +529,7 @@ export async function getMeetingTranscriptForWorkspace(
         : getTranscriptDurationMs(meeting.recordedDurationMs) ??
           getTranscriptDurationMs(meeting.transcriptDurationMs) ??
           null,
+    followupRevision: meeting.followupRevision,
     silentJobId: meeting.silentJobId,
     transcriptQuotaExhausted: meeting.transcriptQuotaExhausted,
     transcriptJobStatus: meeting.transcriptJobStatus,
@@ -737,8 +757,18 @@ export async function listMeetingDetailRelatedMeetingsForWorkspace(
     return [];
   }
 
+  const times = await db.select({
+    id: meetings.id,
+    startedAt: latestRecordingStartedAtSubquery(meetings.id),
+  }).from(meetings).where(and(
+    inArray(meetings.id, relatedMeetingIds),
+    getReadableMeetingsCondition(workspace),
+  ));
+  const recordingTimes = new Map(times.map(row => [row.id, row.startedAt?.toISOString()]));
+  const visibleIds = relatedMeetingIds.filter(id => recordingTimes.has(id));
+
   const transcriptPreviewEntries = await Promise.all(
-    relatedMeetingIds.map(async (relatedMeetingId) => {
+    visibleIds.map(async (relatedMeetingId) => {
       const segments = await db
         .select({
           id: transcriptSegments.id,
@@ -766,7 +796,7 @@ export async function listMeetingDetailRelatedMeetingsForWorkspace(
   );
   const transcriptPreviewByMeetingId = new Map(transcriptPreviewEntries);
 
-  return relatedMeetingIds.flatMap((relatedMeetingId) => {
+  return visibleIds.flatMap((relatedMeetingId) => {
     const meeting = itemById.get(relatedMeetingId);
 
     if (!meeting) {
@@ -779,7 +809,7 @@ export async function listMeetingDetailRelatedMeetingsForWorkspace(
       {
         id: meeting.id,
         title: meeting.title,
-        startedAt: meeting.startedAt,
+        startedAt: recordingTimes.get(meeting.id) ?? meeting.startedAt,
         transcriptPreview: segments.slice(
           0,
           MEETING_DETAIL_RELATED_TRANSCRIPT_SEGMENT_LIMIT,
@@ -788,7 +818,7 @@ export async function listMeetingDetailRelatedMeetingsForWorkspace(
           segments.length > MEETING_DETAIL_RELATED_TRANSCRIPT_SEGMENT_LIMIT,
       },
     ];
-  });
+  }).sort((a, b) => b.startedAt.localeCompare(a.startedAt));
 }
 
 function normalizeMeetingTranscriptEntities(rows: MeetingTranscriptEntity[]) {

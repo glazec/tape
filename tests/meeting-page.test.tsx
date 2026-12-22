@@ -172,6 +172,13 @@ describe("meeting page", () => {
     mocks.getMeeting.mockResolvedValue(meeting());
   });
 
+  it("can return the main page before the related meetings query starts", async () => {
+    const page = await MeetingPage({ params: Promise.resolve({ meetingId: "meeting_1" }) });
+    expect(mocks.listRelated).not.toHaveBeenCalled();
+    expect(renderToStaticMarkup(page)).toContain("Weekly meeting");
+    expect(mocks.listRelated).toHaveBeenCalledOnce();
+  });
+
   it.each(["scheduled", "recording", "processing", "ready", "failed"])(
     "shows personal notes to shared readers in the %s state",
     async (status) => {

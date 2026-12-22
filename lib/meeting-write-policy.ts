@@ -3,7 +3,7 @@ import { and, eq, inArray, or, sql, type SQL } from "drizzle-orm";
 import { meetings, teamMemberships } from "@/db/schema";
 import type { WorkspaceContext } from "@/lib/workspace";
 
-const meetingManagerRoles = ["admin", "owner"];
+export const meetingManagerRoles = ["admin", "owner"];
 
 export function getManageableMeetingCondition(
   workspace: WorkspaceContext,

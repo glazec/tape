@@ -22,5 +22,6 @@ export function sampleSearchTraces(
   development: boolean,
 ) {
   if (context.name === "search.meeting_library" || context.name === "search.intel") return 1;
-  return context.inheritOrSampleWith(development ? 1 : 0.1);
+  const meetingPage = /^\/meetings\/(?:[a-f0-9-]{36}|:meetingId|\[meetingId\])\/?$/i.test(context.name);
+  return context.inheritOrSampleWith(development ? 1 : meetingPage ? 0.5 : 0.1);
 }

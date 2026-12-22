@@ -34,3 +34,13 @@ it("captures every search but preserves sampling for other browser traces", () =
   expect(sampleSearchTraces({ name: "GET /dashboard", inheritOrSampleWith }, false)).toBe(0.1);
   expect(inheritOrSampleWith).toHaveBeenCalledWith(0.1);
 });
+
+it("increases meeting page sampling without increasing API or creation traffic", () => {
+  const inheritOrSampleWith = (rate: number) => rate;
+  for (const name of ["/meetings/:meetingId", "/meetings/11111111-1111-4111-8111-111111111111"]) {
+    expect(sampleSearchTraces({ name, inheritOrSampleWith }, false)).toBe(0.5);
+  }
+  for (const name of ["/meetings/new", "/api/meetings/:meetingId/status"]) {
+    expect(sampleSearchTraces({ name, inheritOrSampleWith }, false)).toBe(0.1);
+  }
+});

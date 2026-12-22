@@ -1,5 +1,6 @@
 import * as amplitude from "@amplitude/unified";
 import * as Sentry from "@sentry/nextjs";
+import { observeMeetingLcp } from "@/lib/sentry/meeting-lcp";
 import { sampleSearchTraces } from "@/lib/sentry/search-timing";
 
 import { captureAmplitudeInitializationFailure } from "@/lib/amplitude/client";
@@ -43,6 +44,8 @@ Sentry.init({
   tracesSampler: (context) => sampleSearchTraces(context, sentryDevelopment),
   integrations: [Sentry.replayIntegration(getSentryReplayOptions())],
 });
+
+observeMeetingLcp();
 
 if (!amplitudeWindow.__tapeAmplitudeInitialization) {
   amplitudeWindow.__tapeAmplitudeInitialization = amplitude.initAll(

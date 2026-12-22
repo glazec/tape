@@ -1,9 +1,13 @@
-import { and, desc, eq, ne, sql } from "drizzle-orm";
+import { startSpan } from "@sentry/nextjs";
+import { meetingManagerRoles } from "@/lib/meeting-write-policy";
+import { and, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 
 import { databaseSql, db } from "@/db/client";
 import {
   calendarEvents,
+  meetingAccess,
+  teamMemberships,
   meetingAttendees,
   meetingRelationLinks,
   meetings,
@@ -143,7 +147,7 @@ export async function loadReadableMeetingRelationNodes(
   const teamId = seedMeetingId
     ? sql<string>`(select team_id from meetings where id = ${seedMeetingId}::uuid)`
     : workspace.teamId;
-  const rows = await db
+  const query = db
     .select({
       id: meetings.id,
       title: meetings.title,
@@ -151,7 +155,9 @@ export async function loadReadableMeetingRelationNodes(
       createdAt: meetings.createdAt,
       connectionId: calendarEvents.connectionId,
       externalEventId: calendarEvents.externalEventId,
-      recordedStartedAt: sql<Date | null>`(
+      // Detail grouping uses identities, not dates. Resolve recording times
+      // only for the related cards after we know which ones will be shown.
+      recordedStartedAt: seedMeetingId ? sql<null>`null` : sql<Date | null>`(
         select ${recordings.startedAt}
         from ${recordings}
         where ${recordings.meetingId} = ${meetings.id}
@@ -174,11 +180,28 @@ export async function loadReadableMeetingRelationNodes(
     .where(
       and(
         eq(meetings.teamId, teamId),
+        // Build candidate IDs once so Postgres can use the primary key before
+        // evaluating per-row RLS. Keep the canonical access check below.
+        sql`${meetings.id} = any(array(
+          select id from meetings where owner_user_id = ${workspace.userId} and team_id = ${teamId}
+          union all
+          select ${meetingAccess.meetingId} from ${meetingAccess}
+            where ${meetingAccess.userId} = ${workspace.userId} and ${meetingAccess.revokedAt} is null
+          union all
+          select id from meetings where team_id = ${teamId} and exists (
+            select 1 from ${teamMemberships}
+            where ${teamMemberships.teamId} = ${teamId}
+              and ${teamMemberships.userId} = ${workspace.userId}
+              and ${inArray(teamMemberships.role, meetingManagerRoles)}
+          )
+        ))`,
         getReadableMeetingsCondition(workspace),
         ne(meetings.status, "cancelled"),
       ),
     )
     .orderBy(desc(meetings.startedAt), desc(meetings.createdAt));
+
+  const rows = await startSpan({ name: "meeting.related.nodes", op: "db.query" }, async () => await query);
 
   return rows.map((row) => ({
     id: row.id,

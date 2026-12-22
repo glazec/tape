@@ -58,12 +58,14 @@ export function MeetingComposedTranscripts({
             aria-labelledby={`recording-part-${meeting.id}`}
             key={meeting.id}
           >
-            <MeetingAutoRefresh
+            {meeting.id !== primaryMeetingId && <MeetingAutoRefresh
+              meetingId={meeting.id}
+              updatedAt={meeting.updatedAt}
               meetingStatus={meeting.status}
               segmentCount={meeting.segments.length}
               transcriptJobStatus={meeting.transcriptJobStatus}
               translationStatus={meeting.translationSummary.status}
-            />
+            />}
             <RecordingPartHeader
               meeting={meeting}
               partNumber={index + 1}

@@ -29,19 +29,28 @@ describe("client component effects", () => {
     } as unknown as MediaQueryList);
   });
   afterEach(() => {
+    vi.unstubAllGlobals();
     vi.useRealTimers();
     vi.restoreAllMocks();
     delete window.MeetingNoteOneSignalReady;
   });
 
-  it("refreshes active meetings and clears polling on unmount", () => {
+  it("polls only status and refreshes on changes, not every tick", async () => {
     vi.useFakeTimers();
-    const { unmount } = render(<MeetingAutoRefresh meetingStatus="processing" segmentCount={0} />);
-    act(() => vi.advanceTimersByTime(10_000));
-    expect(refresh).toHaveBeenCalledTimes(2);
+    const status = { updatedAt: "v1", meetingStatus: "processing", transcriptJobStatus: null };
+    const fetchStatus = vi.fn()
+      .mockResolvedValueOnce(Response.json(status))
+      .mockResolvedValueOnce(Response.json({ ...status, transcriptJobStatus: "running" }));
+    vi.stubGlobal("fetch", fetchStatus);
+    const { unmount } = render(<MeetingAutoRefresh meetingId="m" updatedAt="v1" meetingStatus="processing" segmentCount={0} />);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(fetchStatus).toHaveBeenCalledWith("/api/meetings/m/status", expect.objectContaining({ cache: "no-store" }));
+    expect(refresh).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(refresh).toHaveBeenCalledTimes(1);
     unmount();
-    act(() => vi.advanceTimersByTime(5_000));
-    expect(refresh).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(fetchStatus).toHaveBeenCalledTimes(2);
     expect(
       shouldAutoRefreshMeeting({
         meetingStatus: "processing",
@@ -53,7 +62,7 @@ describe("client component effects", () => {
 
   it("does not poll terminal meetings", () => {
     vi.useFakeTimers();
-    render(<MeetingAutoRefresh meetingStatus="ready" segmentCount={0} />);
+    render(<MeetingAutoRefresh meetingId="m" updatedAt="v1" meetingStatus="ready" segmentCount={0} />);
     act(() => vi.advanceTimersByTime(10_000));
     expect(refresh).not.toHaveBeenCalled();
     expect(shouldAutoRefreshMeeting({
