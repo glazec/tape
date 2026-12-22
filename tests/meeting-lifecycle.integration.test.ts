@@ -1,41 +1,53 @@
 import { randomUUID } from "node:crypto";
 import { Client } from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
-import { sql } from "drizzle-orm";
-import { PgDialect } from "drizzle-orm/pg-core";
+import type { SQL } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const database = process.env.TAPE_SHARING_TEST_DATABASE;
 let client: Client;
-const dialect = new PgDialect();
 const { beforeWrite, removeBot, removeMedia, send } = vi.hoisted(() => ({
   beforeWrite: vi.fn(), removeBot: vi.fn(), removeMedia: vi.fn(), send: vi.fn(),
 }));
 vi.mock("@/lib/database-env", () => ({ databaseEnv: {} }));
 vi.mock("@neondatabase/serverless", () => ({ neon: () => ({}) }));
 vi.mock("drizzle-orm/neon-http", () => ({
-  drizzle: () => ({ execute: (statement: ReturnType<typeof sql>) => drizzle(client).execute(statement) }),
+  drizzle: () => ({ execute: (statement: SQL) => drizzle(client).execute(statement) }),
 }));
 vi.mock("@/db/client", async importOriginal => ({
   ...await importOriginal<typeof import("@/db/client")>(),
   get db() { return drizzle(client); },
   databaseSql: { transaction: async (build: (tx: unknown) => {sql: string; params: unknown[]}[]) => {
-    await beforeWrite();
-    const tx = Object.assign((parts: TemplateStringsArray, ...args: unknown[]) => dialect.sqlToQuery(sql(parts, ...args)),
-      { query: (sql: string, params: unknown[]) => ({ sql, params }) });
+    const connection: Client = await beforeWrite() ?? client;
+    // Neon binds each interpolation as one parameter, including UUID arrays.
+    const tx = Object.assign((parts: TemplateStringsArray, ...params: unknown[]) => ({
+      sql: parts.reduce((text, part, index) => text + (index ? `$${index}` : "") + part, ""),
+      params,
+    }), { query: (sql: string, params: unknown[]) => ({ sql, params }) });
     const results = [];
-    for (const query of build(tx)) results.push((await client.query(query.sql, query.params)).rows);
+    for (const query of build(tx)) results.push((await connection.query(query.sql, query.params)).rows);
     return results;
   } },
 }));
 vi.mock("@/lib/vendors/twenty", () => ({ getTwentyCrmCompanyDomains: async () => [] }));
 vi.mock("@/lib/provider-usage", () => ({ recordElevenLabsTranscriptUsage: vi.fn() }));
-vi.mock("@/lib/vendors/recall", () => ({ deleteScheduledRecallBot: removeBot }));
+const { retrieveRecording, storage } = vi.hoisted(() => ({ retrieveRecording: vi.fn(), storage: vi.fn() }));
+vi.mock("@/lib/vendors/recall", () => ({
+  deleteScheduledRecallBot: removeBot, retrieveRecallRecording: retrieveRecording,
+}));
+vi.mock("@/lib/r2", async importOriginal => ({
+  ...await importOriginal<typeof import("@/lib/r2")>(),
+  createR2Client: () => ({ send: storage, destroy: vi.fn() }),
+}));
 vi.mock("@/lib/meeting-media-cleanup", () => ({ deleteMeetingMediaObjects: removeMedia }));
+vi.mock("@/lib/media-conversion", () => ({ convertVideoObjectToAudio: vi.fn() }));
 const sendEmail = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/vendors/resend", () => ({ sendResendEmail: sendEmail }));
 vi.mock("@/lib/vendors/openrouter", () => ({ generateMeetingNotes: async () => "Meeting notes" }));
-vi.mock("@/lib/provider-credit", () => ({ assertMeetingHasProviderCredit: async () => {} }));
+vi.mock("@/lib/provider-credit", async importOriginal => ({
+  ...await importOriginal<typeof import("@/lib/provider-credit")>(),
+  assertMeetingHasProviderCredit: vi.fn(),
+}));
 vi.mock("@/inngest/client", async importOriginal => {
   const { inngest } = await importOriginal<typeof import("@/inngest/client")>();
   return { inngest: { send, createFunction: inngest.createFunction.bind(inngest) } };
@@ -55,6 +67,10 @@ async function job(mode: string, state: string, hours: number) {
     values ($1, $2, $3, now() - interval '1 hour' * $4, now() - interval '1 hour' * $4) returning id`,
   [meetingId, mode, state, hours]);
   return rows[0].id as string;
+}
+
+function invokeSubmission(handler: unknown, data: object, step: object, attempt = 4) {
+  return (handler as { fn: (input: unknown) => Promise<unknown> }).fn({ event: { data }, step, attempt });
 }
 
 describe.skipIf(!database)("meeting lifecycle on migrated PostgreSQL", () => {
@@ -77,7 +93,174 @@ describe.skipIf(!database)("meeting lifecycle on migrated PostgreSQL", () => {
     await client.end();
     vi.resetAllMocks();
     vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
   });
+
+  it.each(["recipient", "policy", "deleted seed", "pending invite"])(
+    "revokes an external reader without directory access (%s)", async removal => {
+      const { createMeetingSharePolicy, deleteOwnedMeetingWithShares, revokeMeetingRecipientAccess, revokeMeetingSharePolicy } =
+        await import("@/lib/meeting-share-service");
+      const { grantPendingMeetingShares } = await import("@/lib/workspace");
+      const reader = randomUUID(), email = `${reader}@external.test`, seed = randomUUID();
+      await client.query("insert into users (id,auth_user_id,email) values ($1::uuid,$1::uuid::text,$2)", [reader, email]);
+      await client.query(`insert into meetings (id,team_id,owner_user_id,title,platform)
+        values ($1,$2,$3,'Seed','upload')`, [seed, teamId, userId]);
+      const asUser = async (id: string) => {
+        await client.query("set local role tape_authenticated");
+        await client.query("select set_config('request.jwt.claims',$1,true)", [
+          JSON.stringify({ sub: id, email: id === reader ? email : `${userId}@test.invalid` }),
+        ]);
+      };
+      const canRead = async () => (await client.query("select id from meetings where id=$1", [meetingId])).rowCount === 1;
+      const share = (related: boolean) => createMeetingSharePolicy({
+        createdByUserId: userId, matchKeys: [], meetingIds: related ? [seed, meetingId] : [meetingId],
+        ownerUserId: userId, recipientEmail: email, scope: related ? "related" : "single",
+        seedMeetingId: related ? seed : meetingId, teamId,
+      });
+      await asUser(userId);
+      expect((await client.query("select id from users where id=$1", [reader])).rowCount).toBe(0);
+      const policy = await share(removal === "deleted seed");
+      expect(policy).toMatchObject({ pending: true, shared: true });
+      await asUser(reader);
+      expect(await canRead()).toBe(false);
+      if (removal !== "pending invite") {
+        await grantPendingMeetingShares(reader, email);
+        expect(await canRead()).toBe(true);
+      }
+      await asUser(userId);
+      if (removal === "deleted seed") {
+        expect(await deleteOwnedMeetingWithShares({ teamId, userId }, seed)).toBe(true);
+      } else if (removal === "policy") {
+        const related = await share(true);
+        await revokeMeetingSharePolicy(policy.id);
+        await asUser(reader);
+        expect(await canRead()).toBe(true);
+        await asUser(userId);
+        await revokeMeetingSharePolicy(related.id);
+      } else {
+        await revokeMeetingRecipientAccess({ createdByUserId: userId, meetingId, recipientEmail: email });
+      }
+      await asUser(reader);
+      await grantPendingMeetingShares(reader, email);
+      expect(await canRead()).toBe(false);
+      await client.query("set local role tape_mcp");
+      expect(await canRead()).toBe(false);
+      await asUser(userId);
+      expect(await canRead()).toBe(true);
+      expect((await client.query("select id from users where id=$1", [reader])).rowCount).toBe(0);
+      expect(await share(false)).toMatchObject({ shared: true });
+      await asUser(reader);
+      await grantPendingMeetingShares(reader, email);
+      expect(await canRead()).toBe(true);
+    },
+  );
+
+  it.each(["participant", "related policy"])(
+    "does not restore a revoked grant when overlapping sync commits last (%s)", async source => {
+      const { grantMeetingAccessByEmail } = await import("@/lib/meeting-access-grants");
+      const { applyMeetingShareRules } = await import("@/lib/meeting-share-rules");
+      const { createMeetingSharePolicy, revokeMeetingRecipientAccess, revokeMeetingSharePolicy } =
+        await import("@/lib/meeting-share-service");
+      const reader = randomUUID(), email = `${reader}@test.invalid`;
+      await client.query("insert into users(id,auth_user_id,email) values($1::uuid,$1::uuid::text,$2)", [reader, email]);
+      await client.query("insert into team_memberships(team_id,user_id,role) values ($1,$2,'member')", [teamId, reader]);
+      const grant = () => grantMeetingAccessByEmail({
+        createdByUserId: userId, email, meetingId, role: "attendee", source: "participant", sourceId: "calendar",
+      });
+      if (source === "participant") await grant();
+      await client.query("set local role tape_authenticated");
+      await client.query("select set_config('request.jwt.claims',$1,true)", [
+        JSON.stringify({ sub: userId, email: `${userId}@test.invalid` }),
+      ]);
+      const policy = await createMeetingSharePolicy({
+        createdByUserId: userId, matchKeys: ["participant:email:partner@outside.test"], meetingIds: [meetingId],
+        ownerUserId: userId, recipientEmail: email, scope: "related", seedMeetingId: meetingId, teamId,
+      });
+      expect(policy.shared).toBe(true);
+      const sync = new Client({ connectionString: database });
+      await sync.connect();
+      const { rows: [session] } = await sync.query("select pg_backend_pid() as pid");
+      // A second real connection must be able to see the original grant.
+      await client.query("commit");
+      try {
+        await client.query("begin");
+        if (source === "participant") {
+          await revokeMeetingRecipientAccess({ createdByUserId: userId, meetingId, recipientEmail: email });
+        } else {
+          await revokeMeetingSharePolicy(policy.id);
+        }
+        await sync.query("begin; set local statement_timeout='4s'");
+        beforeWrite.mockResolvedValueOnce(sync);
+        const syncing = source === "participant" ? grant() : applyMeetingShareRules({
+          attendeeEmails: ["partner@outside.test"], meetingId, ownerUserId: userId,
+          teamId, title: "Weekly", workspaceDomain: "test.invalid",
+        });
+        await expect.poll(async () => (await client.query(
+          "select pg_backend_pid() = any(pg_blocking_pids($1)) as waiting", [session.pid],
+        )).rows[0].waiting).toBe(true);
+        await client.query("commit");
+        await syncing;
+        await sync.query("commit");
+        for (const table of ["meeting_access", "meeting_access_sources", "meeting_share_invites"]) {
+          expect((await client.query(`select 1 from ${table} where meeting_id=$1 and revoked_at is null`, [meetingId])).rowCount).toBe(0);
+        }
+      } finally {
+        await client.query("rollback");
+        await sync.end();
+        await client.query("delete from teams where id=$1", [teamId]);
+        await client.query("delete from users where id in ($1,$2)", [userId, reader]);
+        await client.query("begin");
+      }
+    },
+  );
+
+  it.each(["finished", "interrupted", "in flight"])(
+    "recovers private files after deletion during an archive transfer (%s)", async outcome => {
+      const { Readable } = await import("node:stream");
+      const { archiveRecording, pendingRecordingArchives } = await import("@/lib/archive-recall");
+      const { deleteOwnedMeetingWithShares } = await import("@/lib/meeting-share-service");
+      const { deliverMeetingTasks } = await import("@/lib/meeting-outbox");
+      for (const name of ["R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET"]) {
+        vi.stubEnv(name, "fixture");
+      }
+      const id = randomUUID();
+      await client.query("update meetings set recall_recording_id=$2 where id=$1", [meetingId, id]);
+      retrieveRecording.mockResolvedValue({
+        id, status: { code: "done" }, started_at: new Date().toISOString(),
+        media_shortcuts: {
+          video_mixed: { data: { download_url: "https://cdn.recall.ai/video" } },
+          participant_events: { data: { participant_events_download_url: "https://cdn.recall.ai/events" } },
+        },
+      });
+      vi.stubGlobal("fetch", async () => new Response("abc"));
+      storage.mockImplementation(async ({ input }) => {
+        if (input.Body) {
+          await input.Body.toArray();
+          return {};
+        }
+        if (input.Key.endsWith("/video_mixed")) {
+          expect((await client.query("select id from media_assets where meeting_id=$1", [meetingId])).rowCount).toBe(0);
+          expect(await deleteOwnedMeetingWithShares({ teamId, userId }, meetingId)).toBe(true);
+          if (outcome !== "in flight") await deliverMeetingTasks({ meetingId });
+          if (outcome === "interrupted") throw new Error("worker stopped");
+        }
+        return { ContentLength: 3, Body: Readable.from(["abc"]) };
+      });
+      if (outcome === "interrupted") await expect(archiveRecording(id)).rejects.toThrow("worker stopped");
+      else await expect(archiveRecording(id)).resolves.toBe(0);
+      await pendingRecordingArchives();
+      expect(await deliverMeetingTasks({ meetingId })).toEqual({ claimed: 1, deferred: 0 });
+      expect(removeMedia).toHaveBeenLastCalledWith(meetingId, expect.arrayContaining([
+        { bucket: "fixture", objectKey: `recall/${id}/video_mixed` },
+        { bucket: "fixture", objectKey: `recall/${id}/participant_events` },
+      ]));
+      await pendingRecordingArchives();
+      expect((await deliverMeetingTasks({ meetingId })).claimed).toBe(0);
+      storage.mockClear();
+      expect(await archiveRecording(id)).toBe(0);
+      expect(storage).not.toHaveBeenCalled();
+    },
+  );
 
   it("retires the bot and retries just failed media after an owner deletes the occurrence", async () => {
     const { deleteOwnedMeetingWithShares } = await import("@/lib/meeting-share-service");
@@ -194,6 +377,98 @@ describe.skipIf(!database)("meeting lifecycle on migrated PostgreSQL", () => {
     expect(segments.rows).toEqual([{ text: replace ? "Manual correction" : "Original" }]);
     const queue = await client.query("select job_id from app_private.meeting_outbox where meeting_id=$1", [meetingId]);
     expect(queue.rows).toEqual(replace ? [] : [{ job_id: original }]);
+  });
+
+  it.each(["receipt", "timeout", "credit"])("keeps a completed transcript readable after a late submission %s", async outcome => {
+    const { transcribeAudio } = await import("@/inngest/functions");
+    const { applyElevenLabsTranscriptEvent } = await import("@/lib/elevenlabs-transcripts");
+    const { exportTranscriptSection } = await import("@/lib/transcript-export");
+    const { loadMeetingEmailSnapshot } = await import("@/lib/meeting-email-records");
+    const { assertMeetingHasProviderCredit, ProviderCreditExhaustedError } = await import("@/lib/provider-credit");
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://tape.test");
+    const transcriptJobId = await job("replace", "queued", 1);
+    const recordingId = randomUUID();
+    await client.query("insert into recordings (id,meeting_id,source,duration_ms) values ($1,$2,'upload',15000)", [recordingId,meetingId]);
+    await client.query("update transcript_jobs set recording_id=$1 where id=$2", [recordingId,transcriptJobId]);
+    const data = { meetingId, transcriptJobId, recordingId, audioUrl: "https://media.test/file.mp3" };
+    const complete = async () => {
+      // The webhook can commit before the submission step resumes.
+      await applyElevenLabsTranscriptEvent({
+        eventType: "speech_to_text_transcription", type: "speech_to_text_transcription",
+        requestId: "completion", transcriptId: null, status: "completed",
+        transcriptionText: "Keep these words", transcriptionWords: [], metadata: data,
+      });
+    };
+    if (outcome === "credit") {
+      vi.mocked(assertMeetingHasProviderCredit).mockImplementationOnce(async () => {
+        await complete();
+        throw new ProviderCreditExhaustedError();
+      });
+    }
+    const run = vi.fn(async () => {
+      await complete();
+      if (outcome === "timeout") throw new Error("Lost provider receipt");
+      return { request_id: "submission" };
+    });
+    const invoke = () => invokeSubmission(transcribeAudio, data, { run });
+    if (outcome === "timeout") await expect(invoke()).rejects.toThrow("Lost provider receipt");
+    else await invoke();
+    expect(await status()).toBe("ready");
+    expect((await client.query("select status, provider_job_id, error_message from transcript_jobs where id=$1", [transcriptJobId])).rows)
+      .toEqual([{ status: "completed", provider_job_id: "completion", error_message: null }]);
+    expect(await exportTranscriptSection({ teamId, userId, domain: "test.invalid" }, meetingId, "Test"))
+      .toContain("Keep these words");
+    expect(await loadMeetingEmailSnapshot(data)).toMatchObject({ action: "ready" });
+    await invoke();
+    expect(run).toHaveBeenCalledTimes(outcome === "credit" ? 0 : 1);
+  });
+
+  it("only dispatches an unmeasured recording for the current pending job in its own meeting", async () => {
+    const { transcribeAudio } = await import("@/inngest/functions");
+    const old = await job("replace", "queued", 2);
+    const current = await job("replace", "queued", 1);
+    const sent = await job("append", "running", 0);
+    await client.query("update transcript_jobs set provider_job_id='accepted' where id=$1", [sent]);
+    const sendEvent = vi.fn();
+    const submit = (transcriptJobId: string, id = meetingId) => invokeSubmission(transcribeAudio,
+      { meetingId: id, transcriptJobId, audioUrl: "https://media.test/file.mp3" }, { sendEvent });
+    await submit(old);
+    await submit(sent);
+    await submit(current, randomUUID());
+    await submit(current);
+    expect(sendEvent).toHaveBeenCalledTimes(1);
+    expect(sendEvent).toHaveBeenCalledWith("queue-chunked-transcription", expect.objectContaining({
+      name: "meeting/transcribe.audio-in-chunks", data: expect.objectContaining({ transcriptJobId: current }),
+    }));
+    expect((await client.query("select status from transcript_jobs where id=$1", [old])).rows[0].status).toBe("queued");
+  });
+
+  it("does not enqueue chunks if a callback wins after the duration check", async () => {
+    const { transcribeAudio } = await import("@/inngest/functions");
+    const { assertMeetingHasProviderCredit } = await import("@/lib/provider-credit");
+    const transcriptJobId = await job("replace", "running", 1);
+    vi.mocked(assertMeetingHasProviderCredit).mockImplementationOnce(async () => {
+      await client.query("update transcript_jobs set status='completed' where id=$1", [transcriptJobId]);
+      return null;
+    });
+    const sendEvent = vi.fn();
+    await invokeSubmission(transcribeAudio, { meetingId, transcriptJobId, audioUrl: "https://media.test/file.mp3" }, { sendEvent });
+    expect(sendEvent).not.toHaveBeenCalled();
+    expect((await client.query("select status from transcript_jobs where id=$1", [transcriptJobId])).rows[0].status).toBe("completed");
+  });
+
+  it.each(["queued", "completed"])("only fails a still pending video conversion on its last retry (%s)", async state => {
+    const { convertVideoToAudio } = await import("@/inngest/functions");
+    const { convertVideoObjectToAudio } = await import("@/lib/media-conversion");
+    vi.mocked(convertVideoObjectToAudio).mockRejectedValue(new Error("Conversion failed"));
+    const transcriptJobId = await job("replace", state, 1);
+    const data = { meetingId, transcriptJobId, sourceMediaAssetId: randomUUID(), sourceObjectKey: "movie.mp4",
+      audioMediaAssetId: randomUUID(), audioObjectKey: "audio.mp3" };
+    const read = async () => (await client.query("select status from transcript_jobs where id=$1", [transcriptJobId])).rows[0].status;
+    await expect(invokeSubmission(convertVideoToAudio, data, {}, 1)).rejects.toThrow("Conversion failed");
+    expect(await read()).toBe(state);
+    await expect(invokeSubmission(convertVideoToAudio, data, {}, 2)).rejects.toThrow("Conversion failed");
+    expect(await read()).toBe(state === "queued" ? "failed" : "completed");
   });
 
   it.each([

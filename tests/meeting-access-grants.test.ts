@@ -1,32 +1,31 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { PgDialect } from "drizzle-orm/pg-core";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { execute, transaction } = vi.hoisted(() => ({
-  execute: vi.fn(),
+const { txn, transaction } = vi.hoisted(() => ({
+  txn: vi.fn((parts: TemplateStringsArray): unknown => parts.join("?")),
   transaction: vi.fn(),
 }));
 
 vi.mock("@/db/client", () => ({
   databaseSql: { transaction },
-  db: { execute },
 }));
 
 describe("meeting access grants", () => {
+  beforeEach(() => {
+    transaction.mockImplementation(async build => build(txn));
+  });
   afterEach(() => {
     vi.resetAllMocks();
   });
 
   it("materializes a sourced grant for an existing user atomically", async () => {
-    execute.mockResolvedValue({
-      rows: [
-        {
-          email: "alice@example.com",
-          id: "user_123",
-          name: "Alice",
-          pending: false,
-        },
-      ],
-    });
+    txn.mockReturnValueOnce("").mockReturnValueOnce([
+      {
+        email: "alice@example.com",
+        id: "user_123",
+        name: "Alice",
+        pending: false,
+      },
+    ]);
     const { grantMeetingAccessByEmail } = await import(
       "@/lib/meeting-access-grants"
     );
@@ -41,23 +40,22 @@ describe("meeting access grants", () => {
         sourceId: "calendar",
       }),
     ).resolves.toMatchObject({ pending: false });
-    expect(execute).toHaveBeenCalledTimes(1);
-    const query = new PgDialect().sqlToQuery(execute.mock.calls[0][0]).sql;
+    expect(transaction).toHaveBeenCalledOnce();
+    expect(txn.mock.calls[0][0].join(" ")).toContain("for no key update");
+    const query = txn.mock.calls[1][0].join(" ");
     expect(query).toContain("meeting_access_exclusions");
     expect(query).toContain("is distinct from");
   });
 
   it("stores an email grant until the recipient signs in", async () => {
-    execute.mockResolvedValue({
-      rows: [
-        {
-          email: "newhire@example.com",
-          id: null,
-          name: null,
-          pending: true,
-        },
-      ],
-    });
+    txn.mockReturnValueOnce("").mockReturnValueOnce([
+      {
+        email: "newhire@example.com",
+        id: null,
+        name: null,
+        pending: true,
+      },
+    ]);
     const { grantMeetingAccessByEmail } = await import(
       "@/lib/meeting-access-grants"
     );
@@ -75,7 +73,7 @@ describe("meeting access grants", () => {
   });
 
   it("returns stable fallback user fields when the database omits its row", async () => {
-    execute.mockResolvedValue({ rows: [] });
+    txn.mockReturnValueOnce("").mockReturnValueOnce([]);
     const { grantMeetingAccessByEmail } = await import(
       "@/lib/meeting-access-grants"
     );
@@ -100,10 +98,6 @@ describe("meeting access grants", () => {
   });
 
   it("reconciles effective access and pending invites in one transaction", async () => {
-    const txn = vi.fn((strings: TemplateStringsArray) => strings.join("?"));
-    transaction.mockImplementation(
-      async (callback: (transaction: typeof txn) => unknown) => callback(txn),
-    );
     const { reconcileEffectiveMeetingAccess } = await import(
       "@/lib/meeting-access-grants"
     );
@@ -111,7 +105,7 @@ describe("meeting access grants", () => {
     await reconcileEffectiveMeetingAccess("meeting_123", "owner_123");
 
     expect(transaction).toHaveBeenCalledTimes(1);
-    expect(txn).toHaveBeenCalledTimes(4);
+    expect(txn).toHaveBeenCalledTimes(6);
     const queries = txn.mock.results.map(({ value }) => value).join("\n");
     expect(queries).toContain("insert into meeting_access");
     expect(queries).toContain("insert into meeting_share_invites");

@@ -158,6 +158,7 @@ export async function shareActiveMeetingBot(
 
   // The caller can create meetings in this workspace and supplied the active
   // room link. Respect an explicit removal and grant only this occurrence.
+  await client.query("select id from meetings where id = $1 for no key update", [meeting.id]);
   const { rows } = await client.query<{ shared: boolean }>(
     `with recipient as (
         select id, lower(email) as email

@@ -8,6 +8,7 @@ import {
   meetingSharePolicies,
   users,
 } from "@/db/schema";
+import { lockMeetingAccess } from "@/lib/meeting-access-grants";
 
 export type MeetingShareScope = "single" | "related";
 
@@ -30,6 +31,7 @@ export async function createMeetingSharePolicy(input: {
 }) {
   const policyId = crypto.randomUUID();
   const result = await databaseSql.transaction((transaction) => [
+    lockMeetingAccess(transaction, input.meetingIds),
     transaction`
       insert into meeting_share_policies (
         id,
@@ -88,6 +90,7 @@ export async function createMeetingSharePolicy(input: {
                 and recipient_email = ${input.recipientEmail}
             )
           )
+        for share
       ), cleared_exclusions as (
         delete from meeting_access_exclusions
         where meeting_id = any(${input.meetingIds}::uuid[])
@@ -222,52 +225,39 @@ export async function listActiveMeetingShares(
   );
 }
 
+// Database triggers revoke effective grants and pending invitations when a
+// recipient is excluded or loses their last source, even across workspaces.
 export async function revokeMeetingRecipientAccess(input: {
   createdByUserId: string;
   meetingId: string;
   recipientEmail: string;
 }) {
-  await db.execute(sql`
-    with exclusion as (
-      insert into meeting_access_exclusions (
-        meeting_id,
-        recipient_email,
-        created_by_user_id
-      ) values (
-        ${input.meetingId}::uuid,
-        ${input.recipientEmail},
-        ${input.createdByUserId}::uuid
+  await databaseSql.transaction((txn) => [
+    lockMeetingAccess(txn, [input.meetingId]),
+    txn`
+      with exclusion as (
+        insert into meeting_access_exclusions (
+          meeting_id,
+          recipient_email,
+          created_by_user_id
+        ) values (
+          ${input.meetingId}::uuid,
+          ${input.recipientEmail},
+          ${input.createdByUserId}::uuid
+        )
+        on conflict (meeting_id, recipient_email) do update
+        set created_by_user_id = excluded.created_by_user_id,
+            updated_at = now()
+        returning meeting_id, recipient_email
       )
-      on conflict (meeting_id, recipient_email) do update
-      set created_by_user_id = excluded.created_by_user_id,
-          updated_at = now()
-      returning id
-    ), revoked_sources as (
-      update meeting_access_sources
+      update meeting_access_sources as source
       set revoked_at = now(), updated_at = now()
-      where meeting_id = ${input.meetingId}::uuid
-        and recipient_email = ${input.recipientEmail}
-        and revoked_at is null
-      returning id
-    ), revoked_access as (
-      update meeting_access as access
-      set revoked_at = now(), updated_at = now()
-      from users as app_user
-      where access.meeting_id = ${input.meetingId}::uuid
-        and access.user_id = app_user.id
-        and lower(app_user.email) = ${input.recipientEmail}
-        and access.revoked_at is null
-      returning access.id
-    ), revoked_invites as (
-      update meeting_share_invites as invite
-      set revoked_at = now(), updated_at = now()
-      where invite.meeting_id = ${input.meetingId}::uuid
-        and lower(invite.email) = ${input.recipientEmail}
-        and invite.revoked_at is null
-      returning invite.id
-    )
-    select exists(select 1 from exclusion) as excluded
-  `);
+      from exclusion
+      where source.meeting_id = exclusion.meeting_id
+        and source.recipient_email = exclusion.recipient_email
+        and source.revoked_at is null
+    `,
+  ]);
 }
 
 export async function meetingSharePolicyAppliesToMeeting(
@@ -299,56 +289,24 @@ export async function meetingSharePolicyAppliesToMeeting(
 }
 
 export async function revokeMeetingSharePolicy(policyId: string) {
-  await db.execute(sql`
-    with revoked_policy as (
-      update meeting_share_policies
-      set revoked_at = now(), updated_at = now()
-      where id = ${policyId}::uuid and revoked_at is null
-      returning id
-    ), affected as (
+  // Take a fresh snapshot of policy sources after an overlapping calendar
+  // reconciliation has finished applying this rule.
+  await databaseSql.transaction((txn) => [
+    txn`select id from meeting_share_policies where id = ${policyId}::uuid for update`,
+    txn`
+      with revoked_policy as (
+        update meeting_share_policies
+        set revoked_at = now(), updated_at = now()
+        where id = ${policyId}::uuid and revoked_at is null
+        returning id
+      )
       update meeting_access_sources
       set revoked_at = now(), updated_at = now()
       where source = 'share_policy'
-        and source_id = ${policyId}
+        and source_id in (select id::text from revoked_policy)
         and revoked_at is null
-      returning meeting_id, recipient_email
-    ), revoked_access as (
-      update meeting_access as access
-      set revoked_at = now(), updated_at = now()
-      from affected
-      join users as app_user
-        on lower(app_user.email) = affected.recipient_email
-      where access.meeting_id = affected.meeting_id
-        and access.user_id = app_user.id
-        and not exists (
-          select 1
-          from meeting_access_sources as remaining
-          where remaining.meeting_id = affected.meeting_id
-            and remaining.recipient_email = affected.recipient_email
-            and remaining.revoked_at is null
-            and not (
-              remaining.source = 'share_policy'
-              and remaining.source_id = ${policyId}
-            )
-        )
-    )
-    update meeting_share_invites as invite
-    set revoked_at = now(), updated_at = now()
-    from affected
-    where invite.meeting_id = affected.meeting_id
-      and lower(invite.email) = affected.recipient_email
-      and not exists (
-        select 1
-        from meeting_access_sources as remaining
-        where remaining.meeting_id = affected.meeting_id
-          and remaining.recipient_email = affected.recipient_email
-          and remaining.revoked_at is null
-          and not (
-            remaining.source = 'share_policy'
-            and remaining.source_id = ${policyId}
-          )
-      )
-  `);
+    `,
+  ]);
 }
 
 // Lock the owned row before changing grants. The transaction-local marker
@@ -357,7 +315,7 @@ export async function deleteOwnedMeetingWithShares(
   workspace: Pick<WorkspaceContext, "teamId" | "userId">,
   meetingId: string,
 ) {
-  const [, , deleted] = await databaseSql.transaction((txn) => [
+  const [, , , deleted] = await databaseSql.transaction((txn) => [
     txn`
       select set_config('tape.remove_meeting', id::text, true)
       from meetings
@@ -366,53 +324,24 @@ export async function deleteOwnedMeetingWithShares(
       for update
     `,
     txn`
+      select id from meeting_share_policies
+      where seed_meeting_id::text = current_setting('tape.remove_meeting', true)
+        and seed_meeting_id = ${meetingId}::uuid and revoked_at is null
+      order by id for update
+    `,
+    txn`
       with revoked_policies as (
         update meeting_share_policies
         set revoked_at = now(), updated_at = now()
         where seed_meeting_id = ${meetingId}::uuid and revoked_at is null
           and seed_meeting_id::text = current_setting('tape.remove_meeting', true)
         returning id
-      ), affected as (
-        update meeting_access_sources
-        set revoked_at = now(), updated_at = now()
-        where source = 'share_policy'
-          and source_id in (select id::text from revoked_policies)
-          and revoked_at is null
-        returning meeting_id, recipient_email
-      ), revoked_access as (
-        update meeting_access as access
-        set revoked_at = now(), updated_at = now()
-        from affected
-        join users as app_user
-          on lower(app_user.email) = affected.recipient_email
-        where access.meeting_id = affected.meeting_id
-          and access.user_id = app_user.id
-          and not exists (
-            select 1
-            from meeting_access_sources as remaining
-            where remaining.meeting_id = affected.meeting_id
-              and remaining.recipient_email = affected.recipient_email
-              and remaining.revoked_at is null
-              and remaining.source_id not in (
-                select id::text from revoked_policies
-              )
-          )
       )
-      update meeting_share_invites as invite
+      update meeting_access_sources
       set revoked_at = now(), updated_at = now()
-      from affected
-      where invite.meeting_id = affected.meeting_id
-        and lower(invite.email) = affected.recipient_email
-        and not exists (
-          select 1
-          from meeting_access_sources as remaining
-          where remaining.meeting_id = affected.meeting_id
-            and remaining.recipient_email = affected.recipient_email
-            and remaining.revoked_at is null
-            and remaining.source_id not in (
-              select id::text from revoked_policies
-            )
-        )
+      where source = 'share_policy'
+        and source_id in (select id::text from revoked_policies)
+        and revoked_at is null
     `,
     txn`
       delete from meetings where id = ${meetingId}::uuid

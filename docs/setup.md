@@ -6,7 +6,9 @@
 
 This guide covers the web application, provider callbacks, and the optional macOS local recorder.
 
-Apply `0085_meeting_lifecycle` and `0086_person_segment_access` with `npm run db:migrate` before rolling out the web and image worker changes. Register the web functions with `npm run inngest:sync` after deployment. Check that `retry-meeting-deliveries` receives `meeting/cleanup.deleted` and runs every minute. It claims up to ten due tasks per run. A failed task retries after 30 seconds, doubling to a maximum of 32 minutes. An interrupted claim becomes available after five minutes.
+Run `npm run db:migrate` through `0089_recall_archive_cleanup` before deploying the web service and media worker. Migration `0088_meeting_access_revocation` revokes accepted shares and pending invitations when a recipient is excluded or their last source of access is revoked. Register the web functions with `npm run inngest:sync` after deployment. Check that `retry-meeting-deliveries` receives `meeting/cleanup.deleted` and runs every minute. It claims up to ten due tasks per run. A failed task retries after 30 seconds, doubling to a maximum of 32 minutes. An interrupted claim becomes available after five minutes.
+
+The media worker records object keys in `app_private.pending_archive_files` before uploading. Only verified files enter the media index. Every 15 minutes, `archive-recall-recordings` queues cleanup for incomplete transfers whose meetings have been deleted. Check that the worker runs and that the count of pending keys without a meeting returns to zero.
 
 The private table `app_private.meeting_outbox` holds pending transcript events and deletion work. After the owner deletion commits, the request tries to cancel an unshared bot immediately with a five second timeout. The worker retries unconfirmed cancellation and handles media cleanup. Calendar sync and repair consult `app_private.removed_calendar_occurrences` to avoid recreating the same occurrence. Check overdue tasks by kind and attempts without logging file names, recipients or transcripts. Do not delete pending tasks to clear a failure.
 

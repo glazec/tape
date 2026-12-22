@@ -617,6 +617,20 @@
       "when": 1797463725956,
       "tag": "0087_recall_archive",
       "breakpoints": true
+    },
+    {
+      "idx": 88,
+      "version": "7",
+      "when": 1797932035402,
+      "tag": "0088_meeting_access_revocation",
+      "breakpoints": true
+    },
+    {
+      "idx": 89,
+      "version": "7",
+      "when": 1797932550716,
+      "tag": "0089_recall_archive_cleanup",
+      "breakpoints": true
     }
   ]
 }

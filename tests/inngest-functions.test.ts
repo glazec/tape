@@ -24,7 +24,7 @@ const {
   dispatchPendingLocationReminderSchedules,
   getStoredMeetingTranslationLanguage,
   getMeetingVocabularyKeyterms,
-  getTranscriptJobDurationMs,
+  getPendingTranscriptSubmission,
   markMeetingTranslationCompleted,
   markMeetingTranslationFailed,
   markMeetingTranslationFailedIfActive,
@@ -54,7 +54,7 @@ const {
   dispatchPendingLocationReminderSchedules: vi.fn(),
   getStoredMeetingTranslationLanguage: vi.fn(),
   getMeetingVocabularyKeyterms: vi.fn().mockResolvedValue([]),
-  getTranscriptJobDurationMs: vi.fn().mockResolvedValue(30 * 60 * 1_000),
+  getPendingTranscriptSubmission: vi.fn().mockResolvedValue({ durationMs: 30 * 60 * 1_000 }),
   markMeetingTranslationCompleted: vi.fn(),
   markMeetingTranslationFailed: vi.fn(),
   markMeetingTranslationFailedIfActive: vi.fn(),
@@ -146,8 +146,9 @@ vi.mock("@/lib/team-vocabulary", () => ({
   getMeetingVocabularyKeyterms,
 }));
 
-vi.mock("@/lib/transcription-duration", () => ({
-  getTranscriptJobDurationMs,
+vi.mock("@/lib/transcript-submission", async importOriginal => ({
+  ...await importOriginal<typeof import("@/lib/transcript-submission")>(),
+  getPendingTranscriptSubmission,
 }));
 
 type RunnableInngestFunction = {
@@ -176,7 +177,7 @@ describe("Inngest functions", () => {
     assertMeetingHasProviderCredit.mockReset();
     assertWorkspaceHasProviderCredit.mockReset();
     getStoredMeetingTranslationLanguage.mockReset();
-    getTranscriptJobDurationMs.mockReset().mockResolvedValue(30 * 60 * 1_000);
+    getPendingTranscriptSubmission.mockReset().mockResolvedValue({ durationMs: 30 * 60 * 1_000 });
     markMeetingTranslationCompleted.mockReset();
     markMeetingTranslationFailed.mockReset();
     markMeetingTranslationFailedIfActive.mockReset();
@@ -650,11 +651,11 @@ describe("Inngest functions", () => {
   });
 
   it("routes recordings over sixty minutes to the media worker", async () => {
-    const where = vi.fn().mockResolvedValue(undefined);
+    const where = vi.fn().mockResolvedValue({ rowCount: 1 });
     const set = vi.fn().mockReturnValue({ where });
     const sendEvent = vi.fn().mockResolvedValue({ ids: ["chunk_event"] });
     update.mockReturnValue({ set });
-    getTranscriptJobDurationMs.mockResolvedValue(61 * 60 * 1_000);
+    getPendingTranscriptSubmission.mockResolvedValue({ durationMs: 61 * 60 * 1_000 });
     getMeetingVocabularyKeyterms.mockResolvedValue(["IOSG"]);
     const { transcribeAudio } = await import("@/inngest/functions");
     const data = {

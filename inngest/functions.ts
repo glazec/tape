@@ -28,7 +28,10 @@ import { getMeetingVocabularyKeyterms } from "@/lib/team-vocabulary";
 import {
   shouldChunkTranscription,
 } from "@/lib/transcript-chunking";
-import { getTranscriptJobDurationMs } from "@/lib/transcription-duration";
+import {
+  getPendingTranscriptSubmission,
+  pendingSubmissionCondition,
+} from "@/lib/transcript-submission";
 import { completeUploadedVideoConversion } from "@/lib/transcription-records";
 import { createElevenLabsTranscriptJob } from "@/lib/vendors/elevenlabs";
 import {
@@ -191,6 +194,12 @@ export const transcribeAudio = inngest.createFunction(
 
     try {
       const jobId = data.transcriptJobId;
+      const submission = jobId
+        ? await getPendingTranscriptSubmission(data.meetingId, jobId)
+        : null;
+      if (jobId && !submission) {
+        return { action: "skipped", reason: "submission_no_longer_pending" };
+      }
       if (jobId && (event.id?.startsWith("recall-transcription:") || event.id?.startsWith("local-recorder-transcribe-"))) {
         const silent = await step.run("check-recording-silence", async () => {
           const url = "audioUrl" in data ? data.audioUrl : await createReadUrl({ key: data.objectKey });
@@ -207,22 +216,19 @@ export const transcribeAudio = inngest.createFunction(
       await assertMeetingHasProviderCredit(data.meetingId);
 
       const keyterms = await getMeetingVocabularyKeyterms(data.meetingId);
-      const durationMs = data.transcriptJobId
-        ? await getTranscriptJobDurationMs(data.transcriptJobId)
-        : null;
 
-      if (
-        data.transcriptJobId &&
-        shouldChunkTranscription(durationMs)
-      ) {
-        await db
+      if (jobId && submission && shouldChunkTranscription(submission.durationMs)) {
+        const updated = await db
           .update(transcriptJobs)
           .set({
             billingKeytermsUsed: keyterms.length > 0,
             status: "running",
             updatedAt: new Date(),
           })
-          .where(eq(transcriptJobs.id, data.transcriptJobId));
+          .where(pendingSubmissionCondition(data.meetingId, jobId));
+        if (updated.rowCount === 0) {
+          return { action: "skipped", reason: "submission_no_longer_pending" };
+        }
 
         return step.sendEvent("queue-chunked-transcription", {
           id: `chunked-transcription:${data.transcriptJobId}`,
@@ -254,7 +260,7 @@ export const transcribeAudio = inngest.createFunction(
 
       const providerJobId = getProviderJobId(response);
 
-      if (data.transcriptJobId) {
+      if (jobId) {
         await db
           .update(transcriptJobs)
           .set({
@@ -263,25 +269,22 @@ export const transcribeAudio = inngest.createFunction(
             status: providerJobId ? "running" : "queued",
             updatedAt: new Date(),
           })
-          .where(eq(transcriptJobs.id, data.transcriptJobId));
+          .where(pendingSubmissionCondition(data.meetingId, jobId));
       }
 
       return response;
     } catch (error) {
       if (error instanceof ProviderCreditExhaustedError) {
         if (data.transcriptJobId) {
-          await markTranscriptJobCreditExhausted(data.transcriptJobId, error);
+          await markSubmissionFailed(data.meetingId, data.transcriptJobId, error);
         }
 
         return { action: "skipped", reason: "credit_exhausted" };
       }
 
-      await markTranscriptJobFailedAfterFinalAttempt({
-        attempt,
-        error,
-        maxAttempts: TRANSCRIBE_AUDIO_RETRIES,
-        transcriptJobId: data.transcriptJobId,
-      });
+      if (data.transcriptJobId && attempt >= TRANSCRIBE_AUDIO_RETRIES) {
+        await markSubmissionFailed(data.meetingId, data.transcriptJobId, error);
+      }
       throw error;
     }
   },
@@ -350,12 +353,9 @@ export const convertVideoToAudio = inngest.createFunction(
         data: transcription,
       });
     } catch (error) {
-      await markTranscriptJobFailedAfterFinalAttempt({
-        attempt,
-        error,
-        maxAttempts: CONVERT_VIDEO_TO_AUDIO_RETRIES,
-        transcriptJobId: data.transcriptJobId,
-      });
+      if (attempt >= CONVERT_VIDEO_TO_AUDIO_RETRIES) {
+        await markSubmissionFailed(data.meetingId, data.transcriptJobId, error);
+      }
       throw error;
     }
   },
@@ -944,39 +944,19 @@ function buildTranscriptMetadata(
   return metadata;
 }
 
-async function markTranscriptJobFailedAfterFinalAttempt(input: {
-  attempt: number;
-  error: unknown;
-  maxAttempts: number;
-  transcriptJobId?: string;
-}) {
-  if (!input.transcriptJobId || input.attempt < input.maxAttempts) {
-    return;
-  }
-
-  const failed = await db
-    .update(transcriptJobs)
-    .set({
-      errorMessage: getErrorMessage(input.error),
-      status: "failed",
-      updatedAt: new Date(),
-    })
-    .where(eq(transcriptJobs.id, input.transcriptJobId));
-  if (failed?.rowCount) captureProcessingOutcome("transcription", input.transcriptJobId, "failure", input.error);
-}
-
-async function markTranscriptJobCreditExhausted(
+async function markSubmissionFailed(
+  meetingId: string,
   transcriptJobId: string,
-  error: ProviderCreditExhaustedError,
+  error: unknown,
 ) {
   const failed = await db
     .update(transcriptJobs)
     .set({
-      errorMessage: error.message,
+      errorMessage: getErrorMessage(error),
       status: "failed",
       updatedAt: new Date(),
     })
-    .where(eq(transcriptJobs.id, transcriptJobId));
+    .where(pendingSubmissionCondition(meetingId, transcriptJobId));
   if (failed?.rowCount) captureProcessingOutcome("transcription", transcriptJobId, "failure", error);
 }
 

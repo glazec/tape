@@ -58,7 +58,9 @@ describe("meeting share rules", () => {
       }),
     ).resolves.toEqual({ sharedCount: 0 });
     expect(transaction).toHaveBeenCalledTimes(1);
-    expect(txn).toHaveBeenCalledTimes(7);
+    expect(txn).toHaveBeenCalledTimes(10);
+    expect(txn.mock.calls[1][0].join(" ")).toContain("order by id for share");
+    expect(txn.mock.calls[0][0].join(" ")).toContain("for no key update");
   });
 
   it("returns zero when reconciliation produces no count row", async () => {
@@ -103,17 +105,17 @@ describe("meeting share rules", () => {
       }),
     ).resolves.toEqual({ sharedCount: 1 });
 
-    const materializeSql = txn.mock.calls[1]?.[0].join(" ") ?? "";
-    const revokeSql = txn.mock.calls[0]?.[0].join(" ") ?? "";
-    const countSql = txn.mock.calls[6]?.[0].join(" ") ?? "";
+    const materializeSql = txn.mock.calls[3]?.[0].join(" ") ?? "";
+    const revokeSql = txn.mock.calls[2]?.[0].join(" ") ?? "";
+    const countSql = txn.mock.calls.at(-1)?.[0].join(" ") ?? "";
 
     const expectedKeys = [
       "title:weekly partner sync",
       "participant:email:partner@vendor.com",
       "participant:domain:vendor.com",
     ];
-    expect(txn.mock.calls[0]).toContainEqual(expectedKeys);
-    expect(txn.mock.calls[1]).toContainEqual(expectedKeys);
+    expect(txn.mock.calls[2]).toContainEqual(expectedKeys);
+    expect(txn.mock.calls[3]).toContainEqual(expectedKeys);
     expect(revokeSql).toContain("policy.seed_meeting_id =");
     expect(revokeSql).toContain("source.revoked_at is null");
     expect(revokeSql).toContain("not exists");

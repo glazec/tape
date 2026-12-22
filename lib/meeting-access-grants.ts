@@ -1,6 +1,6 @@
-import { sql } from "drizzle-orm";
+import type { NeonQueryFunctionInTransaction } from "@neondatabase/serverless";
 
-import { databaseSql, db } from "@/db/client";
+import { databaseSql } from "@/db/client";
 import { normalizeEmail } from "@/lib/access";
 
 export type MeetingAccessGrantSource =
@@ -8,6 +8,16 @@ export type MeetingAccessGrantSource =
   | "participant"
   | "related_rule"
   | "share_policy";
+
+// Lock before reading exclusions, in a separate statement. A grant blocked on
+// an upsert would otherwise finish using its old snapshot after a revocation.
+// NO KEY UPDATE allows sign-in to check its foreign key while we wait on an invite.
+export function lockMeetingAccess(
+  txn: NeonQueryFunctionInTransaction<false, false>,
+  meetingIds: string[],
+) {
+  return txn`select id from meetings where id = any(${meetingIds}::uuid[]) order by id for no key update`;
+}
 
 export async function grantMeetingAccessByEmail(input: {
   createdByUserId: string;
@@ -18,13 +28,9 @@ export async function grantMeetingAccessByEmail(input: {
   sourceId: string;
 }) {
   const email = normalizeEmail(input.email);
-  const result = await db.execute<{
-    email: string;
-    id: string | null;
-    name: string | null;
-    pending: boolean;
-  }>(sql`
-    with target_user as materialized (
+  const [, rows] = await databaseSql.transaction((txn) => [
+    lockMeetingAccess(txn, [input.meetingId]),
+    txn`with target_user as materialized (
       select id, email, name
       from users
       where lower(email) = ${email}
@@ -163,8 +169,11 @@ export async function grantMeetingAccessByEmail(input: {
     union all
     select ${email}, null, null, true
     where not exists (select 1 from target_user)
-  `);
-  const row = result.rows[0];
+    `,
+  ]);
+  const row = rows[0] as
+    | { email: string; id: string | null; name: string | null; pending: boolean }
+    | undefined;
 
   return row?.pending
     ? { email, pending: true as const }
@@ -183,6 +192,21 @@ export async function reconcileEffectiveMeetingAccess(
   ownerUserId: string,
 ) {
   await databaseSql.transaction((txn) => [
+    lockMeetingAccess(txn, [meetingId]),
+    ...effectiveMeetingAccessQueries(txn, meetingId, ownerUserId),
+  ]);
+}
+
+// A policy can be revoked from a different meeting. Wait for any source
+// changes before computing the effective grants and pending invitations.
+export function effectiveMeetingAccessQueries(
+  txn: NeonQueryFunctionInTransaction<false, false>,
+  meetingId: string,
+  ownerUserId: string,
+) {
+  return [
+    txn`select id from meeting_access_sources where meeting_id = ${meetingId}::uuid
+        and revoked_at is null order by id for share`,
     txn`
       insert into meeting_access (
         meeting_id,
@@ -301,5 +325,5 @@ export async function reconcileEffectiveMeetingAccess(
             and source.revoked_at is null
         )
     `,
-  ]);
+  ];
 }

@@ -59,10 +59,10 @@ describe("recording archive", () => {
     execute.mockResolvedValue({ rows: Array(6) });
     if (match) {
       await expect(archiveRecording(id)).resolves.toBe(6);
-      expect(execute).toHaveBeenCalledOnce();
+      expect(execute).toHaveBeenCalledTimes(2);
     } else {
       await expect(archiveRecording(id)).rejects.toThrow("checksum mismatch");
-      expect(execute).not.toHaveBeenCalled();
+      expect(execute).toHaveBeenCalledOnce();
     }
     expect(reads).toBe(6);
   });

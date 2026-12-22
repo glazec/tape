@@ -436,6 +436,8 @@ export async function grantPendingMeetingShares(userId: string, email: string) {
       where email = ${email}
         and accepted_at is null
         and revoked_at is null
+      order by meeting_id
+      for update
     ), granted as (
       insert into meeting_access (
         meeting_id,

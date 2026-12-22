@@ -114,25 +114,39 @@ async function copyFile(id: string, kind: Kind, input: URL | Response): Promise<
   }
 }
 
+// Serialize each short database write with meeting deletion, never the transfer.
+function recordingOwner(id: string) {
+  return sql`
+    with owners as (
+      select meeting_id from recordings where source = 'recall' and external_id = ${id}
+      union select id from meetings where recall_recording_id = ${id}
+    )
+    select m.id from meetings m join owners o on o.meeting_id = m.id
+    where (select count(*) from owners) = 1 for key share of m
+  `;
+}
+
 export async function indexRecordingFiles(id: string, startedAt: string, files: VerifiedFile[]) {
   const bucket = parseR2Env(process.env).R2_BUCKET;
   const assets = files.map(({ kind, size, hash }) => ({
     key: archiveKey(id, kind), mime: kinds[kind], size: size <= 2147483647 ? size : null, hash,
   }));
-  // Recheck ownership after transfer. An unlinked recording stays private.
+  // Move verified keys out of the private manifest and into the deletion
+  // trigger's normal media index in the same transaction.
   const result = await db.execute(sql`
-    with owners as (
-      select meeting_id from recordings where source = 'recall' and external_id = ${id}
-      union select id from meetings where recall_recording_id = ${id}
+    with target as (${recordingOwner(id)}), files as (
+      select * from jsonb_to_recordset(${JSON.stringify(assets)}::jsonb)
+        as f(key text, mime text, size integer, hash text)
+    ), cleared as (
+      delete from app_private.pending_archive_files p using target m, files f
+      where p.meeting_id = m.id and p.bucket = ${bucket} and p.object_key = f.key
     )
     insert into media_assets (meeting_id, recording_id, source, type, bucket, object_key,
                               mime_type, file_size_bytes, checksum, captured_at)
     select m.id, r.id, 'recall', 'recall_archive', ${bucket}, f.key, f.mime, f.size, f.hash, ${startedAt}::timestamptz
-    from owners o join meetings m on m.id = o.meeting_id
+    from target m
     left join recordings r on r.meeting_id = m.id and r.source = 'recall' and r.external_id = ${id}
-    cross join jsonb_to_recordset(${JSON.stringify(assets)}::jsonb)
-      as f(key text, mime text, size integer, hash text)
-    where (select count(*) from owners) = 1
+    cross join files f
     on conflict (bucket, object_key) do nothing returning id
   `);
   return result.rows.length;
@@ -140,15 +154,40 @@ export async function indexRecordingFiles(id: string, startedAt: string, files: 
 
 export async function archiveRecording(id: string) {
   const { files, startedAt, metadata } = recordingFiles(await retrieveRecallRecording(id), id);
+  const inputs: { kind: Kind; url: URL | Response }[] = files;
+  if (metadata) inputs.push({ kind: "meeting_metadata", url: Response.json(metadata) });
+  const keys = inputs.map(file => archiveKey(id, file.kind));
+  const { rows } = await db.execute(sql`
+    with target as (${recordingOwner(id)}), staged as (
+      insert into app_private.pending_archive_files (meeting_id, bucket, object_key)
+      select id, ${parseR2Env(process.env).R2_BUCKET}, key from target
+      cross join jsonb_array_elements_text(${JSON.stringify(keys)}::jsonb) as keys(key)
+      on conflict do nothing
+    )
+    select id from target
+  `);
+  if (!rows.length) return 0;
   const verified = [];
-  for (const file of files) verified.push(await copyFile(id, file.kind, file.url));
-  if (metadata) {
-    verified.push(await copyFile(id, "meeting_metadata", Response.json(metadata)));
-  }
+  for (const file of inputs) verified.push(await copyFile(id, file.kind, file.url));
   return indexRecordingFiles(id, startedAt, verified);
 }
 
 export async function pendingRecordingArchives() {
+  // This single-concurrency scan runs after earlier transfers have stopped.
+  // Replace the lease so a previous cleanup cannot acknowledge the new keys.
+  await db.execute(sql`
+    with abandoned as (
+      delete from app_private.pending_archive_files p
+      where not exists (select 1 from meetings m where m.id = p.meeting_id)
+      returning meeting_id, bucket, object_key
+    )
+    insert into app_private.meeting_outbox as task (meeting_id, kind, assets)
+    select meeting_id, 'delete_media',
+      jsonb_agg(jsonb_build_object('bucket', bucket, 'objectKey', object_key))
+    from abandoned group by meeting_id
+    on conflict (meeting_id, kind) do update set
+      id = gen_random_uuid(), assets = task.assets || excluded.assets, due_at = now(), attempts = 0
+  `);
   const { rows } = await db.execute<{ id: string }>(sql`
     with recent as (
       select external_id as id from recordings

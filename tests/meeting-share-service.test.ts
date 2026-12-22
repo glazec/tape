@@ -1,8 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { PgDialect } from "drizzle-orm/pg-core";
 
-const { execute, select, transaction, txn } = vi.hoisted(() => ({
-  execute: vi.fn(),
+const { select, transaction, txn } = vi.hoisted(() => ({
   select: vi.fn(),
   transaction: vi.fn(),
   txn: vi.fn(
@@ -15,7 +13,7 @@ const { execute, select, transaction, txn } = vi.hoisted(() => ({
 
 vi.mock("@/db/client", () => ({
   databaseSql: { transaction },
-  db: { execute, select },
+  db: { select },
 }));
 
 describe("meeting share service", () => {
@@ -28,6 +26,7 @@ describe("meeting share service", () => {
       const queries = buildQueries(txn);
 
       return [
+        [],
         [{ id: "55555555-5555-4555-8555-555555555555" }],
         [
           {
@@ -62,9 +61,10 @@ describe("meeting share service", () => {
       shared: true,
     });
     expect(transaction).toHaveBeenCalledTimes(1);
-    expect(txn).toHaveBeenCalledTimes(2);
-    const policyQuery = txn.mock.results[0]?.value;
-    const materializationQuery = txn.mock.results[1]?.value;
+    expect(txn).toHaveBeenCalledTimes(3);
+    expect(txn.mock.calls[0][0].join(" ")).toContain("for no key update");
+    const policyQuery = txn.mock.results[1]?.value;
+    const materializationQuery = txn.mock.results[2]?.value;
     const policySql = policyQuery?.strings.join(" ") ?? "";
     const materializationSql =
       materializationQuery?.strings.join(" ") ?? "";
@@ -94,6 +94,7 @@ describe("meeting share service", () => {
     transaction.mockImplementation(async (buildQueries) => {
       buildQueries(txn);
       return [
+        [],
         [{ id: "55555555-5555-4555-8555-555555555555" }],
         [],
       ];
@@ -118,7 +119,7 @@ describe("meeting share service", () => {
       pending: true,
       shared: false,
     });
-    const materializationQuery = txn.mock.results[1]?.value;
+    const materializationQuery = txn.mock.results[2]?.value;
     expect(materializationQuery?.params).toContainEqual([]);
     expect(materializationQuery?.params).toContainEqual([
       "22222222-2222-4222-8222-222222222222",
@@ -207,8 +208,8 @@ describe("meeting share service", () => {
     ).resolves.toBe(false);
   });
 
-  it("revokes a policy and reconciles effective access in one statement", async () => {
-    execute.mockResolvedValue({ rows: [] });
+  it("locks a policy before revoking it and its sources in one transaction", async () => {
+    transaction.mockImplementation(async build => build(txn));
     const { revokeMeetingSharePolicy } = await import(
       "@/lib/meeting-share-service"
     );
@@ -217,11 +218,13 @@ describe("meeting share service", () => {
       "11111111-1111-4111-8111-111111111111",
     );
 
-    expect(execute).toHaveBeenCalledTimes(1);
+    expect(transaction).toHaveBeenCalledOnce();
+    expect(txn.mock.calls[0][0].join(" ")).toContain("for update");
+    expect(txn.mock.calls[1][0].join(" ")).toContain("update meeting_access_sources");
   });
 
   it("excludes and revokes one recipient from one meeting", async () => {
-    execute.mockResolvedValue({ rows: [] });
+    transaction.mockImplementation(async build => build(txn));
     const { revokeMeetingRecipientAccess } = await import(
       "@/lib/meeting-share-service"
     );
@@ -232,18 +235,19 @@ describe("meeting share service", () => {
       recipientEmail: "colleague@example.com",
     });
 
-    expect(execute).toHaveBeenCalledTimes(1);
-    const query = new PgDialect().sqlToQuery(execute.mock.calls[0][0]).sql;
+    expect(transaction).toHaveBeenCalledOnce();
+    expect(txn.mock.calls[0][0].join(" ")).toContain("for no key update");
+    const query = txn.mock.calls[1][0].join(" ");
     expect(query).toContain("insert into meeting_access_exclusions");
     expect(query).toContain("update meeting_access_sources");
-    expect(query).toContain("update meeting_access as access");
-    expect(query).toContain("update meeting_share_invites as invite");
+    expect(query).toContain("source.meeting_id = exclusion.meeting_id");
+    expect(query).toContain("source.recipient_email = exclusion.recipient_email");
   });
 
   it("locks the owned row, revokes seed grants and deletes in the same transaction", async () => {
     transaction.mockImplementation(async build => {
       build(txn);
-      return [[], [], [{ id: "meeting" }]];
+      return [[], [], [], [{ id: "meeting" }]];
     });
     const { deleteOwnedMeetingWithShares } = await import("@/lib/meeting-share-service");
     expect(await deleteOwnedMeetingWithShares({ teamId: "team", userId: "owner" }, "meeting")).toBe(true);
@@ -251,8 +255,9 @@ describe("meeting share service", () => {
     const queries = txn.mock.calls.map(([parts]) => parts.join(" "));
     expect(queries[0]).toContain("owner_user_id =");
     expect(queries[0]).toContain("for update");
-    expect(queries[1]).toContain("update meeting_share_policies");
-    expect(queries[2]).toContain("delete from meetings");
+    expect(queries[1]).toContain("order by id for update");
+    expect(queries[2]).toContain("update meeting_share_policies");
+    expect(queries[3]).toContain("delete from meetings");
   });
 });
 
