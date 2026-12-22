@@ -1,13 +1,17 @@
 import { z } from "zod";
 
-export const intelItemSchema = z.strictObject({
-  kind: z.enum(["reported_fact", "anecdote", "plan", "opinion", "insight", "number"]),
-  text: z.string().trim().min(1).max(500),
-  importance: z.enum(["high", "normal"]),
-  speakerSegmentId: z.string().min(1),
-  segmentIds: z.array(z.string().min(1)).min(1).max(5),
-});
-export const intelExtractionSchema = z.strictObject({ items: z.array(intelItemSchema).max(40) });
+export function extractionSchemaFor<T extends z.ZodType>(segmentId: T) {
+  const item = z.strictObject({
+    kind: z.enum(["reported_fact", "anecdote", "plan", "opinion", "insight", "number"]),
+    text: z.string().trim().min(1).max(500),
+    importance: z.enum(["high", "normal"]),
+    speakerSegmentId: segmentId,
+    segmentIds: z.array(segmentId).min(1).max(5),
+  });
+  return z.strictObject({ items: z.array(item).max(40) });
+}
+export const intelExtractionSchema = extractionSchemaFor(z.string().min(1));
+export const intelItemSchema = intelExtractionSchema.shape.items.element;
 export type IntelItem = z.infer<typeof intelItemSchema>;
 export type PersonNoteSource = { noteId: string; personId: string; authorName: string };
 export type Segment = { id: string; speaker: string | null; text: string; startMs: number; sourceSpeaker?: string | null; meetingSpeakerId?: string | null; personId?: string | null; participantEmail?: string | null; personNote?: PersonNoteSource };

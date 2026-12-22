@@ -313,6 +313,8 @@ Astra review on 2026-10-31 also checks conflict recovery after reordered entries
 
 ## Intel verification
 
+`tests/intel-generation.test.ts` checks that the model only receives numbered transcript segments for citations. The server restores the original IDs before checking attribution, verifying claims and saving results. A reference outside the supplied range or a speaker reference missing from the citations must reject the extraction.
+
 Run `npx vitest run tests/intel-*.test.ts tests/intel-interactions.test.tsx tests/intel-page.test.tsx tests/migrations.test.ts`, `npx tsc --noEmit`, and `npx drizzle-kit check`. `tests/intel-scoring.test.ts` checks direct Jev Decisions requests, ordered score conversion, retained zeros, target and input evidence choices, counter evidence, usage accounting and provider rejection. The focused suite covers scoped identities, canonical composed sources, inaccessible source rejection, replaced transcripts, fabricated references, extraction verification failure, all recent participant coverage, full notes, zero relevance retention, missing scores, URL substitution, source speaker exclusion, authorization changes during matching, and retry checkpoint persistence.
 
 Run `node tests/fixtures/intel/serve.mjs`, then `node tests/fixtures/intel/verify.mjs` to exercise the real React component with explicitly fictional fixtures on desktop and mobile. The check covers source disclosure, Intel to People to Intel navigation, identity confirmation, cost previews before dispatch, link failure recovery, dialog dismissal and horizontal overflow. It does not prove deployed authentication or production meeting data.

@@ -66,6 +66,45 @@ describe("background intel generation", () => {
   expect(call).toMatchObject({ model: "openai/gpt-6-luna", reasoningEffort: "medium", attempts: 1, provider: { require_parameters: true } });
   expect(call.responseFormat).toMatchObject({ type: "json_schema", json_schema: { name: "intel_extraction", strict: true } });
  });
+ it("prevents a speaker key from being used as a segment citation", async () => {
+  const segment = { ...m.segments[0], meetingSpeakerId: "speaker-42", personId: "person-17", participantEmail: "a@example.com" };
+  mocks.loadIntelMeetings.mockResolvedValue([{ ...m, segments: [segment] }]);
+  mocks.createOpenRouterChatCompletion.mockImplementationOnce(async input => {
+   const [part] = JSON.parse(input.messages[1].content).segments;
+   return JSON.stringify({ items: [{ kind: "plan", text: part.text, importance: "normal",
+    speakerSegmentId: part.meetingSpeakerId ?? part.id, segmentIds: [part.id] }] });
+  });
+  await expect(generateMeetingIntel("m1")).resolves.toEqual({ status: "saved" });
+  const request = mocks.createOpenRouterChatCompletion.mock.calls[0][0];
+  expect(JSON.parse(request.messages[1].content).segments).toEqual([{ id: 1, speaker: "Alex", text: segment.text, startMs: 0 }]);
+ });
+ it("bounds model references and restores original segment ids before verification and storage", async () => {
+  const segments = [...m.segments, { id: "s9", speaker: "Sam", text: "We can help.", startMs: 5000 }];
+  mocks.loadIntelMeetings.mockResolvedValue([{ ...m, segments }]);
+  const claim = { kind: "plan", text: "Sam offered help.", importance: "normal", speakerSegmentId: 2, segmentIds: [1, 2] };
+  const stored = { ...claim, speakerSegmentId: "s9", segmentIds: ["s1", "s9"] };
+  const response = JSON.stringify({ items: [claim] });
+  mocks.createOpenRouterChatCompletion.mockResolvedValueOnce(response);
+  mocks.verifyIntelClaims.mockResolvedValueOnce([stored]);
+  await expect(generateMeetingIntel("m1")).resolves.toEqual({ status: "saved" });
+  const request = mocks.createOpenRouterChatCompletion.mock.calls[0][0];
+  const properties = request.responseFormat.json_schema.schema.properties.items.items.properties;
+  for (const field of [properties.speakerSegmentId, properties.segmentIds.items]) {
+   expect(field).toMatchObject({ type: "integer", minimum: 1, maximum: 2 });
+  }
+  expect(() => request.validateGatewayContent(response)).not.toThrow();
+  expect(() => request.validateGatewayContent(JSON.stringify({ items: [{ ...claim, segmentIds: [2, 3] }] }))).toThrow();
+  expect(() => request.validateGatewayContent(JSON.stringify({ items: [{ ...claim, segmentIds: [1] }] }))).toThrow();
+  expect(mocks.verifyIntelClaims).toHaveBeenCalledWith([stored], segments, "m1");
+  expect(mocks.set.mock.calls[1][0].aiIntel.result.items).toEqual([stored]);
+ });
+ it.each([0, 2, 1.5, "Alex", "s1"])("rejects a nonlocal or invalid model reference %s", async id => {
+  const claim = { kind: "plan", text: "We need partners.", importance: "normal", speakerSegmentId: id, segmentIds: [id] };
+  mocks.createOpenRouterChatCompletion.mockResolvedValueOnce(JSON.stringify({ items: [claim] }));
+  await expect(generateMeetingIntel("m1")).resolves.toEqual({ status: "failed" });
+  expect(mocks.verifyIntelClaims).not.toHaveBeenCalled();
+  expect(mocks.set.mock.calls[1][0].aiIntel).toMatchObject({ failures: 1 });
+ });
  it("rethrows verifier failures so Inngest retries them", async () => {
   mocks.verifyIntelClaims.mockRejectedValue(new Error("Claim verification was incomplete"));
   await expect(generateMeetingIntel("m1")).rejects.toThrow("Claim verification was incomplete");
