@@ -128,7 +128,7 @@ validates configuration values; it does not test provider credentials or databas
 | Public R2 media URL | `R2_PUBLIC_BASE_URL` |
 | Admin access | `APP_ADMIN_EMAILS`, `APP_SELF_HOSTED` |
 | Exa web search and Intel link extraction | `EXA_API_KEY` |
-| Intel X post fallback | `TWITTERAPI_IO_API_KEY` |
+| Intel X post fallback | `XDATAAPI_API_KEY` |
 | Automatic notes and transcript email | `RESEND_API_KEY`, optional `MEETING_EMAIL_FROM` |
 | OneSignal reminders | `NEXT_PUBLIC_ONESIGNAL_APP_ID`, `NEXT_PUBLIC_ONESIGNAL_ALLOWED_ORIGINS`, `ONESIGNAL_REST_API_KEY` |
 | Twenty CRM vocabulary | `TWENTY_API_BASE_URL`, `TWENTY_API_KEY`; restricted to the team owning `iosg.vc` |
@@ -638,7 +638,7 @@ Intel uses Luna medium for background extraction through the gateway with OpenRo
 
 Intel previews estimated USD model cost using scoring batch sizes and observed router rates. Estimates exclude link retrieval and expire after an hour. A link is read once and its text is reused when the search starts.
 
-`EXA_API_KEY` enables public HTTPS content extraction through Exa Contents. `TWITTERAPI_IO_API_KEY` is the optional server only fallback for specific X post URLs. Neither key belongs in client code, committed files, logs or public environment variables. An unreadable link asks the user to paste its content. Links above 20,000 extracted characters are rejected with an excerpt prompt rather than silently truncated. Provider response streams are bounded to two million bytes. Firecrawl is not used.
+`EXA_API_KEY` enables public HTTPS content extraction through Exa Contents. `XDATAAPI_API_KEY` is the optional server only fallback for specific X post URLs, read through xdataapi.io. Neither key belongs in client code, committed files, logs or public environment variables. An unreadable link asks the user to paste its content. Links above 20,000 extracted characters are rejected with an excerpt prompt rather than silently truncated. Provider response streams are bounded to two million bytes. Firecrawl is not used.
 
 Search history retains up to 50 finished searches plus active jobs. Matching progress and results are saved privately; opening a result rechecks the current evidence. The user can clear it. Transcript loading uses pages of 10,000 rows within groups of 25 meetings, with at most three groups loading concurrently. It preserves each meeting's transcript ordering and supports collections above 100,000 segments. Matching considers every participant identity from the past three calendar months without keyword retrieval. Full private notes owned by the caller and current followups are provided with dates and complete transcripts, including passages omitted from notes. The window starts at midnight UTC on the corresponding calendar day three months earlier, clamped at month ends. Each batch contains up to 12 candidate identities and 400,000 serialized characters. Recent history for a confirmed identity stays together, selected input evidence accompanies each batch, and up to three scoring requests run concurrently. All scores remain in the results. Access, transcript and note content are rechecked before returning or reopening saved results. An oversized single identity history or a collection above 1,000 meetings still returns an explicit capacity error instead of partial results. Extraction skips individual transcripts above 600,000 serialized characters. These limits are operational bounds, not advertised coverage guarantees.
 
