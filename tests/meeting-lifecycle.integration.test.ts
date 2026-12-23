@@ -96,6 +96,22 @@ describe.skipIf(!database)("meeting lifecycle on migrated PostgreSQL", () => {
     vi.unstubAllGlobals();
   });
 
+  it("reports only the requested meeting's latest transcript job when polling", async () => {
+    const { getMeetingRefreshStatus } = await import("@/lib/meeting-queries");
+    const workspace = { teamId, userId, domain: "test.invalid" };
+    const otherId = randomUUID();
+    await client.query(`insert into meetings (id,team_id,owner_user_id,title,platform)
+      values ($1,$2,$3,'Other','upload')`, [otherId, teamId, userId]);
+    await job("replace", "completed", 2);
+    await job("replace", "running", 1);
+    await client.query("set local role tape_authenticated");
+    await client.query("select set_config('request.jwt.claims',$1,true)", [
+      JSON.stringify({ sub: userId, email: `${userId}@test.invalid` }),
+    ]);
+    expect((await getMeetingRefreshStatus(workspace, otherId))?.transcriptJobStatus).toBeNull();
+    expect((await getMeetingRefreshStatus(workspace, meetingId))?.transcriptJobStatus).toBe("running");
+  });
+
   it.each(["recipient", "policy", "deleted seed", "pending invite"])(
     "revokes an external reader without directory access (%s)", async removal => {
       const { createMeetingSharePolicy, deleteOwnedMeetingWithShares, revokeMeetingRecipientAccess, revokeMeetingSharePolicy } =

@@ -274,10 +274,11 @@ function getTranscriptStartedAt(
   )?.toISOString() ?? null;
 }
 
+// Keep the outer meetings.id qualified even when Drizzle selects from a single table.
 const latestTranscriptStatus = sql<TranscriptJobStatus | null>`(
   select ${transcriptJobs.status}
   from ${transcriptJobs}
-  where ${transcriptJobs.meetingId} = ${meetings.id}
+  where ${eq(transcriptJobs.meetingId, meetings.id)}
   order by ${transcriptJobs.createdAt} desc
   limit 1
 )`;
@@ -614,13 +615,7 @@ export async function getMeetingFollowupSourceForWorkspace(
       attributionRevision: meetings.attributionRevision,
       recordedStartedAt: latestRecordingStartedAtSubquery(meetings.id),
       recordedEndedAt: latestRecordingEndedAtSubquery(meetings.id),
-      transcriptJobStatus: sql<TranscriptJobStatus | null>`(
-        select ${transcriptJobs.status}
-        from ${transcriptJobs}
-        where ${transcriptJobs.meetingId} = ${meetings.id}
-        order by ${transcriptJobs.createdAt} desc
-        limit 1
-      )`,
+      transcriptJobStatus: latestTranscriptStatus,
       calendarAttendeeEmails: getMeetingAttendeeEmailsSnapshot(),
       canManage: getMeetingManagerCondition(workspace),
     })
