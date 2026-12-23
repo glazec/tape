@@ -111,13 +111,10 @@ export async function applyRecallMeetingEvent(event: RecallWebhookEvent) {
     return update;
   }
 
-  if (
-    update.recallBotId &&
-    !(await verifyOrClaimRecallBot({
-      botId: update.recallBotId,
-      meetingId: update.meetingId,
-    }))
-  ) {
+  const bot = update.recallBotId
+    ? { botId: update.recallBotId, meetingId: update.meetingId }
+    : null;
+  if (bot && !(await verifyOrClaimRecallBot(bot))) {
     return { action: "skip" as const, reason: "stale_bot" as const };
   }
 
@@ -126,11 +123,9 @@ export async function applyRecallMeetingEvent(event: RecallWebhookEvent) {
       ? null
       : update.status;
 
-
-  await db
+  const result = await db
     .update(meetings)
     .set({
-      recallBotId: update.recallBotId ?? undefined,
       recallRecordingId: update.recallRecordingId ?? undefined,
       botState: update.botState === "joining"
         ? sql`case when ${meetings.botState} in ('waiting_room', 'in_call') then ${meetings.botState} else 'joining' end`
@@ -142,6 +137,7 @@ export async function applyRecallMeetingEvent(event: RecallWebhookEvent) {
     })
     .where(and(
       eq(meetings.id, update.meetingId),
+      bot ? eq(meetings.recallBotId, bot.botId) : undefined,
       notInArray(meetings.status, ["ready", "cancelled"]),
       ...(status === "scheduled" || update.botState
         ? [eq(meetings.status, "scheduled")]
@@ -152,6 +148,12 @@ export async function applyRecallMeetingEvent(event: RecallWebhookEvent) {
         sql`not exists (select 1 from recordings saved where saved.meeting_id = ${meetings.id})`,
       ] : []),
     ));
+
+  // A calendar sync may replace the bot after verification. A late media
+  // event on the same bot can still be useful even when status is final.
+  if (bot && result?.rowCount === 0 && !(await verifyOrClaimRecallBot(bot))) {
+    return { action: "skip" as const, reason: "stale_bot" as const };
+  }
 
   const shouldQueueTranscription =
     status === "processing" && shouldQueueRecallRecordingTranscription(event);

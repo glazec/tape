@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import { db } from "@/db/client";
 import { meetings } from "@/db/schema";
 import { buildAppUrl } from "@/lib/meeting-links";
@@ -22,8 +22,10 @@ import {
 } from "@/lib/vendors/recall";
 import { assertWorkspaceHasProviderCredit } from "@/lib/provider-credit";
 import {
+  type ExistingMeeting,
   type SyncedCalendarEvent,
   getCalendarAttendeeEmails,
+  isCalendarOccurrenceActiveOrUpcoming,
 } from "@/lib/calendar-event-matching";
 
 type RecallBotResponse = {
@@ -49,44 +51,64 @@ export type ScheduledRecallBot = {
   response: RecallBotResponse;
 };
 
-export async function cancelScheduledMeetingBotFromCalendar(input: {
-  botId?: string | null;
+type CalendarBotRemoval = {
+  meeting: ExistingMeeting;
   durableBotCleanup?: boolean;
-  // Bots scheduled by a manual link replacement are not owned by Recall
-  // Calendar V2, so deleting the calendar event never removes them.
-  manualBot?: boolean;
-  meetingId: string;
+  recallCalendarEventId?: string | null;
+  calendarEventDeleted?: boolean;
+};
+
+// A terminal status from the displaced bot may arrive during the vendor call.
+// A new bot or a recording that won the race must retain its callback identity.
+export function unrecordedCalendarBot(botId: string) {
+  return and(
+    eq(meetings.recallBotId, botId),
+    isNull(meetings.recallRecordingId),
+    inArray(meetings.status, ["scheduled", "missed", "failed"]),
+  );
+}
+
+export async function removeCalendarMeetingBot(input: CalendarBotRemoval) {
+  const { meeting, recallCalendarEventId } = input;
+  const botId = meeting.recallBotId;
+  if (!botId) return;
+  if (meeting.meetingUrlSource === "manual") {
+    return retireScheduledRecallBot(botId);
+  }
+  if (input.durableBotCleanup && !input.calendarEventDeleted) {
+    return recallCalendarEventId
+      ? retireRecallCalendarEventBot({ botId, calendarEventId: recallCalendarEventId })
+      : retireScheduledRecallBot(botId);
+  }
+
+  // Deleting a calendar event only cancels undispatched bots. Presence
+  // webhooks can lag dispatch, so also cover the current occurrence.
+  const mayBeDispatched = Boolean(
+    meeting.status === "scheduled" &&
+      (meeting.botState ||
+        (meeting.startedAt &&
+          meeting.startedAt.getTime() <= Date.now() &&
+          isCalendarOccurrenceActiveOrUpcoming(meeting.startedAt, meeting.endedAt))),
+  );
+  if (mayBeDispatched) await retireScheduledRecallBot(botId);
+  if (input.calendarEventDeleted) return;
+  if (recallCalendarEventId) {
+    await deleteRecallCalendarEventBot({ calendarEventId: recallCalendarEventId });
+  } else if (!mayBeDispatched) {
+    await deleteScheduledRecallBot({ botId });
+  }
+}
+
+export async function cancelScheduledMeetingBotFromCalendar(input: CalendarBotRemoval & {
   title: string;
   titleSource?: string | null;
   meetingUrl: string | null;
   nextStatus?: "cancelled" | "failed";
-  recallCalendarEventId?: string | null;
-  skipVendorDelete?: boolean;
   startsAt: Date;
   endsAt: Date | null;
 }) {
-  if (input.manualBot && input.botId) {
-    await retireScheduledRecallBot(input.botId);
-  } else if (input.skipVendorDelete) {
-    // Recall Calendar V2 automatically removes scheduled bots for deleted events.
-  } else if (
-    input.durableBotCleanup &&
-    input.botId &&
-    input.recallCalendarEventId
-  ) {
-    await retireRecallCalendarEventBot({
-      botId: input.botId,
-      calendarEventId: input.recallCalendarEventId,
-    });
-  } else if (input.durableBotCleanup && input.botId) {
-    await retireScheduledRecallBot(input.botId);
-  } else if (input.botId && input.recallCalendarEventId) {
-    await deleteRecallCalendarEventBot({
-      calendarEventId: input.recallCalendarEventId,
-    });
-  } else if (input.botId) {
-    await deleteScheduledRecallBot({ botId: input.botId });
-  }
+  await removeCalendarMeetingBot(input);
+  const { meeting } = input;
   await db
     .update(meetings)
     .set({
@@ -97,11 +119,17 @@ export async function cancelScheduledMeetingBotFromCalendar(input: {
       startedAt: input.startsAt,
       endedAt: input.endsAt,
       recallBotId: null,
+      botState: null,
       status:
-        input.nextStatus ?? (input.skipVendorDelete ? "cancelled" : "failed"),
+        input.nextStatus ?? (input.calendarEventDeleted ? "cancelled" : "failed"),
       updatedAt: new Date(),
     })
-    .where(eq(meetings.id, input.meetingId));
+    .where(and(
+      eq(meetings.id, meeting.id),
+      meeting.status === "scheduled" && meeting.recallBotId
+        ? unrecordedCalendarBot(meeting.recallBotId)
+        : undefined,
+    ));
 }
 
 export async function scheduleBotForCalendarEvent(input: {

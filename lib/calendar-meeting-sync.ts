@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, gte, isNotNull, isNull, lte } from "drizzle-orm";
+import { and, asc, eq, gte, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import { db } from "@/db/client";
 import { localRecordingAttempts, meetings } from "@/db/schema";
 import { getDatabaseClaimsJson } from "@/db/rls-context";
@@ -22,8 +22,6 @@ import {
 import { resolveBotProfileForMeeting } from "@/lib/meeting-bot-record-profile";
 import { retireScheduledRecallBot } from "@/lib/meeting-bot-retirement";
 import {
-  deleteRecallCalendarEventBot,
-  deleteScheduledRecallBot,
   scheduleRecallBot,
   updateScheduledRecallBot,
 } from "@/lib/vendors/recall";
@@ -36,6 +34,7 @@ import {
   getCalendarMeetingTitle,
   getCalendarMeetingTitleSource,
   type MeetingStatus,
+  isCalendarOccurrenceActiveOrUpcoming,
   isPastCalendarEvent,
   isMeetingOwnedByActiveSiblingCalendarEvent,
   isMeetingOwnedByAnotherUser,
@@ -43,6 +42,7 @@ import {
   hasScheduledBotChange,
 } from "@/lib/calendar-event-matching";
 import {
+  canReplaceCalendarBot,
   isTeamMeetingKeyUniqueConflict,
   findExistingMeeting,
   recordCalendarAutoJoinFailure,
@@ -53,6 +53,8 @@ import {
   isExistingBotOutsideRecallCalendarEvent,
   hasConflictingRecallCalendarEventBot,
   type ScheduledRecallBot,
+  removeCalendarMeetingBot,
+  unrecordedCalendarBot,
   scheduleBotForCalendarEvent,
   getRecallBotResponseId,
   cleanupScheduledRecallBot,
@@ -182,27 +184,34 @@ export async function syncLocalRecorderCalendarMeeting(input: {
   } else {
     meetingIdentity = meeting;
 
-    if (meeting.recallBotId && input.event.recallCalendarEventId) {
-      await deleteRecallCalendarEventBot({
-        calendarEventId: input.event.recallCalendarEventId,
-      });
-    } else if (meeting.recallBotId) {
-      await deleteScheduledRecallBot({ botId: meeting.recallBotId });
-    }
+    await removeCalendarMeetingBot({
+      meeting,
+      recallCalendarEventId: input.event.recallCalendarEventId,
+    });
 
-    await updateMeetingFromCalendar({
+    const applied = await updateMeetingFromCalendar({
       calendarEventId: input.calendarEvent.id,
       endsAt: input.endsAt,
       meetingId: meeting.id,
       meetingUrl: input.meetingUrl,
       platform: "microsoft_teams",
       recallBotId: null,
+      replacedBotId: meeting.status === "scheduled" ? meeting.recallBotId : null,
       startsAt: input.startsAt,
       status,
       teamMeetingKey: input.teamMeetingKey,
       title,
       titleSource,
     });
+    if (!applied) {
+      return {
+        action: "skipped" as const,
+        calendarEventId: input.calendarEvent.id,
+        meetingId: meeting.id,
+        meetingUrl: input.meetingUrl,
+        reason: "already_scheduled" as const,
+      };
+    }
   }
 
   if (!meetingIdentity) {
@@ -480,14 +489,15 @@ export async function syncExistingCalendarMeeting(input: {
       ? input.meeting.calendarEventId
       : input.calendarEvent.id;
 
+  const alreadyScheduled = {
+    action: "skipped",
+    calendarEventId: input.calendarEvent.id,
+    meetingId: input.meeting.id,
+    meetingUrl: input.meetingUrl,
+    reason: "already_scheduled",
+  } as const;
   if (input.meeting.status !== "scheduled" && !canRecoverCalendarMeeting) {
-    return {
-      action: "skipped" as const,
-      calendarEventId: input.calendarEvent.id,
-      meetingId: input.meeting.id,
-      meetingUrl: input.meetingUrl,
-      reason: "already_scheduled" as const,
-    };
+    return alreadyScheduled;
   }
 
   const shouldUpdateBot = hasScheduledBotChange(input.meeting, {
@@ -503,13 +513,14 @@ export async function syncExistingCalendarMeeting(input: {
     input.event.recallCalendarEventId &&
       input.meeting.calendarEventId !== canonicalCalendarEventId,
   );
+  const outsideCalendar = isExistingBotOutsideRecallCalendarEvent(
+    input.event,
+    input.meeting.recallBotId,
+  );
   const shouldReplaceRecallCalendarEventBot = Boolean(
     input.event.recallCalendarEventId &&
       !ownedByActiveSiblingCalendarEvent &&
-      (isExistingBotOutsideRecallCalendarEvent(
-        input.event,
-        input.meeting.recallBotId,
-      ) ||
+      (outsideCalendar ||
         hasConflictingRecallCalendarEventBot(
           input.event,
           recallCalendarEventDeduplicationKey,
@@ -522,8 +533,34 @@ export async function syncExistingCalendarMeeting(input: {
       shouldLinkRecallCalendarEvent ||
       shouldReplaceRecallCalendarEventBot ||
       canRecoverCalendarMeeting);
+
+  // A waiting bot is still "scheduled". A reschedule can even arrive before
+  // the first presence webhook. Calendar unlinking alone won't make it leave.
+  const movedAfterStart =
+    shouldUpdateBot &&
+    input.meeting.startedAt &&
+    input.meeting.startedAt.getTime() <= Date.now() &&
+    isCalendarOccurrenceActiveOrUpcoming(input.startsAt, input.endsAt);
+  const waitingBotId =
+    input.meeting.status === "scheduled" &&
+    input.event.recallCalendarEventId &&
+    (input.meeting.botState || movedAfterStart)
+      ? input.meeting.recallBotId
+      : null;
+  if (
+    shouldScheduleBot &&
+    waitingBotId &&
+    (!shouldUpdateBot || !(await canReplaceCalendarBot(input.meeting)))
+  ) {
+    return alreadyScheduled;
+  }
+
+  const dispatchedBotId = input.meeting.status === "recording"
+    ? input.meeting.recallBotId
+    : waitingBotId;
   let recallBotId = input.meeting.recallBotId;
   let botCleanup: ScheduledRecallBot["cleanup"] = null;
+  let applied = true;
 
   try {
     if (shouldScheduleBot) {
@@ -538,7 +575,11 @@ export async function syncExistingCalendarMeeting(input: {
         teamMeetingKey: input.teamMeetingKey,
         calendarEventId: input.calendarEvent.id,
         meetingId: input.meeting.id,
-        existingBotId: input.meeting.recallBotId ?? undefined,
+        // A dispatched bot can disappear from the event snapshot. Do not
+        // delete it by ID until its replacement is bound to this meeting.
+        existingBotId: dispatchedBotId && outsideCalendar
+          ? undefined
+          : input.meeting.recallBotId ?? undefined,
       });
       botCleanup = scheduledBot.cleanup;
       recallBotId = getRecallBotResponseId(
@@ -553,14 +594,6 @@ export async function syncExistingCalendarMeeting(input: {
       recallBotId = recallBotId ?? input.meeting.recallBotId;
       if (botCleanup?.kind === "calendar_event" && recallBotId) {
         botCleanup = { ...botCleanup, botId: recallBotId };
-      }
-
-      if (
-        input.meeting.status === "recording" &&
-        input.meeting.recallBotId &&
-        recallBotId !== input.meeting.recallBotId
-      ) {
-        await retireScheduledRecallBot(input.meeting.recallBotId);
       }
     }
 
@@ -582,7 +615,7 @@ export async function syncExistingCalendarMeeting(input: {
         clearRecallRecordingId: true,
       })
     ) {
-      await updateMeetingFromCalendar({
+      applied = await updateMeetingFromCalendar({
         calendarEventId: canonicalCalendarEventId,
         meetingId: input.meeting.id,
         title,
@@ -593,6 +626,10 @@ export async function syncExistingCalendarMeeting(input: {
         endsAt: input.endsAt,
         teamMeetingKey: input.teamMeetingKey,
         recallBotId,
+        replacedBotId:
+          input.meeting.status === "scheduled" && recallBotId !== input.meeting.recallBotId
+            ? input.meeting.recallBotId
+            : null,
         status: canRecoverCalendarMeeting ? "scheduled" : undefined,
       });
     }
@@ -624,10 +661,27 @@ export async function syncExistingCalendarMeeting(input: {
         recallBotId: null,
         status: "scheduled",
       });
-    } else {
+    } else if (!waitingBotId) {
       await markMeetingFailed(input.meeting.id);
     }
     throw error;
+  }
+
+  if (!applied) {
+    // A recording or another sync won the race. Never delete the whole
+    // calendar entry or a bot that the winning sync also selected.
+    const [winner] = await db
+      .select({ recallBotId: meetings.recallBotId })
+      .from(meetings)
+      .where(eq(meetings.id, input.meeting.id))
+      .limit(1);
+    if (recallBotId && winner?.recallBotId !== recallBotId) {
+      await retireScheduledRecallBot(recallBotId);
+    }
+    return alreadyScheduled;
+  }
+  if (dispatchedBotId && recallBotId !== dispatchedBotId) {
+    await retireScheduledRecallBot(dispatchedBotId);
   }
 
   if (shouldUpdateBot && !input.forceScheduleBot) {
@@ -657,13 +711,7 @@ export async function syncExistingCalendarMeeting(input: {
     };
   }
 
-  return {
-    action: "skipped" as const,
-    calendarEventId: input.calendarEvent.id,
-    meetingId: input.meeting.id,
-    meetingUrl: input.meetingUrl,
-    reason: "already_scheduled" as const,
-  };
+  return alreadyScheduled;
 }
 
 // Recall needs lead time to move a join; closer than this the bot is already
@@ -806,6 +854,7 @@ async function updateMeetingFromCalendar(input: {
   endsAt: Date | null;
   teamMeetingKey?: string | null;
   recallBotId?: string | null;
+  replacedBotId?: string | null;
   status?: MeetingStatus;
 }) {
   const updates = {
@@ -819,6 +868,8 @@ async function updateMeetingFromCalendar(input: {
     endedAt: input.endsAt,
     recallBotId: input.recallBotId,
     recallRecordingId: null,
+    ...(input.replacedBotId || input.recallBotId === null ? { botState: null } : {}),
+    ...(input.replacedBotId ? { status: "scheduled" as const } : {}),
     ...(input.status ? { status: input.status } : {}),
     updatedAt: new Date(),
   };
@@ -826,9 +877,17 @@ async function updateMeetingFromCalendar(input: {
   const result = await db
     .update(meetings)
     .set(updates)
-    .where(eq(meetings.id, input.meetingId));
+    .where(and(
+      eq(meetings.id, input.meetingId),
+      input.replacedBotId ? unrecordedCalendarBot(input.replacedBotId) : undefined,
+      input.replacedBotId && input.recallBotId
+        ? sql`${meetings.botState} is distinct from 'in_call'`
+        : undefined,
+    ));
 
   if (result?.rowCount === 0) {
+    if (input.replacedBotId) return false;
     throw new Error("Calendar meeting update failed");
   }
+  return true;
 }

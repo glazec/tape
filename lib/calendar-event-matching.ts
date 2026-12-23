@@ -64,6 +64,7 @@ export type MeetingStatus = typeof meetings.$inferSelect.status;
 
 export type ExistingMeeting = {
   botOrganizationDomain?: string | null;
+  botState?: typeof meetings.$inferSelect.botState;
   id: string;
   ownerUserId: string;
   calendarEventId?: string | null;

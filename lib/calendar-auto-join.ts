@@ -605,10 +605,8 @@ async function autoJoinCalendarEventInternal(
 
       if (existingMeeting) {
         await cancelScheduledMeetingBotFromCalendar({
-          botId: existingMeeting.recallBotId,
+          meeting: existingMeeting,
           endsAt,
-          manualBot: existingMeeting.meetingUrlSource === "manual",
-          meetingId: existingMeeting.id,
           meetingUrl: null,
           nextStatus: "cancelled",
           recallCalendarEventId: input.event.recallCalendarEventId,
@@ -658,13 +656,11 @@ async function autoJoinCalendarEventInternal(
       }
 
       await cancelScheduledMeetingBotFromCalendar({
-        botId: existingMeeting.recallBotId,
+        meeting: existingMeeting,
         endsAt,
-        manualBot: existingMeeting.meetingUrlSource === "manual",
-        meetingId: existingMeeting.id,
         meetingUrl: null,
         recallCalendarEventId: input.event.recallCalendarEventId,
-        skipVendorDelete: input.event.isDeleted === true,
+        calendarEventDeleted: input.event.isDeleted === true,
         startsAt,
         title: getCalendarMeetingTitle(existingMeeting, title),
         titleSource: getCalendarMeetingTitleSource(existingMeeting),
@@ -704,10 +700,8 @@ async function autoJoinCalendarEventInternal(
       }
 
       await cancelScheduledMeetingBotFromCalendar({
-        botId: existingMeeting.recallBotId,
+        meeting: existingMeeting,
         endsAt,
-        manualBot: existingMeeting.meetingUrlSource === "manual",
-        meetingId: existingMeeting.id,
         meetingUrl,
         recallCalendarEventId: input.event.recallCalendarEventId,
         startsAt,

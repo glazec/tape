@@ -1,9 +1,10 @@
 import { and, eq, isNotNull, ne, or, sql } from "drizzle-orm";
+import { z } from "zod";
 import { db } from "@/db/client";
 import { auditEvents, calendarEvents, meetings } from "@/db/schema";
 import type { MeetingLinkPlatform, SupportedMeetingPlatform } from "@/lib/meeting-links";
 import { cancelLocationRemindersForMeeting } from "@/lib/location-reminders";
-import { retrieveRecallBot } from "@/lib/vendors/recall";
+import { RecallBotRetrievalError, retrieveRecallBot } from "@/lib/vendors/recall";
 import { createTelemetryErrorContext } from "@/lib/telemetry/error-context";
 import {
   selectCurrentMeetingOccurrence,
@@ -67,6 +68,7 @@ export async function findExistingMeeting(input: {
       titleSource: meetings.titleSource,
       platform: meetings.platform,
       botOrganizationDomain: meetings.botOrganizationDomain,
+      botState: meetings.botState,
       recallBotId: meetings.recallBotId,
       recallRecordingId: meetings.recallRecordingId,
       meetingUrl: meetings.meetingUrl,
@@ -379,8 +381,6 @@ export async function canSafelyRecoverRescheduledRecording(input: {
 }) {
   if (
     input.meeting.status !== "recording" ||
-    input.meeting.recallRecordingId ||
-    !input.meeting.recallBotId ||
     !input.meetingUrl ||
     !isCalendarOccurrenceActiveOrUpcoming(input.startsAt, input.endsAt) ||
     !hasScheduledBotChange(input.meeting, {
@@ -391,33 +391,24 @@ export async function canSafelyRecoverRescheduledRecording(input: {
     return false;
   }
 
+  return canReplaceCalendarBot(input.meeting);
+}
+
+const unrecordedBot = z.object({
+  recordings: z.array(z.unknown()).length(0),
+  status_changes: z.array(z.object({ code: z.string() })),
+});
+
+export async function canReplaceCalendarBot(meeting: ExistingMeeting) {
+  if (!meeting.recallBotId || meeting.recallRecordingId) return false;
+
   try {
-    const bot = await retrieveRecallBot(input.meeting.recallBotId);
-
-    if (!bot || typeof bot !== "object") {
-      return false;
+    const bot = unrecordedBot.safeParse(await retrieveRecallBot(meeting.recallBotId));
+    if (!bot.success) return false;
+    const statusCodes = bot.data.status_changes.map(({ code }) => code.toLowerCase());
+    if (!statusCodes.length) {
+      return meeting.status === "scheduled" && !meeting.botState;
     }
-
-    const candidate = bot as {
-      recordings?: unknown;
-      status_changes?: unknown;
-    };
-    if (Array.isArray(candidate.recordings) && candidate.recordings.length > 0) {
-      return false;
-    }
-
-    const statusCodes = Array.isArray(candidate.status_changes)
-      ? candidate.status_changes
-          .map((status) => {
-            if (!status || typeof status !== "object") {
-              return null;
-            }
-
-            const code = (status as { code?: unknown }).code;
-            return typeof code === "string" ? code.toLowerCase() : null;
-          })
-          .filter((code): code is string => Boolean(code))
-      : [];
     const latestStatus = statusCodes.at(-1);
 
     return Boolean(
@@ -431,7 +422,11 @@ export async function canSafelyRecoverRescheduledRecording(input: {
           "fatal",
         ]).has(latestStatus),
     );
-  } catch {
-    return false;
+  } catch (error) {
+    return (
+      meeting.status === "scheduled" &&
+      error instanceof RecallBotRetrievalError &&
+      error.status === 404
+    );
   }
 }

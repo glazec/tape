@@ -356,7 +356,24 @@ describe("applyRecallMeetingEvent", () => {
     const query = new PgDialect().sqlToQuery(where.mock.calls[0][0]);
     expect(query.sql).toContain('"meetings"."status" not in');
     expect(query.sql).toContain('"meetings"."status" in');
-    expect(query.params).toEqual(["meeting", "ready", "cancelled", "scheduled", "recording"]);
+    expect(query.params).toEqual(["meeting", "bot", "ready", "cancelled", "scheduled", "recording"]);
+  });
+
+  it("rejects a recording displaced between the identity check and the write", async () => {
+    verifyOrClaimRecallBot.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    update.mockReturnValue({ set: vi.fn().mockReturnValue({ where }) });
+    where.mockResolvedValueOnce({ rowCount: 0 });
+    await expect(applyRecallMeetingEvent({
+      eventType: "recording.done", botId: "old", recordingId: "recording",
+      meetingUrl: null, statusCode: "done", code: "done", subCode: null,
+      updatedAt: null, metadata: { meetingId: "meeting" },
+    })).resolves.toEqual({ action: "skip", reason: "stale_bot" });
+    const guard = new PgDialect().sqlToQuery(where.mock.calls[0][0]);
+    expect(guard.sql).toContain('"meetings"."recall_bot_id" =');
+    expect(guard.params).toContain("old");
+    expect(retrieveRecallBot).not.toHaveBeenCalled();
+    expect(createRecallRecordingTranscription).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
   });
 
   it("rejects a completed recording from a displaced bot", async () => {

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { SyncedCalendarEvent } from "@/lib/calendar-event-matching";
 
 import { findActiveMeetingBot, shareActiveMeetingBot } from "@/lib/meeting-bot-room";
 
@@ -95,7 +96,10 @@ vi.mock("@/db/client", () => ({
   },
 }));
 
-vi.mock("@/lib/vendors/recall", () => ({
+vi.mock("@/lib/vendors/recall", async (importOriginal) => ({
+  RecallBotRetrievalError: (
+    await importOriginal<typeof import("@/lib/vendors/recall")>()
+  ).RecallBotRetrievalError,
   deleteRecallCalendarEventBot,
   deleteScheduledRecallBot,
   retrieveRecallBot,
@@ -3011,6 +3015,144 @@ describe("calendar auto join", () => {
         title: "Custom diligence call",
       }),
     );
+  });
+
+  describe("updating a dispatched calendar bot", () => {
+    const meetingUrl = "https://zoom.us/j/123456789";
+    const startsAt = "2099-05-20T10:30:00.000Z";
+    const reschedule = async (changes: Partial<SyncedCalendarEvent> = {}) => {
+      const { autoJoinCalendarEvent } = await import("@/lib/calendar-auto-join");
+      return autoJoinCalendarEvent({
+        connection: { id: "connection", teamId: "team", userId: "owner", autoJoinEnabled: true },
+        event: {
+          externalEventId: "event", title: "Sync", meetingUrl, startsAt,
+          recallCalendarEventId: "provider-event",
+          recallCalendarEventBots: [{ botId: "old", deduplicationKey: "prior" }],
+          ...changes,
+        },
+      });
+    };
+    const meeting = {
+      id: "meeting", calendarEventId: "event", ownerUserId: "owner", meetingUrl,
+      startedAt: new Date("2099-05-20T10:00:00Z"), status: "scheduled",
+      botState: "waiting_room" as string | null, recallBotId: "old", recallRecordingId: null,
+    };
+    const write = vi.fn();
+    const set = vi.fn(() => ({ where: write }));
+
+    beforeEach(() => {
+      insert.mockReturnValueOnce({
+        values: () => ({ onConflictDoUpdate: () => ({ returning: async () => [{ id: "event" }] }) }),
+      });
+      meeting.botState = "waiting_room";
+      select.mockReturnValueOnce(selectRows([meeting]));
+      retrieveRecallBot.mockResolvedValue({
+        recordings: [], status_changes: [{ code: "in_waiting_room" }],
+      });
+      scheduleRecallCalendarEventBot.mockResolvedValue({
+        bots: [
+          { bot_id: "old", deduplication_key: "prior" },
+          { bot_id: "new", deduplication_key: `team:team:start:${startsAt}:url:${meetingUrl}` },
+        ],
+      });
+      write.mockReset().mockResolvedValue({ rowCount: 1 });
+      set.mockClear();
+      update.mockReturnValue({ set });
+    });
+
+    it.each(["waiting_room", "joining", null])("binds before retirement with presence %s", async (state) => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2099-05-20T10:01:06Z"));
+      meeting.botState = state;
+      await expect(reschedule()).resolves.toMatchObject({ recallBotId: "new" });
+      expect(set).toHaveBeenCalledWith(expect.objectContaining({ recallBotId: "new", botState: null }));
+      expect(retireScheduledRecallBot).toHaveBeenCalledExactlyOnceWith("old");
+      expect(write).toHaveBeenCalledBefore(retireScheduledRecallBot);
+      const guard = new PgDialect().sqlToQuery(write.mock.calls[0][0]);
+      expect(guard.sql).toContain('"meetings"."recall_recording_id" is null');
+      expect(guard.sql).toContain('"meetings"."bot_state" is distinct from');
+      expect(guard.params).toContain("old");
+    });
+
+    it.each(["waiting_room", "joining", null])("retires a cancelled bot with presence %s", async (state) => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2099-05-20T10:01:06Z"));
+      meeting.botState = state;
+      select.mockReturnValueOnce(selectRows([]));
+      await reschedule({ isDeleted: true });
+      expect(retireScheduledRecallBot).toHaveBeenCalledExactlyOnceWith("old");
+      expect(deleteRecallCalendarEventBot).not.toHaveBeenCalled();
+      expect(set).toHaveBeenCalledWith(expect.objectContaining({
+        botState: null, recallBotId: null, status: "cancelled",
+      }));
+      const guard = new PgDialect().sqlToQuery(write.mock.calls[0][0]);
+      expect(guard.params).toEqual(expect.arrayContaining(["old", "scheduled"]));
+      expect(guard.sql).toContain('"meetings"."recall_recording_id" is null');
+    });
+
+    it("keeps a dispatched bot missing from the calendar snapshot if scheduling fails", async () => {
+      scheduleRecallCalendarEventBot.mockRejectedValue(new Error("schedule failed"));
+      await expect(reschedule({ recallCalendarEventBots: [] })).rejects.toThrow("schedule failed");
+      expect(deleteScheduledRecallBot).not.toHaveBeenCalled();
+      expect(retireScheduledRecallBot).not.toHaveBeenCalled();
+      expect(set).not.toHaveBeenCalled();
+    });
+
+    it("only detaches the calendar schedule when no bot has been dispatched", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2099-05-20T09:00:00Z"));
+      meeting.botState = null;
+      select.mockReturnValueOnce(selectRows([]));
+      await reschedule({ isDeleted: true });
+      expect(retireScheduledRecallBot).not.toHaveBeenCalled();
+      expect(deleteRecallCalendarEventBot).not.toHaveBeenCalled();
+      expect(set).toHaveBeenCalledWith(expect.objectContaining({ status: "cancelled" }));
+    });
+
+    it.each([null, "https://teams.microsoft.com/l/meetup-join/19%3a123abc%40thread.v2/0"])(
+      "retires a waiting bot when capture switches to %s", async (link) => {
+        select.mockReturnValueOnce(selectRows([]));
+        await reschedule({ meetingUrl: link });
+        expect(retireScheduledRecallBot).toHaveBeenCalledExactlyOnceWith("old");
+        expect(deleteRecallCalendarEventBot).toHaveBeenCalledTimes(1);
+        expect(set).toHaveBeenCalledWith(expect.objectContaining({ botState: null, recallBotId: null }));
+      },
+    );
+
+    it("allows a replacement after confirmed deletion of the previous bot", async () => {
+      const { RecallBotRetrievalError } = await import("@/lib/vendors/recall");
+      retrieveRecallBot.mockRejectedValue(new RecallBotRetrievalError(404, "Not Found"));
+      await expect(reschedule()).resolves.toMatchObject({ recallBotId: "new" });
+    });
+
+    it("leaves both the schedule and bot intact when the provider cannot confirm status", async () => {
+      retrieveRecallBot.mockRejectedValue(new Error("provider unavailable"));
+      await expect(reschedule()).resolves.toMatchObject({ action: "skipped" });
+      expect(deleteRecallCalendarEventBot).not.toHaveBeenCalled();
+      expect(write).not.toHaveBeenCalled();
+    });
+
+    it("keeps a recording that started before its webhook arrived", async () => {
+      retrieveRecallBot.mockResolvedValue({ recordings: [{ id: "recording" }] });
+      await expect(reschedule()).resolves.toMatchObject({ action: "skipped" });
+      expect(scheduleRecallCalendarEventBot).not.toHaveBeenCalled();
+      expect(deleteRecallCalendarEventBot).not.toHaveBeenCalled();
+      expect(retireScheduledRecallBot).not.toHaveBeenCalled();
+      expect(write).not.toHaveBeenCalled();
+    });
+
+    it.each(["old", "new"])("preserves the concurrent winner %s", async (recallBotId) => {
+      write.mockResolvedValueOnce({ rowCount: 0 });
+      select.mockReturnValueOnce(selectRows([{ recallBotId }]));
+      await expect(reschedule()).resolves.toMatchObject({ action: "skipped" });
+      expect(write).toHaveBeenCalledTimes(1);
+      expect(retireRecallCalendarEventBot).not.toHaveBeenCalled();
+      if (recallBotId === "old") {
+        expect(retireScheduledRecallBot).toHaveBeenCalledExactlyOnceWith("new");
+      } else {
+        expect(retireScheduledRecallBot).not.toHaveBeenCalled();
+      }
+    });
   });
 
   it("replaces an existing Recall Calendar V2 bot when the event time changes", async () => {
