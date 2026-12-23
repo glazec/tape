@@ -155,6 +155,78 @@ describe.skipIf(!database)("meeting lifecycle on migrated PostgreSQL", () => {
     },
   );
 
+  async function insertLegacyShare(kind: string) {
+    const reader = randomUUID(), email = `${reader}@test.invalid`, policyId = randomUUID();
+    // Legacy grants and invitations share an id with their mirrored policy.
+    if (kind === "grant") {
+      await client.query("insert into users (id,auth_user_id,email) values ($1::uuid,$1::uuid::text,$2)", [reader, email]);
+      await client.query("insert into team_memberships (team_id,user_id,role) values ($1,$2,'member')", [teamId, reader]);
+      await client.query("insert into meeting_access (id,meeting_id,user_id,role) values ($1,$2,$3,'attendee')", [policyId, meetingId, reader]);
+    } else {
+      await client.query("insert into meeting_share_invites (id,meeting_id,email,created_by_user_id) values ($1,$2,$3,$4)", [policyId, meetingId, email, userId]);
+    }
+    return { reader, email, policyId };
+  }
+
+  it.each([
+    ["grant", "recipient"],
+    ["grant", "policy"],
+    ["grant", "meeting deletion"],
+    ["invite", "recipient"],
+    ["invite", "policy"],
+  ])("revokes a legacy manual %s by %s", async (kind, removal) => {
+    const { deleteOwnedMeetingWithShares, revokeMeetingRecipientAccess, revokeMeetingSharePolicy } =
+      await import("@/lib/meeting-share-service");
+    const { email, policyId } = await insertLegacyShare(kind);
+    const readState = async () => (await client.query(`
+      select policy.revoked_at is null as policy_active, policy.seed_meeting_id as seed,
+        (select revoked_at is null from meeting_access where id=$1) as grant_active,
+        (select revoked_at is null from meeting_share_invites where id=$1) as invite_active,
+        (select revoked_at is null from meeting_access_sources where meeting_id=$2 and source_id=$1::uuid::text) as source_active
+      from meeting_share_policies as policy where id=$1
+    `, [policyId, meetingId])).rows[0];
+    const state = (active: boolean) => ({
+      policy_active: active, seed: meetingId, source_active: active,
+      grant_active: kind === "grant" ? active : null,
+      invite_active: kind === "invite" ? active : null,
+    });
+    expect(await readState()).toEqual(state(true));
+    await client.query("set local role tape_authenticated");
+    await client.query("select set_config('request.jwt.claims',$1,true)", [
+      JSON.stringify({ sub: userId, email: `${userId}@test.invalid` }),
+    ]);
+    if (removal === "meeting deletion") {
+      expect(await deleteOwnedMeetingWithShares({ teamId, userId }, meetingId)).toBe(true);
+    } else if (removal === "policy") {
+      await revokeMeetingSharePolicy(policyId);
+    } else {
+      await revokeMeetingRecipientAccess({ createdByUserId: userId, meetingId, recipientEmail: email });
+    }
+    await client.query("reset role");
+    expect(await readState()).toEqual(removal === "meeting deletion"
+      ? { policy_active: false, seed: null, source_active: null, grant_active: null, invite_active: null }
+      : state(false));
+  });
+
+  it("limits legacy attendee policy changes to revocation by a manager", async () => {
+    const { reader, policyId } = await insertLegacyShare("grant");
+    await client.query("set local role tape_authenticated");
+    const asUser = (id: string) => client.query("select set_config('request.jwt.claims',$1,true)", [
+      JSON.stringify({ sub: id, email: `${id}@test.invalid` }),
+    ]);
+    await asUser(reader);
+    const revoke = () => client.query("update meeting_share_policies set revoked_at=now() where id=$1", [policyId]);
+    expect((await revoke()).rowCount).toBe(0);
+    await asUser(userId);
+    await client.query("savepoint before_change");
+    await expect(client.query(`update meeting_share_policies set recipient_email='other@test.invalid',
+      revoked_at=now() where id=$1`, [policyId])).rejects.toMatchObject({ code: "42501" });
+    await client.query("rollback to savepoint before_change");
+    expect((await revoke()).rowCount).toBe(1);
+    await expect(client.query("update meeting_share_policies set revoked_at=null where id=$1", [policyId]))
+      .rejects.toMatchObject({ code: "42501" });
+  });
+
   it.each(["participant", "related policy"])(
     "does not restore a revoked grant when overlapping sync commits last (%s)", async source => {
       const { grantMeetingAccessByEmail } = await import("@/lib/meeting-access-grants");

@@ -631,6 +631,13 @@
       "when": 1797932550716,
       "tag": "0089_recall_archive_cleanup",
       "breakpoints": true
+    },
+    {
+      "idx": 90,
+      "version": "7",
+      "when": 1797990259079,
+      "tag": "0090_legacy_share_revocation",
+      "breakpoints": true
     }
   ]
 }
