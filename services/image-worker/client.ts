@@ -1,6 +1,7 @@
 import { Inngest, type ClientOptions } from "inngest";
 import { z } from "zod";
 
+import { inngestSdkLogger } from "@/lib/telemetry/inngest-logger";
 import { TapeTelemetryMiddleware } from "@/lib/telemetry/inngest-middleware";
 
 const optionalSecret = z.preprocess(
@@ -56,6 +57,7 @@ export function buildImageWorkerClientOptions(
   return options;
 }
 
-export const imageWorkerInngest = new Inngest(
-  buildImageWorkerClientOptions(process.env),
-);
+export const imageWorkerInngest = new Inngest({
+  ...buildImageWorkerClientOptions(process.env),
+  internalLogger: inngestSdkLogger,
+});
