@@ -1105,6 +1105,28 @@ describe("vendor webhook normalization", () => {
     });
   });
 
+  it("diagnoses signed Recall schema failures without logging event values or identifiers", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const body = {
+        event: "realtime_endpoint.private",
+        data: { recording: { id: "private" }, data: { code: "private" } },
+      };
+      expect((await postRecallWebhook(body, false)).status).toBe(401);
+      expect(warn).not.toHaveBeenCalled();
+      expect((await postRecallWebhook(body)).status).toBe(400);
+      expect(warn.mock.calls).toEqual([["Recall webhook validation failed", {
+        family: "realtime_endpoint",
+        bot: ["data.bot:invalid_type"],
+        sdk: ["data.sdk_upload:invalid_type"],
+      }]]);
+      expect(recordVendorWebhookEvent).not.toHaveBeenCalled();
+      expect(applyRecallMeetingEvent).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("returns 400 for invalid Recall webhook payloads", async () => {
     const response = await postRecallWebhook({
       event: "bot.status_change",

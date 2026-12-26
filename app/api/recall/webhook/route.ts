@@ -1,4 +1,5 @@
 import {
+  describeRejectedRecallWebhook,
   getRecallWebhookIdempotencyKey,
   normalizeRecallWebhook,
 } from "@/lib/vendors/recall";
@@ -48,6 +49,7 @@ export async function POST(request: Request) {
   try {
     event = normalizeRecallWebhook(body);
   } catch {
+    console.warn("Recall webhook validation failed", describeRejectedRecallWebhook(body));
     return Response.json({ error: "Invalid webhook payload" }, { status: 400 });
   }
 
