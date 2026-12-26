@@ -51,6 +51,22 @@ function setup() {
 }
 
 describe("followup provider", () => {
+  it("restores the original segment for each question citing the same research passage", async () => {
+    const segment = { ...source.segments[0], id: "original-id", text: "Compare pricing and reliability." };
+    const research = ["What does it cost?", "How reliable is it?"].map(question => ({
+      question,
+      context: segment.text,
+      evidenceToCollect: "Compare providers.",
+      evidence: [{ segmentId: "R1", quote: "@source" }],
+    }));
+    setup().mockResolvedValueOnce(completion({ todos: [], dynamics: [], research }));
+    const result = await generateMeetingFollowup({ ...source, segments: [segment] });
+    expect(result.research).toEqual(research.map(item => ({
+      ...item,
+      evidence: [{ segmentId: segment.id, quote: segment.text }],
+    })));
+  });
+
   const gatewayResponse = (content: string, status = "completed") => Response.json({
     status, model: "gpt-6-luna",
     output: [{ type: "message", content: [{ type: "output_text", text: content }] }],

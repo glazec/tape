@@ -176,8 +176,10 @@ export function parseMeetingFollowup(
   const result = meetingFollowupSchema.parse(JSON.parse(content));
   if (researchPassages) {
     for (const item of result.research) {
-      item.evidence = item.evidence.map(citation =>
-        citation.quote === "@source" ? researchPassages.get(citation.segmentId) ?? citation : citation);
+      item.evidence = item.evidence.map(citation => {
+        const passage = citation.quote === "@source" && researchPassages.get(citation.segmentId);
+        return passage ? { ...passage } : citation;
+      });
     }
   }
   if (result.connections) {

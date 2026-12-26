@@ -322,6 +322,22 @@ function buildRecallRealtimeWebhookUrl(
   return url.toString();
 }
 
+export function describeRejectedRecallWebhook(payload: unknown) {
+  const event = payload && typeof payload === "object" && "event" in payload
+    ? payload.event : null;
+  const family = typeof event === "string"
+    ? /^(bot|recording|sdk_upload|realtime_endpoint|transcript|participant_events|meeting_metadata|audio_mixed|video_mixed)\./.exec(event)?.[1]
+    : null;
+  const issues = (schema: z.ZodType) => schema.safeParse(payload).error?.issues.map(issue =>
+    `${issue.path.slice(0, 3).join(".")}:${issue.code}`,
+  ).slice(0, 5);
+  return {
+    family: family ?? "other",
+    bot: issues(recallWebhookSchema),
+    sdk: issues(recallSdkUploadWebhookSchema),
+  };
+}
+
 export function normalizeRecallWebhook(payload: unknown) {
   const realPayload = recallWebhookSchema.safeParse(payload);
 
