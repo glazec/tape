@@ -185,7 +185,8 @@ jobs:
           if-no-files-found: ignore
 
   mac-recorder:
-    runs-on: macos-15
+    # Keep weekly checks independent of the ARM queue used by ordinary builds.
+    runs-on: ${{ inputs.exploration && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7.0.0

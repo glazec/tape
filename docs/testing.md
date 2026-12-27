@@ -2,7 +2,7 @@
 
 ## Weekly exploration
 
-Every Sunday at 04:00 America/New_York the weekly workflow runs the existing regression workflow without inheriting repository secrets. The PostgreSQL jobs use disposable databases. The Web job uses public browser tests. Signed in E2E fixtures remain in the regular workflow when configured. Native tests exercise recorder logic without capturing real devices.
+Every Sunday at 04:00 America/New_York the weekly workflow runs the existing regression workflow without inheriting repository secrets. The PostgreSQL jobs use disposable databases. The Web job uses public browser tests. Signed in E2E fixtures remain in the regular workflow when configured. Weekly native tests use Intel macOS 15 runners to avoid the ARM queue. Regular builds retain ARM coverage. Both exercise recorder logic without capturing real devices.
 
 Run `npm run test:hegel` for generated recording timelines, chunk boundaries, automatic access, calendar identity, usage calculations, search, translation, speaker attribution, Intel and Followup evidence, email retries and MCP pagination. Pure rules have a budget of 10,000 cases each. The eight Vitest rules also run with 100 cases in ordinary tests. Weekly PostgreSQL jobs set `TAPE_EXPLORATION=1` to add generated upload replays, webhook claims, usage deduplication and outbox delivery after replacement or deletion. Use only the disposable database setups described below.
 
