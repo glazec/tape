@@ -1,0 +1,44 @@
+name: Weekly recording checks
+
+on:
+  schedule:
+    - cron: "0 4 * * 0"
+      timezone: America/New_York
+  workflow_dispatch:
+    inputs:
+      duration:
+        description: Browser exploration time
+        type: choice
+        options: ["30s", "30m"]
+        default: "30s"
+
+permissions:
+  contents: read
+
+jobs:
+  recording:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Check recording timelines with Hegel
+        id: hegel
+        run: npm run test:hegel
+      - name: Explore the transcript gallery with Bombadil
+        if: success() || (failure() && steps.hegel.outcome == 'failure')
+        env:
+          BOMBADIL_DURATION: ${{ inputs.duration || '30m' }}
+        run: npm run test:bombadil
+      - uses: actions/upload-artifact@v7.0.1
+        if: failure()
+        with:
+          name: gallery-trace
+          path: test-results/bombadil/
+          retention-days: 7

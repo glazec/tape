@@ -37,6 +37,18 @@ describe("meeting recording timeline", () => {
     expect(getRecordingPartOffsetMs(undatedParts, 1)).toBe(420_000);
   });
 
+  it("keeps a known gap when later recording start times are missing", () => {
+    const resumed = [
+      { durationMs: 1000, startedAt: new Date(0).toISOString() },
+      { durationMs: 1000, startedAt: new Date(2000).toISOString() },
+      { durationMs: 1000, startedAt: null },
+    ];
+
+    expect(moveRecordingTimestampToAppendedTimeline(resumed, 2000)).toBe(1000);
+    expect(getRecordingPartOffsetMs(resumed, 2)).toBe(3000);
+    expect(moveRecordingTimestampToAppendedTimeline(resumed, 3500)).toBe(2500);
+  });
+
   it("removes gaps when recordings are presented as one continuous timeline", () => {
     expect(getAppendedRecordingPartOffsetMs(parts, 1)).toBe(420_000);
     expect(moveRecordingTimestampToAppendedTimeline(parts, 1_201_000)).toBe(
