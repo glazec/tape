@@ -1,6 +1,11 @@
 name: Test
 
 on:
+  workflow_call:
+    inputs:
+      exploration:
+        type: boolean
+        default: false
   pull_request:
   push:
     branches:
@@ -49,6 +54,7 @@ jobs:
           npx vitest run tests/auth-server.test.ts
       - name: Check personal recorder selection and queued alerts
         env:
+          TAPE_EXPLORATION: ${{ inputs.exploration && '1' || '0' }}
           TAPE_RECORDER_TEST_DATABASE: postgresql://ci:ci@127.0.0.1:5432/tape_workflow_test
         run: |
           psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command 'CREATE DATABASE tape_workflow_test'
@@ -77,6 +83,7 @@ jobs:
         run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file tests/meeting-insert-rls.sql
       - name: Check email sharing and organization suggestions
         env:
+          TAPE_EXPLORATION: ${{ inputs.exploration && '1' || '0' }}
           TAPE_SHARING_TEST_DATABASE: postgresql://ci:ci@127.0.0.1:5432/meeting_note
         run: npx vitest run tests/meeting-share-service.test.ts tests/share-recipient-suggestions.test.ts tests/meeting-series-sharing.integration.test.ts tests/meeting-lifecycle.integration.test.ts
       - name: Check desktop session lifetime migration
@@ -113,7 +120,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     concurrency:
-      group: tape-authenticated-dashboard-database
+      group: ${{ inputs.exploration && 'weekly-isolated-web' || 'tape-authenticated-dashboard-database' }}
       cancel-in-progress: false
     env:
       DATABASE_AUTHENTICATED_URL: ${{ secrets.E2E_DATABASE_AUTHENTICATED_URL || 'postgresql://ci:ci@127.0.0.1:5432/meeting_note' }}

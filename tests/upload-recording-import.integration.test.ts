@@ -131,6 +131,24 @@ describe.skipIf(!dsn)("recording imports in isolated PostgreSQL", () => {
     } finally { await query("alter table media_assets drop constraint import_test_size"); }
   });
 
+  if (process.env.TAPE_EXPLORATION === "1") {
+    it("coalesces concurrent and delayed replays of each uploaded object", async () => {
+      const { testAsync } = await import("@hegeldev/hegel");
+      const g = await import("@hegeldev/hegel/generators");
+      await testAsync(async tc => {
+        const objectKey = `users/owner/uploads/${randomUUID()}.mp3`;
+        const input = { ...base, meetingId: undefined, objectKey,
+          durationMs: tc.draw(g.integers({ minValue: 1000, maxValue: 86_400_000 })) };
+        const count = tc.draw(g.integers({ minValue: 2, maxValue: 5 }));
+        const results = await Promise.all(Array.from({ length: count }, () => importUploadedRecording(input)));
+        const replay = await importUploadedRecording(input);
+        for (const result of results) expect(result).toEqual(replay);
+        expect(await query("select count(*)::int as n from transcript_jobs where meeting_id=$1", [replay.meetingId]))
+          .toEqual([{ n: 1 }]);
+      }, { testCases: 40 });
+    }, 120_000);
+  }
+
   it("creates one new meeting across concurrent replays of the same object", async () => {
     const [first, second] = await Promise.all([importUploadedRecording({ ...base, meetingId: undefined }), importUploadedRecording({ ...base, meetingId: undefined })]);
     expect(first).toEqual(second);

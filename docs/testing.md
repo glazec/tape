@@ -1,6 +1,12 @@
 # Testing Architecture
 
-Weekly recording checks run Sundays at 04:00 in America/New_York. Run `npm run test:hegel` for 10,000 generated timelines or `BOMBADIL_DURATION=30s npm run test:bombadil` for a short Chrome run. The scheduled browser run lasts up to 30 minutes. It exercises the transcript gallery with synthetic slides in an isolated HTML file, without a server or account. Inspect a failed run with `npx bombadil browser inspect test-results/bombadil/trace`. The workflow keeps failure artifacts for seven days.
+## Weekly exploration
+
+Every Sunday at 04:00 America/New_York the weekly workflow runs the existing regression workflow without inheriting repository secrets. The PostgreSQL jobs use disposable databases. The Web job uses public browser tests. Signed in E2E fixtures remain in the regular workflow when configured. Native tests exercise recorder logic without capturing real devices.
+
+Run `npm run test:hegel` for generated recording timelines, chunk boundaries, automatic access, calendar identity, usage calculations, search, translation, speaker attribution, Intel and Followup evidence, email retries and MCP pagination. Pure rules have a budget of 10,000 cases each. The eight Vitest rules also run with 100 cases in ordinary tests. Weekly PostgreSQL jobs set `TAPE_EXPLORATION=1` to add generated upload replays, webhook claims, usage deduplication and outbox delivery after replacement or deletion. Use only the disposable database setups described below.
+
+Run `npm run test:bombadil -- notes` to check the key transition with Playwright and explore for 30 seconds in Chrome. Replace `notes` with `capture`, `gallery`, `sharing` or `dashboard`. The scheduled budgets are 8, 6, 5, 5 and 3 minutes respectively. Browser fixtures render isolated components with synthetic media, a stub router and local responses. They do not establish server authorization or device behavior. The manual workflow accepts `30s` or `scheduled`. Inspect a failed exploration with `npx bombadil browser inspect test-results/bombadil/notes/trace` using the appropriate scene. Failure artifacts expire after seven days.
 
 Operation analytics: run `npx vitest run tests/operation-outcomes.test.ts tests/sentry-config.test.ts tests/telemetry-inngest.test.ts tests/meeting-email-job.test.ts tests/inngest-enrich-transcript.test.ts tests/elevenlabs-transcript-apply.test.ts tests/transcript-viewer-interactions.test.tsx`. The analytics tests mock Sentry Logs; they do not write to or verify a live project. See [rate queries and deduplication](setup.md#operation-success-rates-in-sentry-logs).
 

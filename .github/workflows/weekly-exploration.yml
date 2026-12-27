@@ -1,4 +1,4 @@
-name: Weekly recording checks
+name: Weekly Tape checks
 
 on:
   schedule:
@@ -9,16 +9,21 @@ on:
       duration:
         description: Browser exploration time
         type: choice
-        options: ["30s", "30m"]
+        options: ["30s", "scheduled"]
         default: "30s"
 
 permissions:
   contents: read
 
 jobs:
-  recording:
+  regression:
+    uses: ./.github/workflows/test.yml
+    with:
+      exploration: true
+
+  properties:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7.0.0
         with:
@@ -28,17 +33,36 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --ignore-scripts
-      - name: Check recording timelines with Hegel
-        id: hegel
-        run: npm run test:hegel
-      - name: Explore the transcript gallery with Bombadil
-        if: success() || (failure() && steps.hegel.outcome == 'failure')
+      - run: npm run test:hegel
+
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { scene: notes, duration: 8m }
+          - { scene: capture, duration: 6m }
+          - { scene: gallery, duration: 5m }
+          - { scene: sharing, duration: 5m }
+          - { scene: dashboard, duration: 3m }
+    steps:
+      - uses: actions/checkout@v7.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Check core transitions and explore with Bombadil
         env:
-          BOMBADIL_DURATION: ${{ inputs.duration || '30m' }}
-        run: npm run test:bombadil
+          BOMBADIL_DURATION: ${{ inputs.duration == '30s' && '30s' || matrix.duration }}
+        run: npm run test:bombadil -- ${{ matrix.scene }}
       - uses: actions/upload-artifact@v7.0.1
         if: failure()
         with:
-          name: gallery-trace
+          name: ${{ matrix.scene }}-trace
           path: test-results/bombadil/
           retention-days: 7

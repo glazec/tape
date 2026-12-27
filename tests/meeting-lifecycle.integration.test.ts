@@ -652,6 +652,99 @@ describe.skipIf(!database)("meeting lifecycle on migrated PostgreSQL", () => {
     expect((await deliverMeetingTasks(scope)).claimed).toBe(0);
   });
 
+  if (process.env.TAPE_EXPLORATION === "1") {
+    it("charges a generation once across repeated usage reports", async () => {
+      const { recordOpenRouterCompletionUsage } = await vi.importActual<typeof import("@/lib/provider-usage")>("@/lib/provider-usage");
+      const { testAsync } = await import("@hegeldev/hegel");
+      const g = await import("@hegeldev/hegel/generators");
+      await testAsync(async tc => {
+        const generationId = randomUUID();
+        const micros = tc.draw(g.integers({ minValue: 1, maxValue: 1_000_000 }));
+        const attempts = tc.draw(g.integers({ minValue: 2, maxValue: 6 }));
+        for (let i = 0; i < attempts; i++) {
+          await recordOpenRouterCompletionUsage({
+            generationId, workspace: { teamId, userId }, category: "assistant",
+            usage: { costUsd: micros / 1_000_000 },
+          });
+        }
+        const { rows } = await client.query(
+          "select cost_usd_micros::int as cost from provider_usage_events where idempotency_key=$1",
+          [`openrouter:generation:${generationId}`],
+        );
+        expect(rows).toEqual([{ cost: micros }]);
+      }, { testCases: 100 });
+    }, 60_000);
+
+    it("claims each webhook once per provider across reordered retries", async () => {
+      const { recordVendorWebhookEvent, markVendorWebhookEventProcessed, releaseVendorWebhookEventClaim } =
+        await import("@/lib/vendor-webhook-events");
+      const { testAsync } = await import("@hegeldev/hegel");
+      const g = await import("@hegeldev/hegel/generators");
+      await testAsync(async tc => {
+        const idempotencyKey = randomUUID();
+        const completed = new Set<string>();
+        const events = tc.draw(g.arrays(g.sampledFrom(["recall", "elevenlabs"] as const),
+          { minSize: 2, maxSize: 10 }));
+        for (const provider of events) {
+          const input = { provider, idempotencyKey, eventType: "test", payload: {} };
+          const claim = await recordVendorWebhookEvent(input);
+          expect(claim.shouldProcess).toBe(!completed.has(provider));
+          if (!claim.shouldProcess) continue;
+          expect((await recordVendorWebhookEvent(input)).shouldProcess).toBe(false);
+          if (tc.draw(g.booleans())) {
+            await releaseVendorWebhookEventClaim({ ...input, processingStartedAt: claim.processingStartedAt! });
+          } else {
+            await markVendorWebhookEventProcessed(input);
+            completed.add(provider);
+          }
+        }
+      }, { testCases: 100 });
+    }, 120_000);
+
+    it("never dispatches a stale generation after replacement, retries or deletion", async () => {
+      const { deliverMeetingTasks } = await import("@/lib/meeting-outbox");
+      const { testAsync } = await import("@hegeldev/hegel");
+      const g = await import("@hegeldev/hegel/generators");
+      await testAsync(async tc => {
+        const events = tc.draw(g.arrays(g.sampledFrom(["replace", "deliver", "repeat", "delete"]), {
+          minSize: 1, maxSize: 12,
+        }));
+        await client.query("savepoint scenario");
+        send.mockClear();
+        try {
+          const ids: string[] = [];
+          const dispatched = new Set<string>();
+          let deleted = false;
+          for (const event of ["replace", ...events, "deliver", "repeat"]) {
+            if (event === "delete") {
+              await client.query("delete from meetings where id=$1", [meetingId]);
+              deleted = true;
+            } else if (event === "replace" && !deleted) {
+              const id = await job("replace", "running", 20 - ids.length);
+              ids.push(id);
+              await client.query("update transcript_jobs set status='completed',completion_email_ready_at=now() where id=$1", [id]);
+              await client.query("update meetings set status='ready' where id=$1", [meetingId]);
+            } else {
+              const id = event === "repeat" ? ids[0] : ids.at(-1)!;
+              const expected = !deleted && id === ids.at(-1) && !dispatched.has(id);
+              const before = send.mock.calls.length;
+              await deliverMeetingTasks({ meetingId, transcriptJobId: id });
+              expect(send.mock.calls.length - before, JSON.stringify(events)).toBe(expected ? 1 : 0);
+              if (expected) {
+                expect(send.mock.lastCall?.[0].data.transcriptJobId).toBe(id);
+                dispatched.add(id);
+              }
+            }
+            if (deleted) expect(await status()).toBeUndefined();
+          }
+        } finally {
+          await client.query("rollback to scenario");
+          await client.query("release scenario");
+        }
+      }, { testCases: 100 });
+    }, 120_000);
+  }
+
   it("discards a pending event after replacement or deletion", async () => {
     const { deliverMeetingTasks } = await import("@/lib/meeting-outbox");
     const first = await job("replace", "running", 2);

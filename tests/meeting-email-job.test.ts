@@ -212,6 +212,28 @@ describe("automatic meeting email", () => {
     expect(mocks.markMeetingEmailSent).not.toHaveBeenCalled();
   });
 
+  if (process.env.TAPE_EXPLORATION === "1") {
+    it("only retries recipients who still have access and lack a receipt", async () => {
+      const { testAsync } = await import("@hegeldev/hegel");
+      const g = await import("@hegeldev/hegel/generators");
+      await testAsync(async tc => {
+        const emails = [recipientEmails[0], ...Array.from({ length: tc.draw(g.integers({
+          minValue: 1, maxValue: 8,
+        })) }, (_, i) => `participant${i}@iosg.vc`)];
+        const allowed = emails.filter((_, i) => i === 0 || tc.draw(g.booleans()));
+        const sent = emails.filter(() => tc.draw(g.booleans()));
+        const providerIds = Object.fromEntries(sent.map(email => [email, "receipt"]));
+        mocks.sendResendEmail.mockClear();
+        mocks.loadMeetingEmailSnapshot.mockResolvedValue({
+          ...ready(), recipientEmails: allowed, delivery: prepared({ recipientEmails: emails, providerIds }),
+        });
+        await execute();
+        expect(mocks.sendResendEmail.mock.calls.flatMap(([message]) => message.to).sort())
+          .toEqual(allowed.filter(email => !sent.includes(email)).sort());
+      }, { testCases: 250 });
+    }, 30_000);
+  }
+
   it("retries only unsent participants and drops recipients whose access was removed", async () => {
     mocks.loadMeetingEmailSnapshot.mockResolvedValue({
       ...ready(), recipientEmails: [recipientEmails[0], recipientEmails[1]],

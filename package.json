@@ -36,8 +36,8 @@
     "verify:sentry": "esbuild scripts/verify-sentry-coverage.ts --bundle --platform=node --target=node24 --format=esm --packages=external --outfile=dist/verify-sentry-coverage.mjs && node --env-file-if-exists=.env.local dist/verify-sentry-coverage.mjs",
     "verify": "npm run lint && npm run test:coverage && npm run build && npm run test:sidecar && npm run test:mcp",
     "verify:all": "npm run verify && npm run test:swift && npm run test:e2e",
-    "test:bombadil": "node tests/exploration/gallery.mjs",
-    "test:hegel": "node --import tsx --test tests/exploration/timeline.ts"
+    "test:bombadil": "node tests/exploration/browser.mjs",
+    "test:hegel": "node --import tsx --test tests/exploration/timeline.ts && TAPE_EXPLORATION=1 vitest run tests/exploration/rules.test.ts tests/mcp-read-route.test.ts tests/meeting-email-job.test.ts"
   },
   "dependencies": {
     "@amplitude/unified": "^1.1.28",

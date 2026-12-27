@@ -105,6 +105,35 @@ describe("signed MCP reads", () => {
     expect(await response.json()).toMatchObject({ bot_id: "bot" });
   });
 
+  if (process.env.TAPE_EXPLORATION === "1") {
+    it("keeps transcript pagination inside the reader's access boundary", async () => {
+      const { testAsync } = await import("@hegeldev/hegel");
+      const g = await import("@hegeldev/hegel/generators");
+      await testAsync(async tc => {
+        const limit = tc.draw(g.integers({ minValue: 1, maxValue: 100 }));
+        const offset = tc.draw(g.integers({ minValue: 0, maxValue: 999900 }));
+        const readable = tc.draw(g.booleans());
+        const more = tc.draw(g.booleans());
+        const rows = Array.from({ length: limit + Number(more) }, (_, i) => ({ id: String(offset + i) }));
+        mocks.select.mockReset();
+        readRows([{ id: userId }]);
+        readRows(readable ? [{ id: meetingId, teamId, status: "ready" }] : []);
+        const query = readable ? readRows(rows) : null;
+        const response = await POST(request({ operation: "transcript", meetingId, limit, offset }));
+        if (!query) {
+          expect(response.status).toBe(404);
+          expect(mocks.select).toHaveBeenCalledTimes(2);
+          return;
+        }
+        expect(query.offset).toHaveBeenCalledWith(offset);
+        expect(query.limit).toHaveBeenCalledWith(limit + 1);
+        expect(await response.json()).toMatchObject({
+          segments: rows.slice(0, limit), next_offset: more ? offset + limit : null,
+        });
+      }, { testCases: 250 });
+    }, 30_000);
+  }
+
   it("pages timestamped segments only from the active recording generation", async () => {
     readRows([{ id: userId }]);
     readRows([{ id: meetingId, teamId, title: "Friday IC", status: "ready" }]);
