@@ -341,7 +341,7 @@ export function describeRejectedRecallWebhook(payload: unknown) {
 // Endpoint status callbacks use an empty string for an absent subcode.
 // Preserve the signed payload for storage and validate the full envelope below.
 const emptyEndpointSubcode = z.looseObject({
-  event: z.string().startsWith("realtime_endpoint."),
+  event: z.string().regex(/^realtime_endpoint\..+$/),
   data: z.looseObject({ data: z.looseObject({ sub_code: z.literal("") }) }),
 });
 
