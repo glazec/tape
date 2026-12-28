@@ -3,6 +3,9 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+const captureClientAction = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/telemetry/client", () => ({ captureClientAction }));
+
 import { ShareDialog } from "@/components/share-dialog";
 
 const props = {
@@ -19,6 +22,7 @@ const props = {
 
 describe("ShareDialog interactions", () => {
   beforeEach(() => {
+    captureClientAction.mockReset();
     vi.stubGlobal("fetch", vi.fn());
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,
@@ -141,6 +145,10 @@ describe("ShareDialog interactions", () => {
         method: "POST",
       }),
     );
+    expect(captureClientAction.mock.calls).toEqual([
+      ["meeting_share_requested"],
+      ["meeting_share_completed"],
+    ]);
   });
 
   it("submits the visible recipient when browser input and state diverge", async () => {

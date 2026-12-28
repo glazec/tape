@@ -249,29 +249,65 @@ export async function processRecallCalendarWebhook(
     calendarId: event.calendarId,
     updatedAtGte: event.lastUpdatedTs ?? undefined,
   });
-  let count = 0;
-
-  for (const recallEvent of events) {
-    const syncedEvent = normalizeRecallCalendarEvent(recallEvent);
-
-    if (!syncedEvent) {
-      continue;
-    }
-
-    await autoJoinCalendarEvent({
-      connection,
-      event: syncedEvent,
-      repairMode: true,
-    });
-    count += 1;
-  }
+  const changes = events.map(normalizeRecallCalendarEvent).filter((event) => event !== null);
+  await syncCalendarChanges(connection, changes);
 
   await advanceRecallCalendarSyncCursor(
     connection,
     event.lastUpdatedTs ? new Date(event.lastUpdatedTs) : new Date(),
   );
 
-  return { action: "synced" as const, count };
+  return { action: "synced" as const, count: changes.length };
+}
+
+const CALENDAR_CHANGE_BATCH_SIZE = 3;
+
+async function syncCalendarChanges(connection: RecallCalendarConnection, changes: SyncedCalendarEvent[]) {
+  const sync = (event: SyncedCalendarEvent) =>
+    autoJoinCalendarEvent({ connection, event, repairMode: true });
+  if (changes.length <= 1) {
+    if (changes[0]) await sync(changes[0]);
+    return;
+  }
+
+  // Only overlap known, unmoved occurrences outside the live join window. Reschedules and deletions
+  // can retire a bot at the previous time, so they form serial boundaries.
+  const rows = await databaseSql`
+    select external_event_id, starts_at from calendar_events
+    where connection_id = ${connection.id}::uuid
+      and external_event_id = any(${changes.map(event => event.externalEventId)}::text[])
+  `;
+  const starts = new Map(rows.map(row => [row.external_event_id, new Date(row.starts_at).getTime()]));
+  const batch: SyncedCalendarEvent[] = [];
+  async function flush() {
+    // Drain in-flight writes before the webhook claim can be released for retry.
+    const results = await Promise.allSettled(batch.map(sync));
+    batch.length = 0;
+    const failure = results.find(result => result.status === "rejected");
+    if (failure) throw failure.reason;
+  }
+
+  for (const event of changes) {
+    const start = new Date(event.startsAt).getTime();
+    const previous = starts.get(event.externalEventId);
+    starts.delete(event.externalEventId);
+    const end = event.endsAt ? new Date(event.endsAt).getTime() : start + 3_600_000;
+    const now = Date.now();
+    const live = start <= now + 120_000 && end >= now;
+    if (event.isDeleted || previous !== start || live) {
+      await flush();
+      await sync(event);
+      continue;
+    }
+    if (batch.length === CALENDAR_CHANGE_BATCH_SIZE || batch.some(other =>
+      new Date(other.startsAt).getTime() === start ||
+      other.recallCalendarEventDeduplicationKey === event.recallCalendarEventDeduplicationKey ||
+      other.recallCalendarEventBots?.some(bot =>
+        event.recallCalendarEventBots?.some(candidate => candidate.botId === bot.botId))
+    )) await flush();
+    batch.push(event);
+  }
+  await flush();
 }
 
 export async function syncRecallCalendarEventsForWorkspace(input: {

@@ -145,6 +145,7 @@ export function MobileMeetingRecorder({
         return;
       }
 
+      captureClientAction("mobile_recording_permission_granted");
       const recorder = new MediaRecorder(stream, { mimeType });
 
       chunksRef.current = [];
@@ -168,7 +169,7 @@ export function MobileMeetingRecorder({
         setElapsedSeconds((seconds) => seconds + 1);
       }, 1000);
       stateRef.current = "recording";
-      captureClientAction("mobile_recording_permission_granted");
+      captureClientAction("mobile_recording_started");
       setState("recording");
     } catch {
       stopStream();
@@ -249,6 +250,7 @@ export function MobileMeetingRecorder({
     }
     const controller = new AbortController();
     uploadAbortControllerRef.current = controller;
+    captureClientAction("mobile_recording_upload_started");
 
     try {
       const response = await fetch(

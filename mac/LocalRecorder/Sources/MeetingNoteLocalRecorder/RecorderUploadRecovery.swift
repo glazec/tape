@@ -95,10 +95,13 @@ extension RecorderAppModel {
                     updateUploadReceipt(intentID: payload.fallbackIntentId, target: confirmed, message: "Saved on this Mac. Uploading…", serverURL: client.serverURL, client: client)
                 }
                 if payload.uploadCompleted != true {
+                    RecorderAnalytics.track(.uploadStarted, serverURL: client.serverURL)
                     try await uploadWithRetry(client: client, payload: payload)
+                    RecorderAnalytics.track(.uploaded, serverURL: client.serverURL)
                 }
                 updateUploadReceipt(intentID: payload.fallbackIntentId, message: "Uploaded. Open meeting for transcript.", terminal: true, client: client)
             } catch {
+                RecorderAnalytics.track(.uploadFailed, serverURL: client.serverURL)
                 await handleUploadFailure(
                     client: client,
                     payload: payload,

@@ -3,6 +3,9 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+const captureClientAction = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/telemetry/client", () => ({ captureClientAction }));
+
 const { readMediaFileDurationMs, refresh, replace } = vi.hoisted(() => ({
   readMediaFileDurationMs: vi.fn(),
   refresh: vi.fn(),
@@ -21,6 +24,7 @@ import { UploadDropzone } from "@/components/upload-dropzone";
 
 describe("UploadDropzone", () => {
   beforeEach(() => {
+    captureClientAction.mockReset();
     refresh.mockReset();
     replace.mockReset();
     readMediaFileDurationMs.mockReset().mockResolvedValue(undefined);
@@ -279,6 +283,10 @@ describe("UploadDropzone", () => {
       "/api/uploads/audio",
       expect.objectContaining({ method: "POST" }),
     );
+    expect(captureClientAction.mock.calls).toEqual([
+      ["recording_upload_started"],
+      ["recording_upload_completed"],
+    ]);
   });
 
   it.each(["picker", "drop"])(

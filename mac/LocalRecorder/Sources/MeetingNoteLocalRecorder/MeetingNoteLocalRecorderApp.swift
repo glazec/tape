@@ -988,6 +988,7 @@ final class RecorderAppModel: NSObject, ObservableObject, UNUserNotificationCent
                 startedWithRecallSDK = true
                 captureStateUnknown = true
             } catch {
+                RecorderAnalytics.track(.failed, serverURL: client.serverURL)
                 LocalRecorderTelemetry.capture(error, operation: .sdkStart)
                 guard let target = activeTarget else { return }
                 do {
@@ -1013,6 +1014,7 @@ final class RecorderAppModel: NSObject, ObservableObject, UNUserNotificationCent
                 statusText = "Recording cancelled"
                 return
             } catch {
+                RecorderAnalytics.track(.failed, serverURL: client.serverURL)
                 LocalRecorderTelemetry.capture(error, operation: .recordingStart)
                 try? await client.failIntent(fallbackIntentId: intentID, errorMessage: error.localizedDescription)
                 statusText = "Could not start recording: \(error.localizedDescription)"
@@ -1028,6 +1030,7 @@ final class RecorderAppModel: NSObject, ObservableObject, UNUserNotificationCent
         fallbackNotificationNextDatesByIntentId.removeValue(forKey: fallbackIntentId)
         persistPendingMeetings()
         isRecording = true
+        if !captureStateUnknown { RecorderAnalytics.track(.started, serverURL: client.serverURL) }
         if !captureStateUnknown && !recallSDKController.activeCaptureEnded { beginAudioWatch() }
         statusText = captureStateUnknown ? "Capture state is unconfirmed. Use Stop before recording again." : "Recording \(confirmedTitle)"
         if startedWithRecallSDK && !captureStateUnknown && !recallSDKController.activeRawMedia {

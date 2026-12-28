@@ -338,7 +338,20 @@ export function describeRejectedRecallWebhook(payload: unknown) {
   };
 }
 
+// Endpoint status callbacks use an empty string for an absent subcode.
+// Preserve the signed payload for storage and validate the full envelope below.
+const emptyEndpointSubcode = z.looseObject({
+  event: z.string().startsWith("realtime_endpoint."),
+  data: z.looseObject({ data: z.looseObject({ sub_code: z.literal("") }) }),
+});
+
 export function normalizeRecallWebhook(payload: unknown) {
+  const endpoint = emptyEndpointSubcode.safeParse(payload);
+  if (endpoint.success) {
+    const { data } = endpoint.data;
+    payload = { ...endpoint.data, data: { ...data, data: { ...data.data, sub_code: null } } };
+  }
+
   const realPayload = recallWebhookSchema.safeParse(payload);
 
   if (realPayload.success) {

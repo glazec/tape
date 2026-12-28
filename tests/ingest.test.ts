@@ -1105,6 +1105,40 @@ describe("vendor webhook normalization", () => {
     });
   });
 
+  it.each([
+    ["bot", "", null],
+    ["sdk_upload", "", null],
+    ["bot", null, null],
+    ["bot", "connection_lost", "connection_lost"],
+  ] as const)("records %s realtime endpoint failures with sub_code %j without failing the meeting", async (source, subCode, expected) => {
+    const payload = {
+      event: "realtime_endpoint.failed",
+      data: {
+        data: { code: "failed", sub_code: subCode },
+        [source]: { id: "source_1", metadata: { meetingId: "meeting_1" } },
+        recording: { id: "recording_1" },
+      },
+    };
+    const response = await postRecallWebhook(payload);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ received: true, event: { subCode: expected } });
+    expect(recordVendorWebhookEvent).toHaveBeenCalledWith(expect.objectContaining({ payload }));
+    expect(markVendorWebhookEventProcessed).toHaveBeenCalledWith({
+      provider: "recall",
+      idempotencyKey: "msg_test",
+    });
+    expect(applyRecallMeetingEvent).not.toHaveBeenCalled();
+  });
+
+  it("keeps validation strict outside empty realtime endpoint subcodes", () => {
+    const payload = (event: string, code: string, sub_code: unknown) => ({
+      event, data: { bot: { id: "bot_1" }, data: { code, sub_code } },
+    });
+    expect(() => normalizeRecallWebhook(payload("bot.done", "done", ""))).toThrow();
+    expect(() => normalizeRecallWebhook(payload("realtime_endpoint.done", "", ""))).toThrow();
+    expect(() => normalizeRecallWebhook(payload("realtime_endpoint.done", "done", 1))).toThrow();
+  });
+
   it("diagnoses signed Recall schema failures without logging event values or identifiers", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     try {

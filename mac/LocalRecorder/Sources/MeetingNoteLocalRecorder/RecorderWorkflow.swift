@@ -186,6 +186,7 @@ extension RecorderAppModel {
                     guard claim.claimed, let id = claim.meetingId else {
                         recoveryState.pendingLegacyIntent = nil
                         try persistCaptureRecovery()
+                        RecorderAnalytics.track(.failed, serverURL: client.serverURL)
                         statusText = claimFailureStatus(reason: claim.reason)
                         return
                     }
@@ -231,6 +232,7 @@ extension RecorderAppModel {
                     refreshPendingUploadCount()
                     return
                 }
+                RecorderAnalytics.track(.failed, serverURL: client.serverURL)
                 let failure = RecorderStartFailure(error: error)
                 recordingStartFailure = failure
                 statusText = failure.message
@@ -395,6 +397,7 @@ extension RecorderAppModel {
             }
         } catch {
             isFinishingRecording = false
+            RecorderAnalytics.track(.failed, serverURL: client.serverURL)
             if stoppedLocally { captureNaturallyEnded = true }
             statusText = stoppedLocally ? "Capture stopped, but its upload queue could not be saved. Keep Tape open." : "Capture has not confirmed it stopped. Try Stop again."
             return
@@ -417,6 +420,7 @@ extension RecorderAppModel {
         isFinishingRecording = false
         statusText = "Capture stopped"
         if let sdkRecordingID {
+            RecorderAnalytics.track(sdkHadCapture ? .uploadStarted : .failed, serverURL: client.serverURL)
             if !sdkHadCapture {
                 if let index = recoveryState.sdkDrains.firstIndex(where: { $0.recordingID == sdkRecordingID }) {
                     recoveryState.sdkDrains[index].needsFailure = true
@@ -481,12 +485,14 @@ extension RecorderAppModel {
                             return
                         }
                         if status.state == "completed" {
+                            RecorderAnalytics.track(.uploaded, serverURL: currentClient.serverURL)
                             uploadStatusText = "Recording received. Transcript processing continues."
                             updateUploadReceipt(intentID: target.fallbackIntentId, message: "Uploaded. Open meeting for transcript.", terminal: true, client: currentClient)
                             return
                         }
                         // SDK media never lands in Tape's upload queue, so there is no
                         // saved file to point at and nothing Retry could resend.
+                        RecorderAnalytics.track(.uploadFailed, serverURL: currentClient.serverURL)
                         let message = "Upload failed. Recording has not been confirmed."
                         // Worded so the summary's generic "Saved on this Mac" upload card never matches it.
                         uploadStatusText = "The recording upload was not confirmed."

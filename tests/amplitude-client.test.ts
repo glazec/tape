@@ -169,11 +169,37 @@ describe("Amplitude browser analytics", () => {
     await Promise.resolve();
 
     expect(track).toHaveBeenCalledWith("tape_product_action", {
+      source_domain: "other",
+      environment: "nonproduction",
+      client_version: process.env.NEXT_PUBLIC_TAPE_COMMIT || "unknown",
+      platform: "web",
       action: "meeting_share_completed",
     });
     expect(setUserId).toHaveBeenCalledWith("user-id");
     expect(setGroup).toHaveBeenCalledWith("workspace_id", "workspace-id");
     expect(reset).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["tape.inevitable.tech", "production", "tape.inevitable.tech"],
+    ["tape.inevitable.tech.example.org", "nonproduction", "other"],
+  ])("only attributes the exact production host on %s", async (hostname, environment, source_domain) => {
+    await import("@/instrumentation-client");
+    const { captureAmplitudeClientEvent } = await import("@/lib/amplitude/client");
+    const location = vi.spyOn(window, "location", "get").mockReturnValue({ hostname } as Location);
+    try {
+      captureAmplitudeClientEvent("tape_page_view", { route: "/meetings/:id" });
+      await Promise.resolve();
+      expect(track).toHaveBeenCalledWith("tape_page_view", {
+        route: "/meetings/:id",
+        environment,
+        source_domain,
+        client_version: process.env.NEXT_PUBLIC_TAPE_COMMIT || "unknown",
+        platform: "web",
+      });
+    } finally {
+      location.mockRestore();
+    }
   });
 
   it("reports initialization failure once with no error details", async () => {

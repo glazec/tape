@@ -81,7 +81,10 @@ export async function POST(request: Request) {
       }
 
       processingStartedAt = recorded.processingStartedAt;
-      await applyRecallMeetingEvent(event);
+      // An endpoint failure or completion says nothing about capture status.
+      if (!event.eventType.startsWith("realtime_endpoint.")) {
+        await applyRecallMeetingEvent(event);
+      }
       await markVendorWebhookEventProcessed({
         provider: "recall",
         idempotencyKey,

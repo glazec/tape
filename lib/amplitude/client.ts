@@ -12,7 +12,15 @@ export function captureAmplitudeClientEvent(
   event: string,
   properties: Record<string, unknown>,
 ) {
-  afterAmplitudeInitialization(() => amplitude.track(event, properties));
+  // Keep raw preview hosts, URLs and query parameters out of analytics.
+  const production = window.location.hostname === "tape.inevitable.tech";
+  afterAmplitudeInitialization(() => amplitude.track(event, {
+    ...properties,
+    source_domain: production ? "tape.inevitable.tech" : "other",
+    environment: production ? "production" : "nonproduction",
+    client_version: process.env.NEXT_PUBLIC_TAPE_COMMIT || "unknown",
+    platform: "web",
+  }));
 }
 
 export function identifyAmplitudeUser(userId: string, teamId?: string) {

@@ -3,6 +3,9 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+const captureClientAction = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/telemetry/client", () => ({ captureClientAction }));
+
 const { push, refresh, replace } = vi.hoisted(() => ({
   push: vi.fn(),
   refresh: vi.fn(),
@@ -20,6 +23,7 @@ describe("mobile meeting recorder", () => {
   let trackStop: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
+    captureClientAction.mockReset();
     push.mockReset();
     refresh.mockReset();
     replace.mockReset();
@@ -84,6 +88,12 @@ describe("mobile meeting recorder", () => {
     expect(replace).toHaveBeenCalledWith("/meetings/meeting%201");
     expect(refresh).toHaveBeenCalled();
     expect(trackStop).toHaveBeenCalled();
+    expect(captureClientAction.mock.calls).toEqual([
+      ["mobile_recording_permission_granted"],
+      ["mobile_recording_started"],
+      ["mobile_recording_upload_started"],
+      ["mobile_recording_uploaded"],
+    ]);
   });
 
   it("handles empty recordings and failed uploads", async () => {

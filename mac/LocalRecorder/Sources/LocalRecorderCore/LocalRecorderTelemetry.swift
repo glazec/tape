@@ -45,7 +45,8 @@ public enum LocalRecorderTelemetry {
             options.environment = environment
             options.releaseName = release
             options.sendDefaultPii = false
-            options.enableAutoSessionTracking = false
+            options.enableCrashHandler = true
+            options.enableAutoSessionTracking = true
             options.enableAutoBreadcrumbTracking = false
             options.enableNetworkTracking = false
             options.enableCaptureFailedRequests = false

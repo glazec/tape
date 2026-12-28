@@ -1,7 +1,12 @@
 import type { NextConfig } from "next";
 import { withSentryConfig } from "@sentry/nextjs";
 
+const commit = process.env.RAILWAY_GIT_COMMIT_SHA ?? process.env.GITHUB_SHA ?? "";
+
 const nextConfig: NextConfig = {
+  env: {
+    NEXT_PUBLIC_TAPE_COMMIT: /^[a-f0-9]{40}$/i.test(commit) ? commit.slice(0, 12) : "unknown",
+  },
   allowedDevOrigins: ["127.0.0.1"],
   images: {
     remotePatterns: [

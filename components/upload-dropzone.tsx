@@ -4,6 +4,7 @@ import { DragEvent, FormEvent, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CircleAlert as AlertCircle, CircleCheck as CheckCircle2, CloudUpload as UploadCloud } from "kubai-icons-react/line";
 
+import { captureClientAction } from "@/lib/telemetry/client";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { RecordingFilePicker } from "@/components/recording-file-picker";
 import { Button } from "@/components/ui/button";
@@ -164,6 +165,7 @@ export function UploadDropzone({ teamId }: { teamId?: string }) {
       return;
     }
 
+    captureClientAction("recording_upload_started");
     try {
       if (selectedFiles.length > 1) {
         const durations = await Promise.all(
@@ -185,6 +187,7 @@ export function UploadDropzone({ teamId }: { teamId?: string }) {
           startedAt: startedAt ?? new Date().toISOString(),
         });
 
+        captureClientAction("recording_upload_completed");
         setState("complete");
         setMessage(
           `${selectedFiles.length} recordings uploaded. Transcription started`,
@@ -212,6 +215,7 @@ export function UploadDropzone({ teamId }: { teamId?: string }) {
 
         if (signResponse.status === 401) {
           setState("error");
+          captureClientAction("recording_upload_failed");
           setMessage("Sign in to upload recordings");
           setSignInRequired(true);
           return;
@@ -282,11 +286,13 @@ export function UploadDropzone({ teamId }: { teamId?: string }) {
         queuedResult = await readUploadQueuedResponse(completeResponse);
       }
 
+      captureClientAction("recording_upload_completed");
       setState("complete");
       setMessage("Upload complete. Transcription started");
       router.replace(getPostUploadPath(queuedResult));
       router.refresh();
     } catch (error) {
+      captureClientAction("recording_upload_failed");
       setState("error");
       if (error instanceof AudioBatchSignInRequiredError) {
         setMessage("Sign in to upload recordings");

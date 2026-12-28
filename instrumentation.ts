@@ -18,6 +18,12 @@ export async function register() {
       defaultServiceName: "tape-web",
       tracingOwner: Sentry.isEnabled() ? "sentry" : "standalone",
     });
+    if (process.env.RAILWAY_SERVICE_NAME === "tape-web" &&
+        process.env.RAILWAY_ENVIRONMENT_NAME === "production" &&
+        process.env.NEXT_PHASE !== "phase-production-build") {
+      const { startQueueMonitor } = await import("@/lib/telemetry/queue-depth");
+      startQueueMonitor();
+    }
   }
 
   if (process.env.NEXT_RUNTIME === "edge") {

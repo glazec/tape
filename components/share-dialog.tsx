@@ -208,6 +208,7 @@ export function ShareDialog({
     const audience = getSelectedAudience(submittedRecipient, customAudience);
 
     if (audience) {
+      captureClientAction("meeting_share_requested");
       await requestAudience(audience);
       return;
     }
@@ -217,6 +218,7 @@ export function ShareDialog({
       setMessage("Enter a valid email address or choose a colleague or group from the list.");
       return;
     }
+    captureClientAction("meeting_share_requested");
     await requestShare(scope === "related", submittedRecipient);
   }
 

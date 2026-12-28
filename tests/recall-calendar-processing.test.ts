@@ -209,6 +209,81 @@ describe("processRecallCalendarWebhook", () => {
     });
   });
 
+  const webhook = {
+    eventType: "calendar.sync_events" as const,
+    calendarId: "calendar",
+    lastUpdatedTs: "2026-06-30T11:00:00.000Z",
+  };
+
+  function mockBatch(hours: number[]) {
+    select.mockReturnValue({
+      from: () => ({ innerJoin: () => ({ where: () => ({
+        limit: async () => [{ id: "connection", userEmail: "test@example.com", autoJoinEnabled: true }],
+      }) }) }),
+    });
+    update.mockReturnValue({ set: () => ({ where: async () => undefined }) });
+    const events = hours.map((hour, index) => ({
+      id: String(index),
+      start_time: new Date(Date.UTC(2099, 0, 1, hour)).toISOString(),
+    }));
+    listRecallCalendarEvents.mockResolvedValue(events);
+    databaseSql.mockResolvedValue(events.map(event => ({
+      external_event_id: event.id, starts_at: event.start_time,
+    })));
+    return events;
+  }
+
+  it("limits independent changes to three while preserving occurrence and reschedule order", async () => {
+    const events = mockBatch([1, 2, 3, 4, 4, 5, 6, 7, 8, 9]);
+    events[6].start_time = events[8].start_time;
+    Object.assign(events[8], { is_deleted: true });
+    const batches: string[][] = [];
+    let pending = 0;
+    autoJoinCalendarEvent.mockImplementation(async ({ event }) => {
+      if (!pending++) batches.push([]);
+      batches.at(-1)!.push(event.externalEventId);
+      await Promise.resolve();
+      pending--;
+    });
+    const { processRecallCalendarWebhook } = await import("@/lib/recall-calendar");
+    await expect(processRecallCalendarWebhook(webhook)).resolves.toEqual({ action: "synced", count: 10 });
+    expect(batches).toEqual([["0", "1", "2"], ["3"], ["4", "5"], ["6"], ["7"], ["8"], ["9"]]);
+    expect(update).toHaveBeenCalledOnce();
+  });
+
+  it("serializes live, new and repeated events and conflicting bot or occurrence identities", async () => {
+    const events = mockBatch([1, 2, 3, 4, 5, 6, 7, 8]);
+    for (const event of events.slice(0, 2)) Object.assign(event, { ical_uid: "shared" });
+    for (const event of events.slice(1, 3)) Object.assign(event, { bots: [{ bot_id: "shared" }] });
+    events[3].start_time = new Date(Date.now() - 60_000).toISOString();
+    events[4].id = "new";
+    events[6].id = events[5].id;
+    databaseSql.mockResolvedValue(events.filter((_, index) => index !== 4 && index !== 6)
+      .map(event => ({ external_event_id: event.id, starts_at: event.start_time })));
+    let pending = false;
+    autoJoinCalendarEvent.mockImplementation(async () => {
+      expect(pending).toBe(false);
+      pending = true;
+      await Promise.resolve();
+      pending = false;
+    });
+    const { processRecallCalendarWebhook } = await import("@/lib/recall-calendar");
+    await expect(processRecallCalendarWebhook(webhook)).resolves.toEqual({ action: "synced", count: 8 });
+  });
+
+  it("drains concurrent changes before failing without starting another batch or moving the cursor", async () => {
+    mockBatch([1, 2, 3, 4]);
+    let drained = false;
+    autoJoinCalendarEvent.mockRejectedValueOnce(new Error("sync failed")).mockImplementationOnce(
+      () => new Promise<void>(resolve => setTimeout(() => { drained = true; resolve(); }, 5)),
+    );
+    const { processRecallCalendarWebhook } = await import("@/lib/recall-calendar");
+    await expect(processRecallCalendarWebhook(webhook)).rejects.toThrow("sync failed");
+    expect(drained).toBe(true);
+    expect(autoJoinCalendarEvent).toHaveBeenCalledTimes(3);
+    expect(update).not.toHaveBeenCalled();
+  });
+
   it("does not move the sync cursor backward for an out-of-order webhook", async () => {
     select.mockReturnValue({
       from: () => ({

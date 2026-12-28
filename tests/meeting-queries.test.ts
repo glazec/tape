@@ -1109,7 +1109,7 @@ describe("listMeetingsForWorkspace", () => {
         userId: "user_123",
         domain: "iosg.vc",
         canCreateMeetings: true,
-      }),
+      }, undefined, { now: new Date("2026-06-28T12:00:00.000Z") }),
     ).resolves.toEqual([
       {
         id: "33333333-3333-4333-8333-333333333333",
@@ -1179,7 +1179,7 @@ describe("listMeetingsForWorkspace", () => {
         userId: "user_123",
         domain: "iosg.vc",
         canCreateMeetings: true,
-      }),
+      }, undefined, { now: new Date("2026-06-28T12:00:00.000Z") }),
     ).resolves.toMatchObject([
       {
         id: "44444444-4444-4444-8444-444444444444",
@@ -1418,7 +1418,7 @@ describe("listMeetingsForWorkspace", () => {
         userId: "user_123",
         domain: "iosg.vc",
         canCreateMeetings: true,
-      }),
+      }, undefined, { now: new Date("2026-06-28T12:00:00.000Z") }),
     ).resolves.toMatchObject([
       {
         id: "66666666-6666-4666-8666-666666666666",
@@ -1821,7 +1821,7 @@ describe("listMeetingsForWorkspace", () => {
         userId: "user_123",
         domain: "iosg.vc",
         canCreateMeetings: true,
-      }),
+      }, undefined, { now: new Date("2026-06-28T12:00:00.000Z") }),
     ).resolves.toMatchObject([
       expect.objectContaining({
         id: "11111111-1111-4111-8111-111111111111",
