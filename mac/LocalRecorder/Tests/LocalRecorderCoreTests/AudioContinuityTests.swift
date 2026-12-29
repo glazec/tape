@@ -35,3 +35,30 @@ import LocalRecorderCore
     #expect(mic.unfinishedGap(at: 4) == nil)
     #expect(mac.check(now: 5, lastWrite: 5).isEmpty)
 }
+
+@Test func staleWriteKeepsTheGapWithoutReportingRecovery() {
+    var track = AudioContinuity(.microphone)
+    #expect(track.check(now: 3, lastWrite: nil) == [.reconnect])
+    let gap = track.unfinishedGap(at: 3.5)!
+    #expect(track.check(now: 6.5, lastWrite: 3.5) == [.restored(gap), .reconnect])
+    #expect(track.interrupted)
+    #expect(track.unfinishedGap(at: 6.5)?.start == 3.5)
+    #expect(track.check(now: 7, lastWrite: 3.5).isEmpty)
+    let secondGap = track.unfinishedGap(at: 7.5)!
+    #expect(track.check(now: 7.5, lastWrite: 7.5) == [.restored(secondGap)])
+    #expect(!track.interrupted)
+}
+
+@Test func recoveryAlwaysMatchesTheAgeOfTheLatestWrite() {
+    for checkedAt in stride(from: 3.5, through: 24, by: 0.5) {
+        for writtenAt in stride(from: 3, through: checkedAt, by: 0.5) {
+            var track = AudioContinuity(.computer)
+            _ = track.check(now: 3, lastWrite: nil)
+            let gap = track.unfinishedGap(at: writtenAt)!
+            let actions = track.check(now: checkedAt, lastWrite: writtenAt)
+            #expect(actions.first == .restored(gap))
+            #expect(track.interrupted == (checkedAt - writtenAt >= 3))
+            #expect(track.interrupted == (track.unfinishedGap(at: checkedAt) != nil))
+        }
+    }
+}

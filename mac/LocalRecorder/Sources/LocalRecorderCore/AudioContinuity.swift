@@ -37,6 +37,7 @@ public struct AudioContinuity {
     public init(_ track: AudioGap.Track) { self.track = track }
 
     public mutating func check(now: TimeInterval, lastWrite: TimeInterval?) -> [Action] {
+        var actions: [Action] = []
         if let lastWrite, lastWrite > lastGood {
             let previouslyInterrupted = interrupted
             let previous = lastGood
@@ -44,12 +45,12 @@ public struct AudioContinuity {
             retryAt = nil
             warned = false
             if previouslyInterrupted {
-                return [.restored(AudioGap(track: track, start: previous, end: lastGood))]
+                actions.append(.restored(AudioGap(track: track, start: previous, end: lastGood)))
             }
         }
+        // A delayed poll can see a write that is already stale, so its age still decides the current state.
         let elapsed = now - lastGood
-        guard elapsed >= 3 else { return [] }
-        var actions: [Action] = []
+        guard elapsed >= 3 else { return actions }
         if now >= (retryAt ?? 0) {
             retryAt = now + (elapsed < 10 ? 4 : 15)
             actions.append(.reconnect)
