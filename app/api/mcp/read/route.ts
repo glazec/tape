@@ -18,6 +18,7 @@ export const runtime = "nodejs";
 const readSchema = z.discriminatedUnion("operation", [
   z.strictObject({
     operation: z.literal("transcript"),
+    segmentIds: z.array(z.uuid()).min(1).max(4).optional(),
     meetingId: z.uuid(),
     limit: z.number().int().min(1).max(100),
     offset: z.number().int().min(0).max(1_000_000),
@@ -107,9 +108,19 @@ export async function POST(request: Request) {
         if (!result) return { followup: null };
         const saved = storedFollowupSchema.parse(composed.aiFollowup);
         const controls = await getMeetingTodoControls(meeting.id, saved.result.todos);
-        return { followup: { ...result, todos: result.todos.map((item, index) => ({
-          ...item, ...(controls[index] && { status: controls[index].status }),
-        })) } };
+        // Expose locations only for cited excerpts from this reader’s meeting.
+        const locations = read.operation === "followup"
+          ? new Map(composed.segments.map(({ id, startMs, speaker }) => [id, { startMs, speaker }]))
+          : null;
+        const locate = <T extends { evidence: { segmentId: string }[] }>(item: T) =>
+          locations ? { ...item, evidence: item.evidence.map(e => ({ ...e, ...locations.get(e.segmentId) })) } : item;
+        return { followup: {
+          ...result,
+          research: result.research?.map(locate),
+          todos: result.todos.map((item, index) => ({
+            ...locate(item), ...(controls[index] && { status: controls[index].status }),
+          })),
+        } };
       });
     };
 
@@ -159,11 +170,12 @@ export async function POST(request: Request) {
       id: meetings.id,
       teamId: meetings.teamId,
       title: meetings.title,
+      started_at: meetings.startedAt,
       bot_id: meetings.recallBotId,
       status: meetings.status,
     }).from(meetings).where(meetingCondition).limit(1);
     if (!meeting) return Response.json({ error: "Meeting not found" }, { status: 404 });
-    const summary = { id: meeting.id, title: meeting.title, status: meeting.status };
+    const summary = { id: meeting.id, title: meeting.title, status: meeting.status, started_at: meeting.started_at };
 
     if (read.operation === "ongoing_transcript") {
       if (meeting.status !== "recording") {
@@ -203,7 +215,11 @@ export async function POST(request: Request) {
         eq(meetingSpeakers.meetingId, transcriptSegments.meetingId),
         eq(meetingSpeakers.jobId, transcriptSegments.jobId),
       ))
-      .where(and(meetingCondition, inArray(transcriptSegments.jobId, completedCurrentGenerationJobIdsSubquery(meeting.id))))
+      .where(and(
+        meetingCondition,
+        read.segmentIds && inArray(transcriptSegments.id, read.segmentIds),
+        inArray(transcriptSegments.jobId, completedCurrentGenerationJobIdsSubquery(meeting.id)),
+      ))
       .orderBy(asc(transcriptSegments.startMs), asc(transcriptSegments.endMs), asc(transcriptSegments.id))
       .limit(read.limit + 1).offset(read.offset);
     return Response.json({

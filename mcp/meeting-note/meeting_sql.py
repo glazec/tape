@@ -8,7 +8,8 @@ from typing import Any
 
 import sqlglot
 from sqlglot import exp
-from sqlglot.errors import ParseError
+from sqlglot.errors import OptimizeError, ParseError
+from sqlglot.optimizer.qualify import qualify
 
 SAFE_SQL_CTES = {
     "readable_meetings",
@@ -79,6 +80,11 @@ SQL_SCHEMA = {
         ],
     },
 }
+_COLUMN_SCHEMA = {
+    table: {column["name"]: column["type"] for column in definition["columns"]}
+    for table, definition in SQL_SCHEMA.items()
+}
+_NAMED_PARAM = re.compile(r"%\(([A-Za-z_][A-Za-z0-9_]*)\)s")
 COMMON_SQL_QUERIES = [
     {
         "id": "meeting_inventory",
@@ -431,10 +437,9 @@ def _strip_sql_literals_and_comments(sql: str) -> str:
 def _escape_psycopg_literal_percents(query: str) -> str:
     escaped: list[str] = []
     index = 0
-    named_param = re.compile(r"%\([A-Za-z_][A-Za-z0-9_]*\)s")
 
     while index < len(query):
-        match = named_param.match(query, index)
+        match = _NAMED_PARAM.match(query, index)
         if match:
             escaped.append(match.group(0))
             index = match.end()
@@ -470,7 +475,7 @@ def _validate_sql_functions(comparable: str) -> None:
 
 
 def _sql_for_parse(sql: str) -> str:
-    return re.sub(r"%\([A-Za-z_][A-Za-z0-9_]*\)s", "NULL", sql)
+    return _NAMED_PARAM.sub("NULL", sql)
 
 
 def _validate_cte_name(name: str, seen: set[str]) -> str:
@@ -531,6 +536,20 @@ def _validate_sql_relations(sql: str) -> None:
                 raise ValueError(f"CTE cannot reference itself: {cte_name}")
         visible_ctes.add(cte_name)
 
+    for join in expression.find_all(exp.Join):
+        condition = join.args.get("on")
+        if not join.args.get("using") and (
+            condition is None or condition.find(exp.Column) is None
+        ):
+            raise ValueError("Use JOIN with a column condition (ON or USING), or use EXISTS")
+
+    # Resolve aliases and correlated subqueries on the parsed tree only.
+    # Execute the original parameterized SQL, never the optimizer's output.
+    try:
+        qualify(expression, dialect="postgres", schema=_COLUMN_SCHEMA, infer_schema=False)
+    except OptimizeError as exc:
+        raise ValueError(f"{exc}. Check column names with describe_meeting_sql_table and qualify ambiguous columns.") from exc
+
 
 def _validate_agent_sql(sql: str) -> str:
     cleaned = _clean(sql)
@@ -567,9 +586,9 @@ def _validate_agent_sql(sql: str) -> str:
     return cleaned
 
 
-def _normalize_sql_params(params: dict[str, Any] | None) -> dict[str, Any]:
+def _normalize_sql_params(params: dict[str, Any] | None, sql: str = "") -> dict[str, Any]:
     if params is None:
-        return {}
+        params = {}
     if not isinstance(params, dict):
         raise ValueError("params must be an object")
 
@@ -580,6 +599,11 @@ def _normalize_sql_params(params: dict[str, Any] | None) -> dict[str, Any]:
         if str(key).startswith("sql_"):
             raise ValueError(f"SQL param name is reserved: {key}")
         normalized[str(key)] = value
+    for name in _NAMED_PARAM.findall(sql):
+        if name.startswith("sql_"):
+            raise ValueError(f"SQL param name is reserved: {name}")
+        if name not in normalized:
+            raise ValueError(f"Missing SQL parameter: {name}. Supply it in params.")
     return normalized
 
 

@@ -38,6 +38,7 @@ Visible tools:
 14. `search_people`
 15. `get_person_profile`
 16. `list_meeting_todos`
+17. `present_meeting_answer`
 
 ## Access Model
 
@@ -154,9 +155,19 @@ Returns the inventory page, total matching count, pagination state, meeting meta
 
 Provide `meeting_id` as a UUID or Tape meeting URL. Optional `limit` defaults to 50 and is capped at 100. Optional `offset` defaults to 0. Each segment includes its ID, speaker display label, timestamps in milliseconds, and original, polished, and translated text when available. Continue at `next_offset` until it is null. An empty page includes the meeting status.
 
+### present_meeting_answer
+
+After finding relevant transcript segments, provide a plain text `answer` of up to 4,000 characters with numbered references such as `[1]` and `[2]`. Each number indexes the ordered `citations` array, with one entry per meeting. Each entry contains a `meeting_id` and one to four `segment_ids` from that meeting. Include up to eight distinct meetings. Use `execute_meeting_sql` or `get_meeting_transcript` to find IDs first.
+
+Tape checks each meeting through the signed transcript endpoint, restricts reads to requested segments in the current generation, and rejects missing evidence. The assistant writes the conclusion. Tape retrieves the actual words, speaker, time and web link. A matching ID does not verify the assistant's interpretation.
+
+Supporting MCP Apps hosts render `ui://tape/meetings.html`. Expand a reference to inspect the quote or open the meeting. Hosts with server tool access can load single meeting followup in place. Other clients receive the same text and structured data without an iframe.
+
 ### get_meeting_followup
 
-Provide `meeting_id` as a UUID or Tape meeting URL. Returns the current saved AI followup with transcript evidence when available. `followup` is null when the meeting has no current saved result. Use the transcript segment IDs to verify evidence.
+Provide `meeting_id` as a UUID or Tape meeting URL. Returns the current saved AI followup with transcript evidence when available. `followup` is null when the meeting has no current saved result. Use the transcript segment IDs to verify evidence. The result includes `web_url`. Action and research citations include speaker and start time when available.
+
+Checkboxes select material locally and do not update task status. The research button asks the host via `ui/message` to start one new conversation with the selected questions, context, evidence to collect and quotes. Creating a thread depends on the host. The email button requests a draft only. If messaging is unavailable, the app offers the prompt for copying. The app never sends email or loads My notes.
 
 ### search_people
 
@@ -175,6 +186,8 @@ Arguments:
 1. `sql`: `select` or `with` query that references at least one safe table
 2. `params`: optional named parameters for psycopg placeholders such as `%(keyword)s`
 3. `limit`: default 100, max 500
+
+Before looking up the caller's workspace, the server checks column references against the published schema and requires a value for each `%(name)s` placeholder. Names starting with `sql_` are reserved. Use explicit joins with `USING` or an `ON` condition referencing a column. Comma joins, cross joins and constant conditions such as `ON true` are rejected. These checks do not estimate query cost.
 
 `row_count` describes only the rows matched by the supplied SQL. It is not the caller's total readable meeting count. Use `list_accessible_meetings` first whenever the user asks what meetings are available.
 

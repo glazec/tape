@@ -29,6 +29,8 @@ import ongoing_audio
 import psycopg
 from psycopg.rows import dict_row
 from fastmcp import FastMCP
+from fastmcp.apps import AppConfig
+from pydantic import BaseModel, Field
 from fastmcp.server.auth import AuthProvider, MultiAuth
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from key_value.aio.stores.filetree import (
@@ -1073,13 +1075,64 @@ async def get_ongoing_meeting_transcript(meeting_id: str) -> dict[str, Any]:
             "status": "available" if segments else "no_buffered_audio"}
 
 
-@mcp.tool(annotations={"readOnlyHint": True})
+MEETING_APP = "ui://tape/meetings.html"
+
+
+@mcp.resource(MEETING_APP, app=AppConfig(prefers_border=True))
+def meeting_app() -> str:
+    return Path(__file__).with_name("meetings.html").read_text(encoding="utf-8")
+
+
+@mcp.tool(app=AppConfig(resource_uri=MEETING_APP), annotations={"readOnlyHint": True})
 async def get_meeting_followup(meeting_id: str) -> dict[str, Any]:
-    """Read the saved AI followup for an accessible Tape meeting UUID or link, including its evidence. Returns null if there is no current saved followup."""
-    return await _post_tape_backend(
+    """Review saved actions, research questions and transcript citations for one accessible Tape meeting UUID or link. Returns null followup when unavailable."""
+    reference = _meeting_reference(meeting_id)
+    result = await _post_tape_backend(
         "api/mcp/read",
-        {"operation": "followup", "meetingId": _meeting_reference(meeting_id)},
+        {"operation": "followup", "meetingId": reference},
     )
+    return {**result, "web_url": _backend_endpoint(f"meetings/{reference}")}
+
+
+class MeetingCitation(BaseModel):
+    meeting_id: UUID
+    segment_ids: list[UUID] = Field(min_length=1, max_length=4)
+
+
+@mcp.tool(app=AppConfig(resource_uri=MEETING_APP), annotations={"readOnlyHint": True})
+async def present_meeting_answer(
+    answer: str,
+    citations: list[MeetingCitation],
+) -> dict[str, Any]:
+    """Present a cross-meeting conclusion after searching Tape with execute_meeting_sql or get_meeting_transcript. Cite each meeting once in order as [1], [2], etc. Supply 1 to 8 meetings with real segment IDs. Never include private notes. Tape reloads the original quotes."""
+    if not 1 <= len(citations) <= 8 or len({c.meeting_id for c in citations}) != len(citations):
+        raise ValueError("Cite 1 to 8 distinct meetings")
+    if not answer.strip() or len(answer) > 4000 or set(re.findall(r"\[(\d+)\]", answer)) != {
+        str(i) for i in range(1, len(citations) + 1)
+    }:
+        raise ValueError("Use up to 4000 characters and reference every meeting as [1], [2], etc.")
+
+    user = await _tape_user_for_current_user()
+
+    async def load(citation: MeetingCitation) -> dict[str, Any]:
+        reference = str(citation.meeting_id)
+        ids = [str(segment) for segment in citation.segment_ids]
+        result = await asyncio.to_thread(_post_tape_backend_sync, "api/mcp/read", user, {
+            "operation": "transcript", "meetingId": reference, "segmentIds": ids,
+            "limit": len(ids), "offset": 0,
+        })
+        if {s["id"] for s in result["segments"]} != set(ids):
+            raise ValueError("Citation unavailable. Search again for current transcript segments.")
+        return {
+            "meeting": result["meeting"],
+            "web_url": _backend_endpoint(f"meetings/{reference}"),
+            "evidence": [
+                {"segmentId": s["id"], "quote": s["text"], "speaker": s["speaker"], "startMs": s["start_ms"]}
+                for s in result["segments"]
+            ],
+        }
+
+    return {"answer": answer, "citations": await asyncio.gather(*(load(c) for c in citations))}
 
 
 @mcp.tool(annotations={"readOnlyHint": True})
@@ -1208,10 +1261,10 @@ async def execute_meeting_sql(
     params: dict[str, Any] | None = None,
     limit: int = 100,
 ) -> dict[str, Any]:
-    """Execute read only SQL over caller scoped CTEs: readable_meetings, readable_transcript_segments, readable_meeting_entities, readable_meeting_participants. Filter by meeting_id or meeting_started_at on large transcript scans, and prefer list_accessible_meetings or get_meeting_transcript for single-meeting reads."""
+    """Execute read only SQL over caller scoped CTEs: readable_meetings, readable_transcript_segments, readable_meeting_entities, readable_meeting_participants. Filter by meeting_id or meeting_started_at on large transcript scans, and prefer list_accessible_meetings or get_meeting_transcript for single-meeting reads. For cross-meeting answers select meeting_id and segment_id from readable_transcript_segments, then use present_meeting_answer."""
     user_sql = _validate_agent_sql(sql)
+    query_params = _normalize_sql_params(params, user_sql)
     workspace = await _workspace_for_current_user()
-    query_params = _normalize_sql_params(params)
     query_params["sql_outer_limit"] = _limit(limit, 100, 500)
     access_sql = _access_condition(
         workspace,

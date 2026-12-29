@@ -216,6 +216,22 @@ where started_at >= now()
 
         self.assertEqual(main._validate_agent_sql(sql), sql)
 
+    def test_all_search_templates_pass_preflight(self):
+        for template in main.COMMON_SQL_QUERIES:
+            with self.subTest(template=template["id"]):
+                main._validate_agent_sql(template["sql"])
+
+    def test_cross_meeting_query_preserves_sql(self):
+        sql = """
+with hits as (
+  select meeting_id, count(*) as matches from readable_transcript_segments
+  where text ilike %(topic)s group by meeting_id
+)
+select m.title, h.matches from readable_meetings m
+join hits h on h.meeting_id = m.id order by h.matches desc
+""".strip()
+        self.assertEqual(main._validate_agent_sql(sql), sql)
+
     def test_meeting_search_template_avoids_cartesian_left_joins(self):
         template = next(q for q in main.COMMON_SQL_QUERIES if q["id"] == "meeting_search")
         self.assertEqual(main._validate_agent_sql(template["sql"]), template["sql"])
@@ -790,6 +806,27 @@ class McpOnboardingUsageMiddlewareTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ExecuteMeetingSqlTimeoutTests(unittest.IsolatedAsyncioTestCase):
+    async def test_invalid_sql_fails_before_workspace_or_database_access(self):
+        cases = [
+            ("select bogus from readable_meetings", "bogus"),
+            ("select s.title from readable_transcript_segments s", "title"),
+            ("select meeting_id from readable_transcript_segments s join readable_meeting_entities e on e.meeting_id = s.meeting_id", "meeting_id"),
+            ("select * from readable_meetings where title = %(topic)s", "topic"),
+            ("select * from readable_meetings where title = %(sql_outer_limit)s", "reserved"),
+            ("select * from readable_meetings m cross join readable_transcript_segments s", "JOIN"),
+            ("select * from readable_meetings m, readable_transcript_segments s", "JOIN"),
+            ("select * from readable_meetings m join readable_transcript_segments s on true", "JOIN"),
+        ]
+        with (
+            patch.object(main, "_workspace_for_current_user", AsyncMock()) as workspace,
+            patch.object(main, "_fetch_all", AsyncMock()) as fetch,
+        ):
+            for sql, message in cases:
+                with self.subTest(sql=sql), self.assertRaisesRegex(ValueError, message):
+                    await main.execute_meeting_sql(sql)
+            workspace.assert_not_awaited()
+            fetch.assert_not_awaited()
+
     async def test_returns_actionable_guidance_on_statement_timeout(self):
         workspace = main.Workspace(
             email="member@example.com",

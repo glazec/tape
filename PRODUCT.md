@@ -35,7 +35,7 @@ Calendar resync keeps recent event capture in the foreground and checks Google C
 3. Upload audio or video by choosing files or dragging them into the recording upload area, paste a transcript, or record on a phone. Multiple audio files keep their selection order.
 4. Use the macOS recorder for in-person meetings, ad hoc calls, and any meeting cloud capture misses.
 5. Search the meeting library by title, participant, entity, or transcript text.
-6. Query the archive or upload a local audio meeting at a chosen time from an outside assistant over the MCP server, scoped to the caller's access and meeting creation rights.
+6. Query the archive or upload a local audio meeting at a chosen time from an outside assistant over the MCP server, scoped to the caller's access and meeting creation rights. MCP Apps can show a conclusion with expandable meeting citations. Inside a meeting, select actions for an email draft or questions for one new research conversation. The host handles conversation creation. Selection never changes shared task status.
 7. Review synchronized audio, transcript, speakers, translation, and captured screen share images.
 8. Export transcript text, audio, and meeting images.
 9. Share a transcript with workspace members or named external colleagues, optionally including past and future meetings in the same related series. When a transcript finishes, the meeting is also shared automatically with the workspace members the bot heard speak, recognized by the email the meeting platform reports or by a name that matches exactly one member or remembered speaker. This covers instant meetings that have no calendar invitees; external participants are never shared automatically.

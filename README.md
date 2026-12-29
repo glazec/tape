@@ -25,7 +25,7 @@ Any language in, follow-ups out, and your whole meeting archive readable by Clau
 - **Three ways in, one archive.** A calendar bot for Zoom and Google Meet, a bot-free macOS recorder for calls and in-person rooms, and uploads from any voice recorder.
 - **Language is detected, not picked.** A sentence that starts in English and ends in Mandarin comes back as one clean line, with the translation beside it.
 - **Follow-ups with receipts.** To-dos with a name on each, who offered or needs what, who knows whom, and open research questions, each linked to the second it was said.
-- **Your AI can read Tape.** The MCP server lets assistants find meetings by title and date, read transcripts and saved AI followups, and look up workspace people. Read-only SQL remains available for analysis across meetings. Tape enforces the caller's permissions.
+- **Your AI can read Tape.** The MCP server lets assistants find meetings by title and date, read transcripts and saved AI followups, and look up workspace people. MCP Apps clients can show cross meeting answers with citations and select followup actions or research questions. Read-only SQL remains available for analysis across meetings. Tape enforces the caller's permissions.
 - **Make it yours.** The prompts behind every follow-up live in `lib/`, summaries run through OpenRouter so the model is one setting, and recordings land in your own database and bucket.
 - **Pay for compute, not seats.** No licence fee. You pay the providers per recorded hour, so a meeting three teammates share is billed once. See [What it costs](#what-it-costs) for the full breakdown.
 

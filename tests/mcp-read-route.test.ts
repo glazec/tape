@@ -158,6 +158,40 @@ describe("signed MCP reads", () => {
     expect(transcript.offset).toHaveBeenCalledWith(5);
   });
 
+  it("limits citations to requested IDs within the authorized current transcript", async () => {
+    readRows([{ id: userId }]);
+    readRows([{ id: meetingId, teamId, status: "ready" }]);
+    const transcript = readRows([]);
+    const input = { operation: "transcript", meetingId, segmentIds: [personId], limit: 1, offset: 0 };
+    expect((await POST(request(input))).status).toBe(200);
+    const condition = dialect.sqlToQuery(transcript.where.mock.calls[0][0]);
+    expect(condition.sql).toContain('"transcript_segments"."id" in');
+    expect(condition.sql).toContain("latest_replace");
+    expect(condition.sql).toContain("revoked_at");
+    expect(condition.params).toContain(personId);
+    expect((await POST(request({ ...input, segmentIds: Array(5).fill(personId) }))).status).toBe(400);
+  });
+
+  it("adds only speaker and time to saved citations", async () => {
+    readRows([{ id: userId }]);
+    readRows([{ id: meetingId, teamId, status: "ready" }]);
+    const evidence = [{ segmentId: "s1", quote: "Send figures" }];
+    const todos = [{ text: "Send figures", person: "Alex", evidence }];
+    mocks.getComposedMeetingForFollowup.mockResolvedValue({
+      status: "ready", aiFollowup: { result: { todos } },
+      segments: [{ id: "s1", speaker: "Alex", startMs: 123, text: "longer transcript", personId },
+        { id: "s2", text: "unrelated" }],
+    });
+    mocks.getCurrentMeetingFollowup.mockReturnValue({ todos, research: [{ question: "Price?", evidence }] });
+    mocks.getMeetingTodoControls.mockResolvedValue([{ status: "todo" }]);
+    const response = await POST(request({ operation: "followup", meetingId }));
+    const located = [{ ...evidence[0], startMs: 123, speaker: "Alex" }];
+    expect((await response.json()).followup).toEqual({
+      todos: [{ ...todos[0], status: "todo", evidence: located }],
+      research: [{ question: "Price?", evidence: located }],
+    });
+  });
+
   it("returns only the validated saved AI followup", async () => {
     readRows([{ id: userId }]);
     readRows([{ id: meetingId, teamId, title: "Friday IC", status: "ready" }]);

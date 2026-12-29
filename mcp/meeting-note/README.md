@@ -4,6 +4,8 @@
 
 # Tape MCP
 
+MCP Apps clients can display cited answers with `present_meeting_answer` and review a single meeting with `get_meeting_followup`. The self contained `meetings.html` resource ships with the Python service. Deploy the matching web read route first for citation filtering. No separate UI build is required.
+
 Use `list_meeting_todos` for team followups by meeting date, assignee and shared status.
 
 FastMCP server for authenticated Tape access. Python 3.13 or newer is required.
@@ -47,6 +49,8 @@ npm run test:mcp
 Deploy the MCP and image worker as separate services in one Railway project named `tape`. This keeps the MCP OAuth volume attached to the MCP service while the stateless image worker can sleep and scale independently.
 
 Keep `DISABLE_AUTH=false`. Configure `MCP_BASE_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `FASTMCP_JWT_SIGNING_KEY`, `OAUTH_STORAGE_PATH`, `NEON_AUTH_JWKS_URL`, `NEON_AUTH_ISSUER`, `DATABASE_URL`, `APP_BASE_URL`, and `MCP_BACKEND_SHARED_SECRET`. Set the same generated `MCP_BACKEND_SHARED_SECRET` on the `tape-web` service. Set `APIKEY_DATABASE_URL` to the shared Neon database containing the `api_keys` table. `DATABASE_URL` must use a login role granted `tape_mcp`, never the Neon owner role. The MCP transaction injects the verified caller claims before every read so PostgreSQL RLS independently enforces the caller boundary. Upload mutations use only the signed Tape web endpoints; the MCP database role remains read only.
+
+Before database access, `execute_meeting_sql` checks column references, named parameters and explicit join conditions. See the [SQL tool contract](../../docs/meeting-note-mcp-api.md#execute_meeting_sql).
 
 The database statement timeout defaults to 60 seconds (`SQL_TOOL_STATEMENT_TIMEOUT_MS=60000`). Requests to the Tape backend also default to 60 seconds (`MCP_BACKEND_TIMEOUT_SECONDS=60`).
 
