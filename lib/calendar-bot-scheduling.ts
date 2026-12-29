@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull, not, sql } from "drizzle-orm";
 import { db } from "@/db/client";
 import { meetings } from "@/db/schema";
 import { buildAppUrl } from "@/lib/meeting-links";
@@ -58,13 +58,32 @@ type CalendarBotRemoval = {
   calendarEventDeleted?: boolean;
 };
 
-// A terminal status from the displaced bot may arrive during the vendor call.
-// A new bot or a recording that won the race must retain its callback identity.
-export function unrecordedCalendarBot(botId: string) {
+// Selecting a meeting on the recorder does not change its scheduled status.
+// A failed transcription can also have recoverable media without a Recall ID.
+export const calendarRecordingWork = sql<boolean>`(
+  exists (select 1 from local_recording_attempts a where a.meeting_id = meetings.id
+    and (a.attempt_state in ('sealed', 'uploading', 'uploaded', 'completed')
+      or (a.attempt_state = 'started' and a.expires_at > now())))
+  or exists (select 1 from transcript_jobs j where j.meeting_id = meetings.id)
+  or exists (select 1 from recordings r where r.meeting_id = meetings.id)
+)`;
+
+// A displaced bot can report its exit during the vendor call. Other
+// callbacks or a concurrent sync must keep their recording and bot identity.
+export function unchangedCalendarSchedule(
+  meeting: Pick<ExistingMeeting, "id" | "recallBotId" | "status">,
+  allowBotExit = false,
+) {
   return and(
-    eq(meetings.recallBotId, botId),
+    eq(meetings.id, meeting.id),
+    meeting.recallBotId
+      ? eq(meetings.recallBotId, meeting.recallBotId)
+      : isNull(meetings.recallBotId),
     isNull(meetings.recallRecordingId),
-    inArray(meetings.status, ["scheduled", "missed", "failed"]),
+    not(calendarRecordingWork),
+    allowBotExit && meeting.status === "scheduled" && meeting.recallBotId
+      ? inArray(meetings.status, ["scheduled", "missed", "failed"])
+      : eq(meetings.status, meeting.status),
   );
 }
 
@@ -124,12 +143,7 @@ export async function cancelScheduledMeetingBotFromCalendar(input: CalendarBotRe
         input.nextStatus ?? (input.calendarEventDeleted ? "cancelled" : "failed"),
       updatedAt: new Date(),
     })
-    .where(and(
-      eq(meetings.id, meeting.id),
-      meeting.status === "scheduled" && meeting.recallBotId
-        ? unrecordedCalendarBot(meeting.recallBotId)
-        : undefined,
-    ));
+    .where(unchangedCalendarSchedule(meeting, true));
 }
 
 export async function scheduleBotForCalendarEvent(input: {
@@ -252,6 +266,20 @@ export async function cleanupScheduledRecallBot(
       () => undefined,
     );
   }
+}
+
+// Two calendar syncs can receive the same bot from Recall. Never retire
+// the whole event or a bot that the other sync already bound.
+export async function retireUnclaimedCalendarBot(meetingId: string, botId: string | null) {
+  const [winner] = await db
+    .select({ recallBotId: meetings.recallBotId })
+    .from(meetings)
+    .where(eq(meetings.id, meetingId))
+    .limit(1);
+  if (botId && winner?.recallBotId !== botId) {
+    await retireScheduledRecallBot(botId);
+  }
+  return winner;
 }
 
 export function getRecallCalendarEventBotDeduplicationKey(input: {

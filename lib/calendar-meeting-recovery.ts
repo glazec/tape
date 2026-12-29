@@ -24,6 +24,8 @@ import {
   hasScheduledBotChange,
 } from "@/lib/calendar-event-matching";
 import {
+  calendarRecordingWork,
+  unchangedCalendarSchedule,
   getRecallCalendarEventBotDeduplicationKey,
   isExistingBotOutsideRecallCalendarEvent,
   hasConflictingRecallCalendarEventBot,
@@ -71,6 +73,7 @@ export async function findExistingMeeting(input: {
       botState: meetings.botState,
       recallBotId: meetings.recallBotId,
       recallRecordingId: meetings.recallRecordingId,
+      hasRecordingWork: calendarRecordingWork,
       meetingUrl: meetings.meetingUrl,
       meetingUrlSource: meetings.meetingUrlSource,
       startedAt: meetings.startedAt,
@@ -164,14 +167,14 @@ export function isTeamMeetingKeyUniqueConflict(error: unknown) {
   );
 }
 
-export async function markMeetingFailed(meetingId: string) {
+export async function markMeetingFailed(meetingId: string, recallBotId: string | null) {
   await db
     .update(meetings)
     .set({
       status: "failed",
       updatedAt: new Date(),
     })
-    .where(eq(meetings.id, meetingId));
+    .where(unchangedCalendarSchedule({ id: meetingId, recallBotId, status: "scheduled" }));
 }
 
 export async function recordCalendarAutoJoinFailure(input: {
@@ -251,7 +254,9 @@ export async function markMeetingMissedFromCalendar(input: {
       status: "missed",
       updatedAt: new Date(),
     })
-    .where(eq(meetings.id, input.meetingId));
+    .where(unchangedCalendarSchedule({
+      id: input.meetingId, recallBotId: input.recallBotId ?? null, status: "failed",
+    }));
   await cancelLocationRemindersForMeeting(input.meetingId);
 }
 
@@ -400,7 +405,7 @@ const unrecordedBot = z.object({
 });
 
 export async function canReplaceCalendarBot(meeting: ExistingMeeting) {
-  if (!meeting.recallBotId || meeting.recallRecordingId) return false;
+  if (!meeting.recallBotId || meeting.recallRecordingId || meeting.hasRecordingWork) return false;
 
   try {
     const bot = unrecordedBot.safeParse(await retrieveRecallBot(meeting.recallBotId));

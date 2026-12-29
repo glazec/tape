@@ -33,6 +33,7 @@ import {
   buildLocationMeetingKey,
   buildParticipantMeetingKey,
   type ExistingMeeting,
+  hasCalendarCapture,
   isPastCalendarEvent,
   getCalendarMeetingTitle,
   shouldCreateNewRecordedMeetingOccurrence,
@@ -61,6 +62,8 @@ import {
 } from "@/lib/calendar-meeting-sync";
 import {
   cancelScheduledMeetingBotFromCalendar,
+  retireUnclaimedCalendarBot,
+  unchangedCalendarSchedule,
   type ScheduledRecallBot,
   scheduleBotForCalendarEvent,
   getRecallBotResponseId,
@@ -380,16 +383,12 @@ async function autoJoinCalendarEventInternal(
   let shareRulesApplied = false;
   const isPastRepairEvent =
     input.repairMode && isPastCalendarEvent({ startsAt, endsAt });
-  const hasSchedulableNextOccurrence = Boolean(
-    (meetingUrl && platform) ||
-      (hasLocalMeetingDetails && !input.event.isDeleted && !autoJoinSuppressed),
-  );
+  const localMeeting =
+    !meetingUrl && hasLocalMeetingDetails && !input.event.isDeleted && !autoJoinSuppressed;
+  const hasSchedulableNextOccurrence = Boolean((meetingUrl && platform) || localMeeting);
   const locationReminderNeedsRepair = Boolean(
     existingMeeting &&
-      hasLocalMeetingDetails &&
-      !meetingUrl &&
-      !input.event.isDeleted &&
-      !autoJoinSuppressed &&
+      localMeeting &&
       (await hasUndispatchedLocationReminder({
         meetingId: existingMeeting.id,
         userId: input.connection.userId,
@@ -528,6 +527,32 @@ async function autoJoinCalendarEventInternal(
     };
   }
 
+  // Local capture protects the record, but a pending cloud bot still has
+  // to leave when its invitation or supported link goes away.
+  const removePendingBot =
+    existingMeeting?.status === "scheduled" &&
+    existingMeeting.recallBotId &&
+    !existingMeeting.recallRecordingId &&
+    existingMeeting.botState !== "in_call" &&
+    (!platform || platform === "microsoft_teams");
+  if (
+    existingMeeting &&
+    !ignoredImportedEvent &&
+    !localMeeting &&
+    !removePendingBot &&
+    !recoverRescheduledRecording &&
+    hasCalendarCapture(existingMeeting)
+  ) {
+    await cancelLocationRemindersForMeeting(existingMeeting.id);
+    return {
+      action: "skipped" as const,
+      calendarEventId: calendarEvent.id,
+      meetingId: existingMeeting.id,
+      meetingUrl: meetingUrl ?? undefined,
+      reason: "already_scheduled" as const,
+    };
+  }
+
   if (!meetingUrl) {
     if (isPastRepairEvent && !existingMeeting) {
       return {
@@ -537,13 +562,10 @@ async function autoJoinCalendarEventInternal(
       };
     }
 
-    if (hasLocalMeetingDetails && !input.event.isDeleted && !autoJoinSuppressed) {
+    if (localMeeting) {
       if (
         existingMeeting &&
-        (existingMeeting.recallRecordingId ||
-          existingMeeting.status === "recording" ||
-          existingMeeting.status === "processing" ||
-          existingMeeting.status === "ready" ||
+        ((!removePendingBot && hasCalendarCapture(existingMeeting)) ||
           ((existingMeeting.status === "missed" ||
             existingMeeting.status === "cancelled") &&
             isPastCalendarEvent({ startsAt, endsAt })))
@@ -870,16 +892,14 @@ async function autoJoinCalendarEventInternal(
       }
 
       if (
-        getDatabaseClaimsJson() &&
-        (isMeetingOwnedByActiveSiblingCalendarEvent({
-          currentCalendarEventId: calendarEvent.id,
-          meeting: existingMeeting,
-          teamMeetingKey: activeTeamMeetingKey,
-        }) ||
-          isMeetingOwnedByAnotherUser(
-            existingMeeting,
-            input.connection.userId,
-          ))
+        hasCalendarCapture(existingMeeting) ||
+        (getDatabaseClaimsJson() &&
+          (isMeetingOwnedByActiveSiblingCalendarEvent({
+            currentCalendarEventId: calendarEvent.id,
+            meeting: existingMeeting,
+            teamMeetingKey: activeTeamMeetingKey,
+          }) ||
+            isMeetingOwnedByAnotherUser(existingMeeting, input.connection.userId)))
       ) {
         return {
           action: "skipped" as const,
@@ -994,13 +1014,22 @@ async function autoJoinCalendarEventInternal(
         status: "scheduled",
         updatedAt: new Date(),
       })
-      .where(eq(meetings.id, meeting.id));
-
-    if (updateResult?.rowCount === 0) {
-      throw new Error("Calendar meeting update failed");
-    }
+      .where(unchangedCalendarSchedule(existingMeeting ?? {
+        id: meeting.id, recallBotId: null, status: "scheduled",
+      }));
 
     botCleanup = null;
+    if (updateResult?.rowCount === 0) {
+      const winner = await retireUnclaimedCalendarBot(meeting.id, recallBotId);
+      if (!winner) throw new Error("Calendar meeting update failed");
+      return {
+        action: "skipped" as const,
+        calendarEventId: calendarEvent.id,
+        meetingId: meeting.id,
+        meetingUrl,
+        reason: "already_scheduled" as const,
+      };
+    }
 
     return {
       action: "scheduled" as const,
@@ -1012,7 +1041,7 @@ async function autoJoinCalendarEventInternal(
     };
   } catch (error) {
     await cleanupScheduledRecallBot(botCleanup);
-    await markMeetingFailed(meeting.id);
+    await markMeetingFailed(meeting.id, null);
     await recordCalendarAutoJoinFailure({
       calendarEventId: calendarEvent.id,
       error,

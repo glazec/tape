@@ -39,6 +39,7 @@ import {
   isMeetingOwnedByActiveSiblingCalendarEvent,
   isMeetingOwnedByAnotherUser,
   hasCalendarMeetingRecordChange,
+  hasCalendarCapture,
   hasScheduledBotChange,
 } from "@/lib/calendar-event-matching";
 import {
@@ -54,7 +55,8 @@ import {
   hasConflictingRecallCalendarEventBot,
   type ScheduledRecallBot,
   removeCalendarMeetingBot,
-  unrecordedCalendarBot,
+  retireUnclaimedCalendarBot,
+  unchangedCalendarSchedule,
   scheduleBotForCalendarEvent,
   getRecallBotResponseId,
   cleanupScheduledRecallBot,
@@ -192,11 +194,11 @@ export async function syncLocalRecorderCalendarMeeting(input: {
     const applied = await updateMeetingFromCalendar({
       calendarEventId: input.calendarEvent.id,
       endsAt: input.endsAt,
-      meetingId: meeting.id,
+      meeting,
+      reconciledManualRecording,
       meetingUrl: input.meetingUrl,
       platform: "microsoft_teams",
       recallBotId: null,
-      replacedBotId: meeting.status === "scheduled" ? meeting.recallBotId : null,
       startsAt: input.startsAt,
       status,
       teamMeetingKey: input.teamMeetingKey,
@@ -399,7 +401,7 @@ export async function syncLocationCalendarMeeting(input: {
       }) ||
       meeting.status !== "scheduled"
     ) {
-      await db
+      const result = await db
         .update(meetings)
         .set({
           calendarEventId: input.calendarEvent.id,
@@ -414,7 +416,15 @@ export async function syncLocationCalendarMeeting(input: {
           endedAt: input.endsAt,
           updatedAt: new Date(),
         })
-        .where(eq(meetings.id, meeting.id));
+        .where(unchangedCalendarSchedule(meeting, true));
+      if (result?.rowCount === 0) {
+        return {
+          action: "skipped" as const,
+          calendarEventId: input.calendarEvent.id,
+          meetingId: meeting.id,
+          reason: "already_scheduled" as const,
+        };
+      }
     }
   }
 
@@ -617,7 +627,7 @@ export async function syncExistingCalendarMeeting(input: {
     ) {
       applied = await updateMeetingFromCalendar({
         calendarEventId: canonicalCalendarEventId,
-        meetingId: input.meeting.id,
+        meeting: input.meeting,
         title,
         titleSource,
         platform: input.platform,
@@ -626,10 +636,6 @@ export async function syncExistingCalendarMeeting(input: {
         endsAt: input.endsAt,
         teamMeetingKey: input.teamMeetingKey,
         recallBotId,
-        replacedBotId:
-          input.meeting.status === "scheduled" && recallBotId !== input.meeting.recallBotId
-            ? input.meeting.recallBotId
-            : null,
         status: canRecoverCalendarMeeting ? "scheduled" : undefined,
       });
     }
@@ -650,7 +656,7 @@ export async function syncExistingCalendarMeeting(input: {
     if (canRecoverCalendarMeeting) {
       await updateMeetingFromCalendar({
         calendarEventId: input.calendarEvent.id,
-        meetingId: input.meeting.id,
+        meeting: input.meeting,
         title: getCalendarMeetingTitle(input.meeting, input.title),
         titleSource: getCalendarMeetingTitleSource(input.meeting),
         platform: input.platform,
@@ -662,21 +668,14 @@ export async function syncExistingCalendarMeeting(input: {
         status: "scheduled",
       });
     } else if (!waitingBotId) {
-      await markMeetingFailed(input.meeting.id);
+      await markMeetingFailed(input.meeting.id, input.meeting.recallBotId);
     }
     throw error;
   }
 
   if (!applied) {
-    // A recording or another sync won the race. Never delete the whole
-    // calendar entry or a bot that the winning sync also selected.
-    const [winner] = await db
-      .select({ recallBotId: meetings.recallBotId })
-      .from(meetings)
-      .where(eq(meetings.id, input.meeting.id))
-      .limit(1);
-    if (recallBotId && winner?.recallBotId !== recallBotId) {
-      await retireScheduledRecallBot(recallBotId);
+    if (shouldScheduleBot) {
+      await retireUnclaimedCalendarBot(input.meeting.id, recallBotId);
     }
     return alreadyScheduled;
   }
@@ -727,17 +726,18 @@ export async function syncManualLinkCalendarMeeting(input: {
 }) {
   const meeting = input.existingMeeting;
   const nextTitle = getCalendarMeetingTitle(meeting, input.title);
+  const alreadyScheduled = {
+    action: "skipped",
+    calendarEventId: input.calendarEventId,
+    meetingId: meeting.id,
+    meetingUrl: meeting.meetingUrl,
+    reason: "already_scheduled",
+  } as const;
 
   // Once the bot is recording or the meeting is processed, the real start and
   // end times belong to the recording, not to later calendar edits.
-  if (meeting.status !== "scheduled") {
-    return {
-      action: "skipped" as const,
-      calendarEventId: input.calendarEventId,
-      meetingId: meeting.id,
-      meetingUrl: meeting.meetingUrl,
-      reason: "already_scheduled" as const,
-    };
+  if (meeting.status !== "scheduled" || hasCalendarCapture(meeting)) {
+    return alreadyScheduled;
   }
 
   const startChanged =
@@ -746,13 +746,7 @@ export async function syncManualLinkCalendarMeeting(input: {
     (meeting.endedAt?.getTime() ?? null) !== (input.endsAt?.getTime() ?? null);
 
   if (!startChanged && !endChanged && nextTitle === meeting.title) {
-    return {
-      action: "skipped" as const,
-      calendarEventId: input.calendarEventId,
-      meetingId: meeting.id,
-      meetingUrl: meeting.meetingUrl,
-      reason: "already_scheduled" as const,
-    };
+    return alreadyScheduled;
   }
 
   const leadMs = input.startsAt.getTime() - Date.now();
@@ -788,21 +782,15 @@ export async function syncManualLinkCalendarMeeting(input: {
     const replaced = await db
       .update(meetings)
       .set({ recallBotId: response.id, updatedAt: new Date() })
-      .where(
-        and(
-          eq(meetings.id, meeting.id),
-          eq(meetings.status, "scheduled"),
-          eq(meetings.recallBotId, meeting.recallBotId),
-        ),
-      )
+      .where(unchangedCalendarSchedule(meeting))
       .returning({ id: meetings.id });
 
     if (replaced.length === 0) {
       await retireScheduledRecallBot(response.id).catch(() => undefined);
-    } else {
-      recallBotId = response.id;
-      await retireScheduledRecallBot(meeting.recallBotId).catch(() => undefined);
+      return alreadyScheduled;
     }
+    recallBotId = response.id;
+    await retireScheduledRecallBot(meeting.recallBotId).catch(() => undefined);
   } else if (
     startChanged &&
     meeting.recallBotId &&
@@ -822,7 +810,7 @@ export async function syncManualLinkCalendarMeeting(input: {
     });
   }
 
-  await db
+  const result = await db
     .update(meetings)
     .set({
       endedAt: input.endsAt,
@@ -831,7 +819,8 @@ export async function syncManualLinkCalendarMeeting(input: {
       titleSource: getCalendarMeetingTitleSource(meeting),
       updatedAt: new Date(),
     })
-    .where(eq(meetings.id, meeting.id));
+    .where(unchangedCalendarSchedule({ ...meeting, recallBotId }));
+  if (result?.rowCount === 0) return alreadyScheduled;
 
   return {
     action: "updated" as const,
@@ -845,7 +834,8 @@ export async function syncManualLinkCalendarMeeting(input: {
 
 async function updateMeetingFromCalendar(input: {
   calendarEventId: string;
-  meetingId: string;
+  meeting: ExistingMeeting;
+  reconciledManualRecording?: boolean;
   title: string;
   titleSource: string;
   platform: MeetingLinkPlatform;
@@ -854,9 +844,12 @@ async function updateMeetingFromCalendar(input: {
   endsAt: Date | null;
   teamMeetingKey?: string | null;
   recallBotId?: string | null;
-  replacedBotId?: string | null;
   status?: MeetingStatus;
 }) {
+  const replacingBot =
+    input.meeting.status === "scheduled" &&
+    Boolean(input.meeting.recallBotId) &&
+    input.recallBotId !== input.meeting.recallBotId;
   const updates = {
     calendarEventId: input.calendarEventId,
     title: input.title,
@@ -867,9 +860,9 @@ async function updateMeetingFromCalendar(input: {
     startedAt: input.startsAt,
     endedAt: input.endsAt,
     recallBotId: input.recallBotId,
-    recallRecordingId: null,
-    ...(input.replacedBotId || input.recallBotId === null ? { botState: null } : {}),
-    ...(input.replacedBotId ? { status: "scheduled" as const } : {}),
+    recallRecordingId: input.reconciledManualRecording ? undefined : null,
+    ...(replacingBot || input.recallBotId === null ? { botState: null } : {}),
+    ...(replacingBot ? { status: "scheduled" as const } : {}),
     ...(input.status ? { status: input.status } : {}),
     updatedAt: new Date(),
   };
@@ -878,16 +871,13 @@ async function updateMeetingFromCalendar(input: {
     .update(meetings)
     .set(updates)
     .where(and(
-      eq(meetings.id, input.meetingId),
-      input.replacedBotId ? unrecordedCalendarBot(input.replacedBotId) : undefined,
-      input.replacedBotId && input.recallBotId
+      input.reconciledManualRecording
+        ? and(eq(meetings.id, input.meeting.id), eq(meetings.status, input.meeting.status))
+        : unchangedCalendarSchedule(input.meeting, replacingBot),
+      replacingBot && input.recallBotId
         ? sql`${meetings.botState} is distinct from 'in_call'`
         : undefined,
     ));
 
-  if (result?.rowCount === 0) {
-    if (input.replacedBotId) return false;
-    throw new Error("Calendar meeting update failed");
-  }
-  return true;
+  return result?.rowCount !== 0;
 }

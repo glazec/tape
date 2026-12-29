@@ -2140,6 +2140,34 @@ describe("calendar auto join", () => {
     consoleError.mockRestore();
   });
 
+  it.each(["candidate", "other", null])("respects a concurrent first bot assignment to %s", async (winner) => {
+    const meetingUrl = "https://zoom.us/j/2345678901";
+    const startsAt = "2099-06-30T12:00:00.000Z";
+    insert.mockReturnValueOnce({ values: () => ({ onConflictDoUpdate: () => ({
+      returning: async () => [{ id: "event" }],
+    }) }) });
+    select.mockReturnValueOnce(selectRows([{
+      id: "meeting", ownerUserId: "owner", calendarEventId: "event",
+      startedAt: new Date(startsAt), meetingUrl, status: "scheduled", recallBotId: null,
+    }])).mockReturnValueOnce(selectRows([{ recallBotId: winner }]));
+    update.mockReturnValue({ set: () => ({ where: async () => ({ rowCount: 0 }) }) });
+    scheduleRecallCalendarEventBot.mockResolvedValue({ bots: [{
+      bot_id: "candidate", deduplication_key: `team:team:start:${startsAt}:url:${meetingUrl}`,
+    }] });
+    const { autoJoinCalendarEvent } = await import("@/lib/calendar-auto-join");
+    await expect(autoJoinCalendarEvent({
+      connection: { id: "connection", teamId: "team", userId: "owner", autoJoinEnabled: true },
+      event: { externalEventId: "event", title: "Call", startsAt, meetingUrl, recallCalendarEventId: "event" },
+    })).resolves.toMatchObject({ action: "skipped", meetingId: "meeting" });
+    expect(update).toHaveBeenCalledOnce();
+    expect(retireRecallCalendarEventBot).not.toHaveBeenCalled();
+    if (winner === "candidate") {
+      expect(retireScheduledRecallBot).not.toHaveBeenCalled();
+    } else {
+      expect(retireScheduledRecallBot).toHaveBeenCalledExactlyOnceWith("candidate");
+    }
+  });
+
   it("deletes a newly scheduled bot when the meeting update fails", async () => {
     vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://app.example.com");
     const calendarEventReturning = vi
@@ -4173,6 +4201,50 @@ describe("calendar auto join", () => {
         status: "scheduled",
       }),
     );
+  });
+
+  it.each([
+    { status: "recording", recallBotId: "active", declined: true },
+    { status: "processing", recallBotId: "active", declined: true },
+    { status: "ready", recallBotId: null, declined: true },
+    { status: "failed", recallBotId: "active", recallRecordingId: "saved", declined: true },
+    { status: "recording", recallBotId: null, declined: false },
+    { status: "processing", recallBotId: null, declined: false },
+    { status: "ready", recallBotId: null, declined: false },
+    { status: "failed", recallBotId: "active", recallRecordingId: "saved", declined: false },
+  ])("preserves capture on an invitation update: %j", async ({ declined, ...capture }) => {
+    const startsAt = "2026-07-01T20:00:00Z";
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-07-01T20:10:00Z"));
+    insert.mockReturnValueOnce({ values: () => ({ onConflictDoUpdate: () => ({
+      returning: async () => [{ id: "event" }],
+    }) }) });
+    select.mockReturnValueOnce(selectRows([{
+      id: "meeting", ownerUserId: "owner", calendarEventId: "event",
+      startedAt: new Date(startsAt), meetingUrl: "https://zoom.us/j/2345678901",
+      ...capture,
+    }]));
+    update.mockReturnValue({ set: () => ({ where: async () => ({ rowCount: 1 }) }) });
+    scheduleRecallBot.mockResolvedValue({ id: "extra" });
+    const { autoJoinCalendarEvent } = await import("@/lib/calendar-auto-join");
+    await expect(autoJoinCalendarEvent({
+      connection: {
+        id: "connection", teamId: "team", userId: "owner",
+        autoJoinEnabled: true, workspaceDomain: "team.test",
+      },
+      event: {
+        externalEventId: "event", title: "Renamed call", startsAt,
+        meetingUrl: "https://zoom.us/j/2345678901",
+        attendees: [{ email: "guest@external.test", responseStatus: declined ? "declined" : "accepted" }],
+      },
+    })).resolves.toMatchObject({ action: "skipped", meetingId: "meeting" });
+    expect(syncMeetingParticipantAccess).toHaveBeenCalledOnce();
+    expect(applyMeetingShareRules).toHaveBeenCalledOnce();
+    expect(update).not.toHaveBeenCalled();
+    expect(deleteScheduledRecallBot).not.toHaveBeenCalled();
+    expect(retireScheduledRecallBot).not.toHaveBeenCalled();
+    expect(scheduleRecallBot).not.toHaveBeenCalled();
+    expect(updateScheduledRecallBot).not.toHaveBeenCalled();
   });
 
   it("marks an external-declined calendar meeting as cancelled", async () => {

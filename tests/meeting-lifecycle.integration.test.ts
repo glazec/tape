@@ -96,6 +96,83 @@ describe.skipIf(!database)("meeting lifecycle on migrated PostgreSQL", () => {
     vi.unstubAllGlobals();
   });
 
+  async function addCalendarEvent(startsAt: Date) {
+    const [{ id }] = (await client.query(`insert into calendar_connections (team_id,user_id,external_calendar_id)
+      values ($1,$2,'primary') returning id`, [teamId, userId])).rows;
+    await client.query(`insert into calendar_events (id,team_id,connection_id,external_event_id,title,starts_at)
+      values ($1,$2,$3,'event','Original',$4)`, [meetingId, teamId, id, startsAt]);
+    return id;
+  }
+
+  it.each(["attempt", "attempt with pending bot", "transcript", "recording"] as const)(
+    "retains a calendar meeting when a local %s precedes the last guest decline",
+    async (source) => {
+      const { autoJoinCalendarEvent } = await import("@/lib/calendar-auto-join");
+      const startsAt = new Date();
+      const id = await addCalendarEvent(startsAt);
+      const original = source.startsWith("attempt") ? "scheduled" : "failed";
+      const pendingBot = source === "attempt with pending bot" ? "pending" : null;
+      await client.query("update meetings set status = $2, calendar_event_id = $1, recall_bot_id = $3 where id = $1",
+        [meetingId, original, pendingBot]);
+      if (original === "scheduled") {
+        await client.query(`insert into local_recording_attempts
+          (meeting_id,user_id,device_id_hash,fallback_intent_id_hash,attempt_state,claimed_at,expires_at,notification_state)
+          values ($1,$2,'device','intent','started',now(),now()+interval '1 hour','manual')`, [meetingId, userId]);
+      } else if (source === "transcript") {
+        await job("replace", "failed", 1);
+      } else {
+        await client.query("insert into recordings (meeting_id,source) values ($1,'upload')", [meetingId]);
+      }
+      await autoJoinCalendarEvent({
+        connection: { id, teamId, userId, autoJoinEnabled: true, workspaceDomain: "test.invalid" },
+        event: {
+          externalEventId: "event", title: "Updated invitation", startsAt,
+          attendees: [{ email: "guest@outside.test", responseStatus: "declined" }],
+        },
+      });
+      expect(await status()).toBe(original);
+      if (pendingBot) expect(removeBot).toHaveBeenCalledExactlyOnceWith({ botId: pendingBot });
+    },
+  );
+
+  it.each(["scheduled", "failed"] as const)("ignores stale cancellation of a %s meeting after capture starts", async (previous) => {
+    const { cancelScheduledMeetingBotFromCalendar } = await import("@/lib/calendar-bot-scheduling");
+    await cancelScheduledMeetingBotFromCalendar({
+      meeting: {
+        id: meetingId, ownerUserId: userId, status: previous, title: "Test", titleSource: "calendar",
+        recallBotId: null, recallRecordingId: null, startedAt: null, endedAt: null, meetingUrl: null, platform: "upload",
+      },
+      startsAt: new Date(), endsAt: null, meetingUrl: null, title: "New title", nextStatus: "cancelled",
+    });
+    expect(await status()).toBe("processing");
+  });
+
+  it.each(["calendar", "manual"])("keeps recording timing during a stale rename of a %s link", async (source) => {
+    const { syncExistingCalendarMeeting, syncManualLinkCalendarMeeting } = await import("@/lib/calendar-meeting-sync");
+    const meetingUrl = "https://zoom.us/j/2345678901";
+    const startsAt = new Date("2026-07-01T20:00:00Z");
+    await addCalendarEvent(startsAt);
+    const actualStart = new Date(startsAt.getTime() + 180_000);
+    const actualEnd = new Date(startsAt.getTime() + 300_000);
+    await client.query(`update meetings set calendar_event_id = $1, recall_bot_id = 'bot', recall_recording_id = 'saved',
+      started_at = $2, ended_at = $3 where id = $1`, [meetingId, actualStart, actualEnd]);
+    const meeting = {
+      id: meetingId, ownerUserId: userId, status: "scheduled", title: "Test", titleSource: "calendar",
+      recallBotId: "bot", recallRecordingId: null, startedAt: startsAt, endedAt: null,
+      meetingUrl, platform: "zoom", calendarEventId: meetingId, meetingUrlSource: source,
+    } as const;
+    const change = { startsAt, endsAt: null, title: "Renamed" };
+    const result = source === "manual"
+      ? await syncManualLinkCalendarMeeting({ ...change, calendarEventId: meetingId, existingMeeting: meeting })
+      : await syncExistingCalendarMeeting({
+          ...change, meeting, teamId, meetingUrl, platform: "zoom", calendarEvent: { id: meetingId },
+          event: { externalEventId: "event", title: "Renamed", startsAt, meetingUrl },
+        });
+    const { rows } = await client.query("select recall_recording_id, started_at, ended_at from meetings where id = $1", [meetingId]);
+    expect(rows[0]).toEqual({ recall_recording_id: "saved", started_at: actualStart, ended_at: actualEnd });
+    expect(result.action).toBe("skipped");
+  });
+
   it("reports only the requested meeting's latest transcript job when polling", async () => {
     const { getMeetingRefreshStatus } = await import("@/lib/meeting-queries");
     const workspace = { teamId, userId, domain: "test.invalid" };

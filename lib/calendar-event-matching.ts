@@ -76,6 +76,7 @@ export type ExistingMeeting = {
   platform: MeetingPlatform;
   recallBotId: string | null;
   recallRecordingId: string | null;
+  hasRecordingWork?: boolean;
   meetingUrl: string | null;
   meetingUrlSource?: string | null;
   startedAt: Date | null;
@@ -87,6 +88,16 @@ export type CalendarEventRow = {
   id: string;
   teamMeetingKey?: string | null;
 };
+
+export function hasCalendarCapture(meeting: ExistingMeeting) {
+  return Boolean(
+    meeting.recallRecordingId ||
+      meeting.hasRecordingWork ||
+      meeting.status === "recording" ||
+      meeting.status === "processing" ||
+      meeting.status === "ready",
+  );
+}
 
 export function findCalendarMeetingUrl(event: SyncedCalendarEvent) {
   if (hasPhysicalCalendarLocation(event.location)) return null;
