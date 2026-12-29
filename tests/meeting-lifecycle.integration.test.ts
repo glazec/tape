@@ -573,7 +573,7 @@ describe.skipIf(!database)("meeting lifecycle on migrated PostgreSQL", () => {
     const run = vi.fn(async () => {
       await complete();
       if (outcome === "timeout") throw new Error("Lost provider receipt");
-      return { request_id: "submission" };
+      return { request_id: "submission", transcription_id: "late-result" };
     });
     const invoke = () => invokeSubmission(transcribeAudio, data, { run });
     if (outcome === "timeout") await expect(invoke()).rejects.toThrow("Lost provider receipt");
@@ -581,12 +581,215 @@ describe.skipIf(!database)("meeting lifecycle on migrated PostgreSQL", () => {
     expect(await status()).toBe("ready");
     expect((await client.query("select status, provider_job_id, error_message from transcript_jobs where id=$1", [transcriptJobId])).rows)
       .toEqual([{ status: "completed", provider_job_id: "completion", error_message: null }]);
+    expect(await pendingResults()).toEqual([]);
     expect(await exportTranscriptSection({ teamId, userId, domain: "test.invalid" }, meetingId, "Test"))
       .toContain("Keep these words");
     expect(await loadMeetingEmailSnapshot(data)).toMatchObject({ action: "ready" });
     await invoke();
     expect(run).toHaveBeenCalledTimes(outcome === "credit" ? 0 : 1);
   });
+
+  async function submitDirectTranscript(transcriptionId: string | null = "result") {
+    const { transcribeAudio } = await import("@/inngest/functions");
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://tape.test");
+    vi.stubEnv("ELEVENLABS_API_KEY", "local-test");
+    const transcriptJobId = await job("replace", "queued", 1);
+    const recordingId = randomUUID();
+    await client.query("insert into recordings (id,meeting_id,source,duration_ms) values ($1,$2,'upload',15000)", [recordingId, meetingId]);
+    await client.query("update transcript_jobs set recording_id=$1 where id=$2", [recordingId, transcriptJobId]);
+    const metadata = { meetingId, transcriptJobId, recordingId };
+    await invokeSubmission(transcribeAudio, { ...metadata, audioUrl: "https://media.test/file.mp3" }, {
+      run: async () => ({ request_id: "request", transcription_id: transcriptionId }),
+    });
+    return metadata;
+  }
+
+  const savedTranscript = {
+    transcription_id: "result", text: "Recovered",
+    words: [{ type: "word", text: "Recovered", speaker_id: "speaker_0", start: 1, end: 2 }],
+  };
+  const afterMinutes = (minutes: number) => new Date(Date.now() + minutes * 60_000);
+  const pendingResults = async () => (await client.query(
+    "select request_id,transcription_id from app_private.pending_transcript_results where meeting_id=$1", [meetingId],
+  )).rows;
+
+  it.each(["recovery", "callback"])("serializes simultaneous callback and recovery when %s writes first", async first => {
+    const { recoverMissingTranscriptCallbacks } = await import("@/lib/transcript-result-recovery");
+    const { applyElevenLabsTranscriptEvent } = await import("@/lib/elevenlabs-transcripts");
+    const { normalizeElevenLabsWebhook } = await import("@/lib/vendors/elevenlabs");
+    const { recordElevenLabsTranscriptUsage } = await import("@/lib/provider-usage");
+    const metadata = await submitDirectTranscript();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(savedTranscript)));
+    const callback = () => applyElevenLabsTranscriptEvent(normalizeElevenLabsWebhook({
+      type: "speech_to_text_transcription",
+      data: { request_id: "request", transcription: savedTranscript, webhook_metadata: metadata },
+    }));
+    const recover = () => recoverMissingTranscriptCallbacks(afterMinutes(20));
+    const winner = new Client({ connectionString: database });
+    const waiter = new Client({ connectionString: database });
+    await Promise.all([winner.connect(), waiter.connect()]);
+    await client.query("commit");
+    try {
+      await winner.query("begin; set local statement_timeout='4s'");
+      await waiter.query("begin; set local statement_timeout='4s'");
+      const { rows: [session] } = await waiter.query("select pg_backend_pid() as pid");
+      // Both requests have validated the active job before the first write commits.
+      beforeWrite.mockImplementationOnce(async () => {
+        if (first === "callback") await callback();
+        else await recover();
+        return waiter;
+      }).mockResolvedValueOnce(winner);
+      const pending = first === "callback" ? recover() : callback();
+      await expect.poll(async () => (await winner.query(
+        "select pg_backend_pid() = any(pg_blocking_pids($1)) as waiting", [session.pid],
+      )).rows[0].waiting, { timeout: 2500 }).toBe(true);
+      await winner.query("commit");
+      expect(await pending).toMatchObject(first === "callback"
+        ? { recoveredTranscriptCount: 0, transcriptLookupErrorCount: 0 }
+        : { action: "skip" });
+      await waiter.query("commit");
+      expect(await status()).toBe("ready");
+      expect(await pendingResults()).toEqual([]);
+      expect(recordElevenLabsTranscriptUsage).toHaveBeenCalledOnce();
+      expect((await client.query("select text from transcript_segments where meeting_id=$1", [meetingId])).rows)
+        .toEqual([{ text: "Recovered" }]);
+      expect((await client.query("select 1 from app_private.meeting_outbox where meeting_id=$1 and kind='enrich_transcript'", [meetingId])).rowCount).toBe(1);
+    } finally {
+      await Promise.all([winner.end(), waiter.end()]);
+      await client.query("delete from teams where id=$1", [teamId]);
+      await client.query("delete from users where id=$1", [userId]);
+      await client.query("begin");
+    }
+  });
+
+  it("keeps receipt bindings private and skips a locked receipt without extending the timeout", async () => {
+    const { recoverMissingTranscriptCallbacks } = await import("@/lib/transcript-result-recovery");
+    const { reconcileStaleMeetingJobs } = await import("@/lib/stale-meeting-jobs");
+    const { transcriptJobId } = await submitDirectTranscript();
+    const roles = await client.query(`select role from unnest(array['tape_authenticated', 'tape_mcp']) role
+      where has_table_privilege(role, 'app_private.pending_transcript_results', 'select,insert,update,delete')`);
+    expect(roles.rows).toEqual([]);
+    const fetchMock = vi.fn().mockResolvedValueOnce(new Response(null, { status: 503 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const peer = new Client({ connectionString: database });
+    await peer.connect();
+    await client.query("commit");
+    try {
+      await peer.query("begin");
+      await peer.query("select 1 from app_private.pending_transcript_results where job_id=$1 for update", [transcriptJobId]);
+      await client.query("begin; set local statement_timeout='2s'");
+      expect(await recoverMissingTranscriptCallbacks(afterMinutes(20))).toMatchObject({ checkedTranscriptCount: 0 });
+      await peer.query("commit");
+      expect(await recoverMissingTranscriptCallbacks(afterMinutes(20))).toMatchObject({ transcriptLookupErrorCount: 1 });
+      await recoverMissingTranscriptCallbacks(afterMinutes(21));
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(await status()).toBe("processing");
+      await reconcileStaleMeetingJobs({ now: afterMinutes(361) });
+      expect(await status()).toBe("failed");
+      expect(await pendingResults()).toEqual([]);
+      expect(send).not.toHaveBeenCalled();
+    } finally {
+      await peer.end();
+      await client.query("rollback");
+      await client.query("delete from teams where id=$1", [teamId]);
+      await client.query("delete from users where id=$1", [userId]);
+      await client.query("begin");
+    }
+  });
+
+  it("recovers a missed callback once through the normal timeline, usage and delivery paths", async () => {
+    const { functions } = await import("@/inngest/functions");
+    const sweep = functions.find(handler => handler.id() === "reconcile-stale-meeting-jobs");
+    const { recoverMissingTranscriptCallbacks } = await import("@/lib/transcript-result-recovery");
+    const { applyElevenLabsTranscriptEvent } = await import("@/lib/elevenlabs-transcripts");
+    const { normalizeElevenLabsWebhook } = await import("@/lib/vendors/elevenlabs");
+    const { recordElevenLabsTranscriptUsage } = await import("@/lib/provider-usage");
+    const usage = await vi.importActual<typeof import("@/lib/provider-usage")>("@/lib/provider-usage");
+    vi.mocked(recordElevenLabsTranscriptUsage).mockImplementationOnce(usage.recordElevenLabsTranscriptUsage);
+    const { deliverMeetingTasks } = await import("@/lib/meeting-outbox");
+    const { exportTranscriptSection } = await import("@/lib/transcript-export");
+    const metadata = await submitDirectTranscript();
+    expect(await pendingResults()).toEqual([{ request_id: "request", transcription_id: "result" }]);
+    const fetchMock = vi.fn().mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(Response.json(savedTranscript));
+    vi.stubGlobal("fetch", fetchMock);
+    await recoverMissingTranscriptCallbacks();
+    expect(fetchMock).not.toHaveBeenCalled();
+    await client.query("update app_private.pending_transcript_results set next_check_at=now() where job_id=$1", [metadata.transcriptJobId]);
+    expect(await invokeSubmission(sweep, {}, {})).toMatchObject({ checkedTranscriptCount: 1, recoveredTranscriptCount: 0 });
+    await recoverMissingTranscriptCallbacks(afterMinutes(20));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(await status()).toBe("processing");
+    expect(send).not.toHaveBeenCalled();
+    expect(await recoverMissingTranscriptCallbacks(afterMinutes(50))).toMatchObject({ recoveredTranscriptCount: 1 });
+    expect(await status()).toBe("ready");
+    expect(await pendingResults()).toEqual([]);
+    expect(await exportTranscriptSection({ teamId, userId, domain: "test.invalid" }, meetingId, "Test"))
+      .toContain("Recovered");
+    const late = normalizeElevenLabsWebhook({ type: "speech_to_text_transcription",
+      data: { request_id: "request", transcription: savedTranscript, webhook_metadata: metadata } });
+    expect(await applyElevenLabsTranscriptEvent(late)).toMatchObject({ action: "skip" });
+    await recoverMissingTranscriptCallbacks(afterMinutes(90));
+    // PostgreSQL's now() stays fixed at the start of this rollback fixture.
+    await client.query("update app_private.meeting_outbox set due_at=now() where meeting_id=$1", [meetingId]);
+    await deliverMeetingTasks(metadata);
+    await deliverMeetingTasks(metadata);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const [job] = (await client.query("select billing_keyterms_used from transcript_jobs where id=$1", [metadata.transcriptJobId])).rows;
+    expect(recordElevenLabsTranscriptUsage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      transcriptJobId: metadata.transcriptJobId, model: "scribe_v3", keytermsUsed: job.billing_keyterms_used,
+    }));
+    const billed = await client.query(`select quantity, model, idempotency_key from provider_usage_events
+      where meeting_id=$1 and category='transcription'`, [meetingId]);
+    expect(billed.rows).toEqual([{ quantity: 15000, model: "scribe_v3",
+      idempotency_key: `elevenlabs:transcription:${metadata.transcriptJobId}` }]);
+    expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      id: `transcript-enrichment:${metadata.transcriptJobId}`,
+      data: expect.objectContaining({ meetingId, transcriptJobId: metadata.transcriptJobId, sendCompletionEmail: true }),
+    }));
+    const rows = await client.query(`select j.provider_job_id,j.status,s.text,s.start_ms,s.end_ms
+      from transcript_jobs j join transcript_segments s on s.job_id=j.id where j.id=$1`, [metadata.transcriptJobId]);
+    expect(rows.rows).toEqual([{ provider_job_id: "request", status: "completed", text: "Recovered", start_ms: 1000, end_ms: 2000 }]);
+  });
+
+  it.each(["missing ID", "replaced", "deleted", "expired receipt", "timed out", "chunked recovery"])(
+    "never fetches a result without a current bound receipt (%s)", async reason => {
+      const { recoverMissingTranscriptCallbacks } = await import("@/lib/transcript-result-recovery");
+      const { reconcileStaleMeetingJobs } = await import("@/lib/stale-meeting-jobs");
+      const { transcriptJobId } = await submitDirectTranscript(reason === "missing ID" ? null : "result");
+      const fetchMock = vi.fn();
+      vi.stubGlobal("fetch", fetchMock);
+      if (reason === "replaced") await job("replace", "queued", 0);
+      if (reason === "deleted") await client.query("delete from meetings where id=$1", [meetingId]);
+      if (reason === "timed out") await reconcileStaleMeetingJobs({ now: afterMinutes(370) });
+      if (reason === "chunked recovery") await client.query("update transcript_jobs set error_message='chunked' where id=$1", [transcriptJobId]);
+      await recoverMissingTranscriptCallbacks(afterMinutes(reason === "expired receipt" ? 370 : 20));
+      expect(await pendingResults()).toEqual([]);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(send).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["request changed", "recording changed", "superseded", "cancelled", "callback completed"])(
+    "checks the receipt again under the timeline lock after the fetch (%s)", async reason => {
+      const { recoverMissingTranscriptCallbacks } = await import("@/lib/transcript-result-recovery");
+      const { recordElevenLabsTranscriptUsage } = await import("@/lib/provider-usage");
+      const { transcriptJobId } = await submitDirectTranscript();
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(savedTranscript)));
+      beforeWrite.mockImplementationOnce(async () => {
+        if (reason === "request changed") await client.query("update transcript_jobs set provider_job_id='other' where id=$1", [transcriptJobId]);
+        if (reason === "recording changed") await client.query("update transcript_jobs set recording_id=null where id=$1", [transcriptJobId]);
+        if (reason === "superseded") await job("replace", "queued", 0);
+        if (reason === "cancelled") await client.query("update meetings set status='cancelled' where id=$1", [meetingId]);
+        if (reason === "callback completed") await client.query("update transcript_jobs set status='completed' where id=$1", [transcriptJobId]);
+      });
+      await recoverMissingTranscriptCallbacks(afterMinutes(20));
+      expect(beforeWrite).toHaveBeenCalledTimes(1);
+      expect((await client.query("select 1 from transcript_segments where meeting_id=$1", [meetingId])).rows).toEqual([]);
+      expect(recordElevenLabsTranscriptUsage).not.toHaveBeenCalled();
+      expect(send).not.toHaveBeenCalled();
+    },
+  );
 
   it("only dispatches an unmeasured recording for the current pending job in its own meeting", async () => {
     const { transcribeAudio } = await import("@/inngest/functions");
@@ -600,6 +803,9 @@ describe.skipIf(!database)("meeting lifecycle on migrated PostgreSQL", () => {
     await submit(old);
     await submit(sent);
     await submit(current, randomUUID());
+    expect(await invokeSubmission(transcribeAudio, {
+      meetingId, transcriptJobId: current, recordingId: randomUUID(), audioUrl: "https://media.test/file.mp3",
+    }, { sendEvent })).toMatchObject({ action: "skipped" });
     await submit(current);
     expect(sendEvent).toHaveBeenCalledTimes(1);
     expect(sendEvent).toHaveBeenCalledWith("queue-chunked-transcription", expect.objectContaining({

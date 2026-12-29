@@ -18,13 +18,13 @@ class SpeakerDisplayProjectionTests(unittest.TestCase):
             "select speaker from readable_transcript_segments", "authorized_meeting", "'shared'"
         )
         self.assertIn("and authorized_meeting", query)
-        self.assertIn("current_completed_transcript_jobs as (", query)
-        self.assertIn("transcript_speaker_names as materialized", query)
+        self.assertIn("current_completed_transcript_jobs as materialized", query)
+        self.assertIn("transcript_speaker_names as (", query)
         self.assertIn("when ms.person_id is not null then app_private.speaker_name(ms.id)", query)
         self.assertIn("else coalesce(ms.display_name, ms.source_label)", query)
         self.assertIn("on ms.meeting_id = cj.meeting_id and ms.job_id = cj.job_id", query)
-        self.assertIn("and sn.meeting_id = ts.meeting_id and sn.job_id = ts.job_id", query)
-        self.assertIn("coalesce(sn.speaker, ts.speaker) as speaker", query)
+        self.assertIn("on ts.meeting_id = sn.meeting_id and ts.job_id = sn.job_id", query)
+        self.assertIn("coalesce(sn.names ->> ts.meeting_speaker_id::text, ts.speaker) as speaker", query)
         self.assertNotIn("speaker_name(ts.meeting_speaker_id)", query)
         with self.assertRaises(ValueError):
             main._validate_agent_sql("select * from transcript_speaker_names")
@@ -33,6 +33,19 @@ class SpeakerDisplayProjectionTests(unittest.TestCase):
         self.assertNotIn("participantEmail", query)
         self.assertNotIn("person_emails", query)
         self.assertNotIn("workspace_people", query)
+
+    def test_history_lookup_groups_speakers_per_job_before_scanning_segments(self):
+        query = main._build_sql_tool_query(
+            "select speaker, count(*) from readable_transcript_segments group by speaker",
+            "authorized_meeting", "'shared'",
+        )
+        names, segments = query.split("readable_transcript_segments as (")
+        self.assertIn("left join meeting_speakers ms", names)
+        self.assertIn("jsonb_object_agg(", names)
+        self.assertIn("filter (where ms.id is not null)", names)
+        self.assertIn("group by cj.meeting_id, cj.job_id", names)
+        self.assertIn("inner join transcript_speaker_names sn on sn.meeting_id = rm.id", segments)
+        self.assertNotIn("sn.id = ts.meeting_speaker_id", segments)
 
     def test_transcripts_include_completed_jobs_from_the_active_generation(self):
         query = main._current_transcript_jobs_query("select id from readable_meetings")

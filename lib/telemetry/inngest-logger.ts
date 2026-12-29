@@ -1,11 +1,15 @@
 import { ConsoleLogger } from "inngest";
 
-// An unsigned GET is a rejected status probe, not a failed job. Rejected POST
-// and PUT requests stay errors because they can mean the engine lost its key.
+import { emitTelemetryLog } from "@/lib/telemetry/server";
+
 class InngestSdkLogger extends ConsoleLogger {
   override error(...args: Parameters<ConsoleLogger["error"]>) {
     if (isUnsignedStatusProbe(args)) {
-      this.warn("Rejected unsigned Inngest status request");
+      // Railway classifies console.warn on stderr as an error.
+      process.stdout.write(JSON.stringify({
+        level: "warn", message: "Rejected unsigned Inngest status request",
+      }) + "\n");
+      emitTelemetryLog({ eventName: "inngest.status.unsigned", severity: "WARN" });
       return;
     }
 

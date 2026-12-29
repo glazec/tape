@@ -24,9 +24,10 @@ test("a private note image survives reload and stays private in storage", async 
     const image = page.getByRole("img", { name: "Pasted note image" });
     await expect(image).toHaveCount(0);
 
-    const saved = page.waitForResponse(response =>
+    const waitForSave = () => page.waitForResponse(response =>
       new URL(response.url()).pathname === noteRoute && response.request().method() === "PUT",
     );
+    const saved = waitForSave();
     await editor.evaluate((element, imageBytes) => {
       const data = new DataTransfer();
       const bytes = Uint8Array.from(atob(imageBytes), character => character.charCodeAt(0));
@@ -45,10 +46,28 @@ test("a private note image survives reload and stays private in storage", async 
     await expect(image).toHaveJSProperty("naturalWidth", 1);
 
     const path = await image.getAttribute("src");
-    const readerRedirect = await reader.request.get(path!, { maxRedirects: 0 });
-    expect(readerRedirect.status()).toBe(307);
-    const denied = await reader.request.get(path!);
-    expect([403, 404]).toContain(denied.status());
+    const readImage = () => owner.request.get(path!, { maxRedirects: 0 });
+    const original = await readImage();
+    expect(original.status()).toBe(200);
+    expect(original.headers()["cache-control"]).toBe("private, no-store");
+    expect(original.headers().location).toBeUndefined();
+    expect(await original.body()).toEqual(Buffer.from(png, "base64"));
+    expect((await reader.request.get(path!, { maxRedirects: 0 })).status()).toBe(404);
+
+    const staleNote = await (await owner.request.get(noteRoute)).json();
+    const removed = waitForSave();
+    await page.getByRole("button", { name: "Remove image" }).click();
+    expect((await removed).ok()).toBe(true);
+    expect((await readImage()).status()).toBe(404);
+    expect((await owner.request.put(noteRoute, { data: staleNote })).status()).toBe(409);
+    expect((await readImage()).status()).toBe(404);
+
+    const restored = waitForSave();
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    expect((await restored).ok()).toBe(true);
+    await expect(image).toHaveJSProperty("naturalWidth", 1);
+    expect(await (await readImage()).body()).toEqual(Buffer.from(png, "base64"));
+    expect((await reader.request.get(path!, { maxRedirects: 0 })).status()).toBe(404);
   } finally {
     await Promise.all([owner.close(), reader.close()]);
   }

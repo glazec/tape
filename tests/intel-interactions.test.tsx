@@ -4,6 +4,20 @@ import { afterEach, expect, it, vi } from "vitest";
 import { IntelSearch } from "@/components/intel-search";
 const catalog = { people: [], intel: [], pending: 0, coverage: "" };
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+it("shows unavailable Intel separately from processing and preserves the People tab", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ catalog: { ...catalog, failed: 2 }, history: [] })));
+  render(<IntelSearch />);
+  expect(await screen.findByText(/Intel is unavailable for 2 meetings/)).toBeTruthy();
+  expect(screen.queryByText(/being processed|are processed|when meeting transcripts are ready/)).toBeNull();
+  fireEvent.click(screen.getByRole("tab", { name: "People" }));
+  expect(screen.queryByText(/Intel is unavailable/)).toBeNull();
+});
+it("shows both current failures and pending work in a mixed catalog", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ catalog: { ...catalog, failed: 1, pending: 2 }, history: [] })));
+  render(<IntelSearch />);
+  expect(await screen.findByText(/Intel is unavailable for 1 meeting\./)).toBeTruthy();
+  expect(screen.getByText(/2 meetings are still being processed/)).toBeTruthy();
+});
 it("announces preparation immediately while the estimate is pending", async () => {
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     if (url.includes("estimate")) return new Promise(() => {});

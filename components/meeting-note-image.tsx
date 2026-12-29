@@ -25,7 +25,7 @@ export function MeetingNoteImage({
 }: {
   blockId: string;
   image: NoteImage;
-  src: string;
+  src?: string;
   uploadStatus?: string;
   onRetry?: () => void;
   onResize?: (width: number) => void;
@@ -46,6 +46,7 @@ export function MeetingNoteImage({
             id={`note-image-${blockId}`}
             type="button"
             aria-label="Enlarge note image"
+            disabled={!src}
             style={{ aspectRatio: image.aspectRatio }}
             className="block w-full cursor-zoom-in rounded-md focus-visible:outline-2 focus-visible:outline-ring"
             onKeyDown={(event) => {
@@ -56,7 +57,9 @@ export function MeetingNoteImage({
             }}
           >
             {/* The source is an authenticated route. Load it directly in the browser. */}
-            {failedSrc === src ? (
+            {!src ? (
+              <span className="block rounded-md bg-muted p-4 text-sm">Image pending save</span>
+            ) : failedSrc === src ? (
               <span className="block rounded-md bg-muted p-4 text-sm">Image unavailable</span>
             ) : (
               // eslint-disable-next-line @next/next/no-img-element

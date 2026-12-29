@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { inngest } from "@/inngest/client";
-import { generateMeetingIntel, INTEL_MAX_FAILURES } from "@/lib/intel/generation";
+import { generateMeetingIntel } from "@/lib/intel/generation";
+import { INTEL_MAX_FAILURES } from "@/lib/intel/limits";
 import { ProviderCreditExhaustedError } from "@/lib/provider-credit";
 
 export const generateIntelOnTranscript = inngest.createFunction({

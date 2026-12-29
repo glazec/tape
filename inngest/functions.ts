@@ -3,6 +3,7 @@ import { SILENT_RECORDING } from "@/lib/silent-transcription";
 import { markTranscriptJobFailedSafely } from "@/lib/transcript-job-failure";
 import { runIntelSearch } from "@/inngest/intel-search";
 import { generateIntelOnTranscript, reconcileMeetingIntel } from "@/inngest/meeting-intel";
+import { processRecallCalendarDelivery } from "@/inngest/recall-calendar-webhook";
 import { listRecallMeetingsToReconcile, reconcileRecallMeeting } from "@/lib/recall-meeting-reconciliation";
 import { z } from "zod";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
@@ -31,6 +32,7 @@ import {
 import {
   getPendingTranscriptSubmission,
   pendingSubmissionCondition,
+  recordTranscriptSubmission,
 } from "@/lib/transcript-submission";
 import { completeUploadedVideoConversion } from "@/lib/transcription-records";
 import { createElevenLabsTranscriptJob } from "@/lib/vendors/elevenlabs";
@@ -195,7 +197,7 @@ export const transcribeAudio = inngest.createFunction(
     try {
       const jobId = data.transcriptJobId;
       const submission = jobId
-        ? await getPendingTranscriptSubmission(data.meetingId, jobId)
+        ? await getPendingTranscriptSubmission(data.meetingId, jobId, data.recordingId)
         : null;
       if (jobId && !submission) {
         return { action: "skipped", reason: "submission_no_longer_pending" };
@@ -258,18 +260,11 @@ export const transcribeAudio = inngest.createFunction(
           }),
       );
 
-      const providerJobId = getProviderJobId(response);
-
-      if (jobId) {
-        await db
-          .update(transcriptJobs)
-          .set({
-            billingKeytermsUsed: keyterms.length > 0,
-            providerJobId,
-            status: providerJobId ? "running" : "queued",
-            updatedAt: new Date(),
-          })
-          .where(pendingSubmissionCondition(data.meetingId, jobId));
+      if (jobId && submission) {
+        await recordTranscriptSubmission({
+          meetingId: data.meetingId, transcriptJobId: jobId, recordingId: submission.recordingId,
+          keytermsUsed: keyterms.length > 0, response,
+        });
       }
 
       return response;
@@ -883,9 +878,11 @@ const reconcileStaleJobs = inngest.createFunction(
   },
   async () => {
     const dispatch = await dispatchQueuedUploadTranscriptions();
+    const { recoverMissingTranscriptCallbacks } = await import("@/lib/transcript-result-recovery");
+    const recovery = await recoverMissingTranscriptCallbacks();
     const reconciliation = await reconcileStaleMeetingJobs();
 
-    return { ...dispatch, ...reconciliation };
+    return { ...dispatch, ...recovery, ...reconciliation };
   },
 );
 
@@ -910,6 +907,7 @@ export const functions = [
   generatePersonTimelineOnMeeting,
   sendLocationReminder,
   reconcileLocationReminderSchedules,
+  processRecallCalendarDelivery,
   syncRecallCalendarsHourly,
   repairCalendarHistory,
   enforceProviderCredit,
@@ -966,22 +964,4 @@ function getErrorMessage(error: unknown) {
   }
 
   return "Transcription failed";
-}
-
-function getProviderJobId(response: unknown) {
-  if (!response || typeof response !== "object") {
-    return null;
-  }
-
-  const candidate = response as Record<string, unknown>;
-
-  if (typeof candidate.request_id === "string") {
-    return candidate.request_id;
-  }
-
-  if (typeof candidate.id === "string") {
-    return candidate.id;
-  }
-
-  return null;
 }

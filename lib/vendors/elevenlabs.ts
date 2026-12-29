@@ -134,6 +134,40 @@ export function getElevenLabsWebhookIdempotencyKey(
   return event.requestId ?? event.transcriptId ?? null;
 }
 
+// The saved result is addressed by transcription_id. request_id identifies
+// the callback and is not a substitute for a missing transcription_id.
+export async function getSavedElevenLabsTranscript(requestId: string, transcriptionId: string) {
+  if (!transcriptionId.trim() || transcriptionId === "." || transcriptionId === "..") return null;
+  const env = elevenLabsApiEnvSchema.parse(process.env);
+  const response = await fetch(
+    `https://api.elevenlabs.io/v1/speech-to-text/transcripts/${encodeURIComponent(transcriptionId)}`,
+    {
+      method: "GET",
+      headers: { "xi-api-key": env.ELEVENLABS_API_KEY },
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(10_000),
+    },
+  );
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(`ElevenLabs result lookup failed with ${response.status}`);
+
+  const saved = z.object({
+    transcription_id: z.literal(transcriptionId).nullish(),
+    request_id: z.literal(requestId).optional(),
+    status: z.literal("completed").optional(),
+    text: z.string().trim().min(1),
+    words: z.array(transcriptionWordSchema),
+    entities: z.array(z.unknown()).nullish(),
+  }).safeParse(await response.json());
+  if (!saved.success) return null;
+  const words = saved.data.words.filter(word => word.type === "word" && word.text.trim());
+  if (!words.length || words.some(word =>
+    word.start == null || word.start < 0 || word.end == null || word.end < word.start
+  )) return null;
+  return saved.data;
+}
+
 // Without webhook_id, ElevenLabs broadcasts the transcript to every speech
 // webhook in the workspace. Metadata alone does not select a destination.
 async function transcriptionWebhookId(apiKey: string, webhookUrl: string) {

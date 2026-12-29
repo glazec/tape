@@ -17,7 +17,7 @@ vi.mock("@/inngest/client", () => ({ inngest: { send: vi.fn() } }));
 import { enqueueIntelSearch, executeIntelSearch, intelJobState, IntelStepStopped, previewIntelSearch, readIntelJob, runIntelJob } from "@/lib/intel/jobs";
 import { searchIntel } from "@/lib/intel/search";
 import { recordOpenRouterCompletionUsage } from "@/lib/provider-usage";
-import { buildCatalog, intelSourceHash, currentIntel } from "@/lib/intel/provenance";
+import { buildCatalog, intelSourceHash, getIntelExtractionState } from "@/lib/intel/provenance";
 const team = "11111111-1111-4111-8111-111111111111";
 const a = "22222222-2222-4222-8222-222222222222";
 const b = "33333333-3333-4333-8333-333333333333";
@@ -60,7 +60,7 @@ describe.skipIf(!enabled)("Intel with real PostgreSQL and caller RLS", () => {
     const stored = { sourceHash: intelSourceHash(meeting), result: { items: [{ kind: "plan", text: "Alex needs inference partners", importance: "normal", speakerSegmentId: segment, segmentIds: [segment] }] } };
     await state.client!.query("UPDATE meetings SET ai_intel=$1::jsonb WHERE id=$2", [JSON.stringify(stored),m]);
     const [readback] = await loadIntelMeetings(workspace);
-    expect(currentIntel(readback)?.items).toHaveLength(1);
+    expect(getIntelExtractionState(readback)).toMatchObject({ status: "ready", ...stored });
     expect(buildCatalog([readback]).intel[0].text).toBe("Alex needs inference partners");
   });
   it("persists private history and blocks another member at the database boundary", async () => {

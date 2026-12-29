@@ -5,7 +5,7 @@ const mocks = vi.hoisted(() => ({
   workspace: vi.fn(),
   access: vi.fn(),
   put: vi.fn(),
-  sign: vi.fn(),
+  read: vi.fn(),
 }));
 vi.mock("@/lib/auth", () => ({ getCurrentUser: mocks.user }));
 vi.mock("@/lib/workspace", () => ({
@@ -14,7 +14,7 @@ vi.mock("@/lib/workspace", () => ({
 vi.mock("@/lib/meeting-notes", () => ({ canReadMeetingNotes: mocks.access }));
 vi.mock("@/lib/r2", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/r2")>(),
-  createReadUrl: mocks.sign,
+  readObject: mocks.read,
   putObject: mocks.put,
 }));
 
@@ -31,11 +31,11 @@ beforeEach(() => {
   mocks.user.mockResolvedValue({ id: "session-user" });
   mocks.workspace.mockResolvedValue({ userId: "owner" });
   mocks.access.mockResolvedValue(true);
-  mocks.sign.mockResolvedValue("https://storage.example.com/signed");
+  mocks.read.mockResolvedValue({ body: new Response(png).body, contentType: "image/png" });
 });
 
 describe("meeting note images", () => {
-  it("uploads and signs image objects only under the current note owner's key", async () => {
+  it("streams a referenced image only under the current note owner's key without a reusable redirect", async () => {
     const upload = await POST(new Request(url, { method: "POST", body: png }), context);
     expect(upload.status).toBe(201);
     const { id } = await upload.json();
@@ -45,18 +45,31 @@ describe("meeting note images", () => {
       contentType: "image/png",
     });
 
-    const redirect = await GET(new Request(`${url}?id=${id}`), context);
-    expect(redirect.status).toBe(307);
-    expect(redirect.headers.get("Cache-Control")).toBe("private, no-store");
-    expect(mocks.sign).toHaveBeenLastCalledWith({
+    const image = await GET(new Request(`${url}?id=${id}`), context);
+    expect(mocks.access).toHaveBeenLastCalledWith({ userId: "owner" }, meetingId, id);
+    expect(image.status).toBe(200);
+    expect(image.headers.has("location")).toBe(false);
+    expect(image.headers.get("Cache-Control")).toBe("private, no-store");
+    expect(image.headers.get("X-Content-Type-Options")).toBe("nosniff");
+    expect(image.headers.get("Content-Type")).toBe("image/png");
+    expect(new Uint8Array(await image.arrayBuffer())).toEqual(png);
+    expect(mocks.read).toHaveBeenLastCalledWith({
       key: `meetings/${meetingId}/notes/owner/${id}`,
+      signal: expect.any(AbortSignal),
     });
-
+    mocks.access.mockResolvedValue(false);
+    expect((await GET(new Request(`${url}?id=${id}`), context)).status).toBe(404);
     mocks.workspace.mockResolvedValue({ userId: "another-reader" });
-    await GET(new Request(`${url}?id=${id}`), context);
-    expect(mocks.sign).toHaveBeenLastCalledWith({
-      key: `meetings/${meetingId}/notes/another-reader/${id}`,
-    });
+    expect((await GET(new Request(`${url}?id=${id}`), context)).status).toBe(404);
+    expect(mocks.access).toHaveBeenLastCalledWith({ userId: "another-reader" }, meetingId, id);
+    expect(mocks.read).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not serve missing objects or unexpected storage content on the app origin", async () => {
+    mocks.read.mockResolvedValueOnce(null);
+    expect((await GET(new Request(`${url}?id=${meetingId}`), context)).status).toBe(404);
+    mocks.read.mockResolvedValueOnce({ body: new Response("<html>").body, contentType: "text/html" });
+    expect((await GET(new Request(`${url}?id=${meetingId}`), context)).status).toBe(404);
   });
 
   it("requires a session and meeting access before touching storage", async () => {
@@ -65,7 +78,7 @@ describe("meeting note images", () => {
     mocks.access.mockResolvedValue(false);
     expect((await GET(new Request(`${url}?id=${meetingId}`), context)).status).toBe(404);
     expect(mocks.put).not.toHaveBeenCalled();
-    expect(mocks.sign).not.toHaveBeenCalled();
+    expect(mocks.read).not.toHaveBeenCalled();
   });
 
   it("rejects unsupported and oversized image data", async () => {

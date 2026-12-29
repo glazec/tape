@@ -192,7 +192,7 @@ Accordions (an inline disclosure, not a menu) change height over 260ms on a mode
 
 ### Navigation
 
-Keep global navigation short and stable. Make the active location clear. The primary create action may use coral; other navigation items should remain quiet. Account actions, including Setup guide and Sign out, live behind the compact account control at the end of the header.
+Keep global navigation short and stable. On narrow screens, keep the full account control visible and let organization controls wrap. Keep the monthly activity table available to screen readers without widening the Person page. Make the active location clear. The primary create action may use coral; other navigation items should remain quiet. Account actions, including Setup guide and Sign out, live behind the compact account control at the end of the header.
 
 Task critical flows such as recording use a focused layout for the entire route, including setup, active recording, and upload. Remove global navigation, provide a clear safe exit before recording starts, and warn before any action would discard unsaved work.
 
@@ -404,6 +404,8 @@ Web and desktop sign in use the existing Google flow. Desktop device credentials
 Share dialogs list participants and recipients separately from inherent workspace administrator access. An empty recipient list must not imply owner-only visibility.
 
 ## Intel search
+
+In the unfiltered Intel tab, show unavailable meetings separately from work in progress. Keep successful cards and People visible. Keep provider errors and transcript details out of the notice.
 
 Show the search box before loading starting points. Show the estimated model cost beside the search action before matching starts. Keep the range with the saved search. Show immediate preparation feedback on the search button and in a status region. Distinguish waiting for a worker from reading meetings. While matching, show completed scoring batches, reserving progress for the final check. An expired time estimate says the search is taking longer than estimated, not that completion is imminent. A late initial catalog response must not replace a newer result catalog. Closing the browser leaves the search running; reopening Intel restores its status or result.
 

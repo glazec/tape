@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { getCurrentMeetingFollowup, getCurrentMeetingConnections, getCurrentMeetingConnectionIds } from "@/lib/meeting-followup-source";
+import { INTEL_MAX_FAILURES, INTEL_MAX_TRANSCRIPT_JSON_LENGTH } from "./limits";
 import { intelExtractionSchema, rankingSchema, type IntelBrowserCatalog, type IntelMeeting, type IntelCard, type Person, type Evidence, type SearchInput, type Match, type Segment } from "./types";
 
 export function intelSourceHash(meeting: IntelMeeting) {
@@ -19,10 +20,22 @@ export function validateExtraction(value: unknown, meeting: IntelMeeting) {
   }
   return result;
 }
-export function currentIntel(meeting: IntelMeeting) {
-  const stored = meeting.aiIntel as { sourceHash?: string; result?: unknown } | null;
-  if (!stored || stored.sourceHash !== intelSourceHash(meeting)) return null;
-  try { return validateExtraction(stored.result, meeting); } catch { return null; }
+export function getIntelExtractionState(meeting: IntelMeeting) {
+  const sourceHash = intelSourceHash(meeting);
+  const stored = meeting.aiIntel as { sourceHash?: string; result?: unknown; failedSourceHash?: string; failures?: number } | null;
+  if (stored?.sourceHash === sourceHash) {
+    try {
+      return { status: "ready", sourceHash, result: validateExtraction(stored.result, meeting) } as const;
+    } catch {
+      // Invalid citations cannot be displayed, even when the transcript still matches.
+    }
+  }
+  const failures = stored?.failedSourceHash === sourceHash ? stored.failures ?? 0 : 0;
+  if (failures >= INTEL_MAX_FAILURES) return { status: "gave_up" } as const;
+  if (JSON.stringify(meeting.segments).length > INTEL_MAX_TRANSCRIPT_JSON_LENGTH) {
+    return { status: "too_long" } as const;
+  }
+  return { status: "pending", sourceHash, failures } as const;
 }
 export function evidenceFor(meeting: IntelMeeting, segmentId: string): Evidence {
   const segment = meeting.segments.find(s => s.id === segmentId);
@@ -46,6 +59,8 @@ export function buildCatalog(meetings: IntelMeeting[], now = new Date()) {
   const sourceMeetings = new Map(meetings.flatMap(m => m.segments.map(s => [s.id, m] as const)));
   const people = new Map<string, Person>();
   const intel: IntelCard[] = [];
+  let pending = 0;
+  let failed = 0;
   for (const meeting of meetings) {
     for (const segment of meeting.segments) {
       if (!segment.speaker || /^(?:unknown(?:\s+speaker)?|speaker(?:[\s_-]*(?:\d+|[a-z]))?)$/i.test(segment.speaker.trim())) continue;
@@ -71,10 +86,15 @@ export function buildCatalog(meetings: IntelMeeting[], now = new Date()) {
       const evidenceMeetings = [...new Set(connection.evidence.flatMap(e => { const source = sourceMeetings.get(e.segmentId); return source ? [source.id] : []; }))];
       people.set(id, { id, name: connection.name ?? "Unnamed contact", detail: [connection.company, connection.title, connection.context].filter(Boolean).join(" · "), kind: "mentioned", relationship: connection.relationship, sourceDate: anchorMeeting.date, sourceMeetingId: anchorMeeting.id, sourceSegmentId: connection.speakerSegmentId, meetingIds: evidenceMeetings, segmentIds: connection.evidence.map(e => e.segmentId) });
     }
-    const extracted = currentIntel(meeting);
-    const sourceHash = extracted ? intelSourceHash(meeting) : "";
     if (new Date(meeting.date) >= since) {
-      for (const item of extracted?.items ?? []) {
+      const state = getIntelExtractionState(meeting);
+      if (state.status !== "ready") {
+        if (state.status === "pending") pending++;
+        else failed++;
+        continue;
+      }
+      const { sourceHash, result } = state;
+      for (const item of result.items) {
         intel.push({ ...item, id: `intel:${meeting.id}:${createHash("sha256").update(JSON.stringify([sourceHash, item])).digest("hex")}`, date: meeting.date,
           speaker: meeting.segments.find(s => s.id === item.speakerSegmentId)!.speaker!,
           evidence: item.segmentIds.map(id => evidenceFor(meeting, id)) });
@@ -82,7 +102,7 @@ export function buildCatalog(meetings: IntelMeeting[], now = new Date()) {
     }
   }
   return { intel: intel.sort((a,b) => b.date.localeCompare(a.date)), people: [...people.values()],
-    pending: meetings.filter(m => !m.personNote && new Date(m.date) >= since && !currentIntel(m)).length,
+    pending, failed,
     coverage: `${meetings.filter(m => !m.personNote).length} accessible meetings. Intel from the past six months; searches rank participants from the past three months. Only confirmed person links combine speaker histories across meetings.` };
 }
 

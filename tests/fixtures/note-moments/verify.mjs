@@ -1,7 +1,25 @@
 import { chromium, expect } from "@playwright/test";
-import { mkdir } from "node:fs/promises";
+import ffmpeg from "ffmpeg-static";
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
+
+async function sampleRecording() {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "tape-moments-"));
+  const name = "Oct 19 2026 at 11-41 AM.m4a";
+  const file = path.join(dir, name);
+  try {
+    execFileSync(ffmpeg, [
+      "-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=16000:cl=mono",
+      "-t", "5128", "-c:a", "aac", file,
+    ]);
+    return { name, mimeType: "audio/mp4", buffer: await readFile(file) };
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
 const output = path.join(
   os.tmpdir(),
   "tape-note-moments-components",
@@ -17,9 +35,7 @@ const page = await browser.newPage({
 const errors = [];
 page.on("pageerror", (error) => errors.push(error.message));
 await page.goto("http://127.0.0.1:8778");
-await page
-  .getByLabel("Recording files")
-  .setInputFiles("/Users/glaze/Downloads/Oct 19 at 11-41 AM.m4a");
+await page.getByLabel("Recording files").setInputFiles(await sampleRecording());
 await expect(page.getByText(/Suggested from filename/)).toBeVisible();
 await expect(
   page.getByRole("radio", { name: /Product review with Maya/ }),
@@ -31,6 +47,7 @@ const media = page.getByLabel("Recording preview");
 await expect
   .poll(() => media.evaluate((element) => element.duration), { timeout: 15000 })
   .toBeGreaterThan(5127);
+const sampleDuration = await media.evaluate((element) => element.duration);
 await page.getByLabel("Jump to time").fill("1:02:34");
 await page.getByRole("button", { name: "Jump", exact: true }).click();
 await expect
@@ -110,7 +127,7 @@ if (errors.length) throw new Error(errors.join("\n"));
 console.log(
   JSON.stringify(
     {
-      sampleDuration: 5127.9,
+      sampleDuration,
       seekSeconds: 3754,
       playback: "advanced",
       widths: [1440, 390, 320],

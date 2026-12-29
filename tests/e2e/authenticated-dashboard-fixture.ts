@@ -21,6 +21,7 @@ export const authenticatedDashboardFixture = {
   meetingId: "00000000-0000-4000-8000-000000000301",
   meetingTitle: "CI Dashboard Review",
   name: "Dashboard Tester",
+  personId: "00000000-0000-4000-8000-000000000601",
   teamId: "00000000-0000-4000-8000-000000000201",
   teamName: "Tape CI",
   userId: "00000000-0000-4000-8000-000000000101",

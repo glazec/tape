@@ -4,14 +4,14 @@ import { z } from "zod";
 import { getCurrentUser } from "@/lib/auth";
 import { canReadMeetingNotes } from "@/lib/meeting-notes";
 import { noteImageMaxBytes } from "@/lib/meeting-note-document";
-import { assertSafeObjectKeySegment, createReadUrl, meetingNoteImagesPrefix, putObject } from "@/lib/r2";
+import { assertSafeObjectKeySegment, meetingNoteImagesPrefix, putObject, readObject } from "@/lib/r2";
 import { getOrCreateWorkspaceForSessionUser } from "@/lib/workspace";
 
 export const runtime = "nodejs";
 
 type Context = { params: Promise<{ meetingId: string }> };
 
-async function authorize(context: Context) {
+async function authorize(context: Context, imageId?: string) {
   const user = await getCurrentUser();
   if (!user) return Response.json({ error: "Unauthorized" }, { status: 401 });
   const { meetingId } = await context.params;
@@ -19,7 +19,7 @@ async function authorize(context: Context) {
     return Response.json({ error: "Meeting not found" }, { status: 404 });
   }
   const workspace = await getOrCreateWorkspaceForSessionUser(user, { meetingId });
-  if (!(await canReadMeetingNotes(workspace, meetingId))) {
+  if (!(await canReadMeetingNotes(workspace, meetingId, imageId))) {
     return Response.json({ error: "Meeting not found" }, { status: 404 });
   }
   assertSafeObjectKeySegment(workspace.userId, "userId");
@@ -73,16 +73,20 @@ export async function POST(request: Request, context: Context) {
 }
 
 export async function GET(request: Request, context: Context) {
-  const prefix = await authorize(context);
-  if (prefix instanceof Response) return prefix;
-
   const id = z.uuid().safeParse(new URL(request.url).searchParams.get("id"));
   if (!id.success) return Response.json({ error: "Image not found" }, { status: 404 });
+  const prefix = await authorize(context, id.data);
+  if (prefix instanceof Response) return prefix;
 
-  return new Response(null, {
-    status: 307,
+  const image = await readObject({ key: `${prefix}/${id.data}`, signal: request.signal });
+  if (!image?.contentType || !["image/png", "image/jpeg", "image/webp"].includes(image.contentType)) {
+    await image?.body.cancel();
+    return Response.json({ error: "Image not found" }, { status: 404 });
+  }
+  return new Response(image.body, {
     headers: {
-      Location: await createReadUrl({ key: `${prefix}/${id.data}` }),
+      "Content-Type": image.contentType,
+      "X-Content-Type-Options": "nosniff",
       "Cache-Control": "private, no-store",
     },
   });

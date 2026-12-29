@@ -128,6 +128,18 @@ async function main() {
         now()
       )
     `,
+    sql`
+    insert into workspace_people (id, team_id, preferred_name)
+    values (${authenticatedDashboardFixture.personId}, ${authenticatedDashboardFixture.teamId}, ${authenticatedDashboardFixture.name})
+    `,
+    sql`
+    insert into person_emails (person_id, team_id, email)
+    values (${authenticatedDashboardFixture.personId}, ${authenticatedDashboardFixture.teamId}, ${authenticatedDashboardFixture.email})
+    `,
+    sql`
+    insert into meeting_attendees (meeting_id, email)
+    values (${authenticatedDashboardFixture.meetingId}, ${authenticatedDashboardFixture.email})
+    `,
   ]);
 
   console.log("Seeded authenticated dashboard E2E fixtures.");

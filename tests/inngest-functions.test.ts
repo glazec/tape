@@ -191,7 +191,7 @@ describe("Inngest functions", () => {
     vi.unstubAllEnvs();
   });
 
-  it("registers non-calendar background workers", async () => {
+  it("registers background workers and their triggers", async () => {
     const { functions } = await import("@/inngest/functions");
 
     expect(
@@ -270,6 +270,10 @@ describe("Inngest functions", () => {
           { event: "meeting/reconcile.location-reminder-schedules" },
           { cron: "5 * * * *" },
         ],
+      },
+      {
+        id: "process-recall-calendar-delivery",
+        triggers: [{ event: "calendar/recall.delivery" }],
       },
       {
         id: "sync-recall-calendars-hourly",

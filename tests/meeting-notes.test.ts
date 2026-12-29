@@ -54,6 +54,17 @@ describe("personal note storage", () => {
     expect(sql.sql).not.toContain('"status"');
   });
 
+  it("requires a current reference in the caller's saved note before reading an image", async () => {
+    const imageId = "11111111-1111-4111-8111-111111111111";
+    expect(await canReadMeetingNotes(workspace, "meeting-one", imageId)).toBe(false);
+    const condition = query(mocks.where.mock.calls[0][0]);
+    expect(condition.sql).toContain('"meeting_access"');
+    expect(condition.sql).toContain('"meeting_notes"."meeting_id" = "meetings"."id"');
+    expect(condition.sql).toContain('"meeting_notes"."user_id" =');
+    expect(condition.sql).toContain('"meeting_notes"."blocks" @>');
+    expect(condition.params).toContain(JSON.stringify([{ image: { id: imageId } }]));
+  });
+
   it("scopes reads to the meeting and current user", async () => {
     expect(await getMeetingNote(workspace, "meeting-one")).toEqual({
       content: "",

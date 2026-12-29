@@ -46,7 +46,11 @@ export function AppShell({
   return (
     <div className="min-h-screen bg-background text-foreground">
       <header className="sticky top-0 z-30 border-b border-border/70 bg-background/90 pt-[env(safe-area-inset-top)] backdrop-blur-md">
-        <div className={cn("mx-auto flex h-14 w-full items-center gap-3 pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] sm:gap-8 sm:pl-[max(1.5rem,env(safe-area-inset-left))] sm:pr-[max(1.5rem,env(safe-area-inset-right))]", wide ? "max-w-6xl" : "max-w-4xl")}>
+        <div className={cn(
+          "mx-auto flex min-h-14 w-full flex-wrap items-center gap-x-3 pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] sm:gap-x-8 sm:pl-[max(1.5rem,env(safe-area-inset-left))] sm:pr-[max(1.5rem,env(safe-area-inset-right))]",
+          "max-[380px]:gap-x-1.5 max-[380px]:pl-[max(0.5rem,env(safe-area-inset-left))] max-[380px]:pr-[max(0.5rem,env(safe-area-inset-right))]",
+          wide ? "max-w-6xl" : "max-w-4xl",
+        )}>
           <Link
             href="/dashboard"
             prefetch={activeHref !== "/dashboard" ? true : null}
@@ -59,7 +63,7 @@ export function AppShell({
           </Link>
           <nav
             aria-label="Primary navigation"
-            className="flex h-full items-stretch gap-4 sm:gap-6"
+            className="flex h-14 items-stretch gap-4 max-[380px]:gap-2 sm:gap-6"
           >
             {visibleNavItems.map((item) => {
               const isActive = activeHref === item.href;
@@ -71,7 +75,7 @@ export function AppShell({
                   data-telemetry-action={`nav_${item.href.slice(1).replaceAll("/", "_")}`}
                   aria-current={isActive ? "page" : undefined}
                   className={cn(
-                    "relative inline-flex min-h-11 items-center text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    "relative inline-flex min-h-11 items-center text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-[380px]:text-xs",
                     isActive
                       ? "font-medium text-foreground after:absolute after:inset-x-0 after:-bottom-px after:h-0.5 after:rounded-full after:bg-foreground"
                       : "text-muted-foreground hover:text-foreground",
@@ -82,7 +86,7 @@ export function AppShell({
               );
             })}
           </nav>
-          <div className="ml-auto flex items-center gap-1">
+          <div className="ml-auto flex max-w-full items-center gap-1">
             {oneSignalExternalId ? <OrganizationSwitcher /> : null}
             {canCreateMeetings ? (
               <div className={cn(wide && "max-sm:hidden")}><NewMeetingMenu active={newMeetingActive} /></div>

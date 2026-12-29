@@ -2,6 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { serve } from "inngest/edge";
 
+const emitTelemetryLog = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/telemetry/server", () => ({ emitTelemetryLog }));
+
 async function sendInngestRequest(
   clientName: "web" | "worker",
   method: string,
@@ -31,6 +34,7 @@ describe.each(["web", "worker"] as const)("%s Inngest request logging", (client)
 
   beforeEach(() => {
     vi.resetModules();
+    emitTelemetryLog.mockClear();
     error.mockReset().mockImplementation(() => undefined);
     warn.mockReset().mockImplementation(() => undefined);
     vi.stubEnv("INNGEST_DEV", "0");
@@ -42,14 +46,23 @@ describe.each(["web", "worker"] as const)("%s Inngest request logging", (client)
     vi.unstubAllEnvs();
   });
 
-  it("rejects an unsigned status request without reporting an error", async () => {
-    const response = await sendInngestRequest(client, "GET");
-
-    expect(response.status).toBe(401);
+  it("rejects an unsigned status probe and logs a structured warning to stdout", async () => {
+    const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    try {
+      const response = await sendInngestRequest(client, "GET");
+      expect(response.status).toBe(401);
+      expect(stdout).toHaveBeenCalledWith(
+        JSON.stringify({ level: "warn", message: "Rejected unsigned Inngest status request" }) + "\n",
+      );
+    } finally {
+      stdout.mockRestore();
+    }
     expect(error).not.toHaveBeenCalled();
-    expect(warn).toHaveBeenCalledWith(
-      "Rejected unsigned Inngest status request",
-    );
+    expect(warn).not.toHaveBeenCalled();
+    expect(emitTelemetryLog).toHaveBeenCalledWith({
+      eventName: "inngest.status.unsigned",
+      severity: "WARN",
+    });
   });
 
   it.each(["POST", "PUT"])("reports an unsigned %s as an error", async (method) => {

@@ -17,7 +17,7 @@ await build({
   platform: "browser",
   jsx: "automatic",
   define: { "process.env.NODE_ENV": '"development"' },
-  alias: { "@": root },
+  alias: { "@": root, "@sentry/nextjs": "@sentry/browser" },
   plugins: [
     {
       name: "next-fixture",

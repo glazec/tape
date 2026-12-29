@@ -659,6 +659,8 @@ def _access_scope_expression(
 
 
 def _build_sql_tool_query(user_sql: str, access_sql: str, access_scope_sql: str) -> str:
+    # PostgreSQL can estimate one current job and rescan every speaker per segment.
+    # Group by job first and let meeting filters push down into the name lookup.
     return f"""
     with readable_meetings as (
         select
@@ -686,21 +688,24 @@ def _build_sql_tool_query(user_sql: str, access_sql: str, access_scope_sql: str)
         where m.status::text <> 'cancelled'
           and {access_sql}
     ),
-    current_completed_transcript_jobs as (
+    current_completed_transcript_jobs as materialized (
         {_current_transcript_jobs_query("select id from readable_meetings")}
     ),
-    transcript_speaker_names as materialized (
+    transcript_speaker_names as (
         select
-            ms.id,
-            ms.meeting_id,
-            ms.job_id,
-            case
-                when ms.person_id is not null then app_private.speaker_name(ms.id)
-                else coalesce(ms.display_name, ms.source_label)
-            end as speaker
+            cj.meeting_id,
+            cj.job_id,
+            jsonb_object_agg(
+                ms.id,
+                case
+                    when ms.person_id is not null then app_private.speaker_name(ms.id)
+                    else coalesce(ms.display_name, ms.source_label)
+                end
+            ) filter (where ms.id is not null) as names
         from current_completed_transcript_jobs cj
-        inner join meeting_speakers ms
+        left join meeting_speakers ms
             on ms.meeting_id = cj.meeting_id and ms.job_id = cj.job_id
+        group by cj.meeting_id, cj.job_id
     ),
     readable_transcript_segments as (
         select
@@ -710,7 +715,7 @@ def _build_sql_tool_query(user_sql: str, access_sql: str, access_scope_sql: str)
             rm.started_at as meeting_started_at,
             rm.created_at as meeting_created_at,
             ts.id as segment_id,
-            coalesce(sn.speaker, ts.speaker) as speaker,
+            coalesce(sn.names ->> ts.meeting_speaker_id::text, ts.speaker) as speaker,
             ts.start_ms,
             ts.end_ms,
             ts.text,
@@ -719,12 +724,9 @@ def _build_sql_tool_query(user_sql: str, access_sql: str, access_scope_sql: str)
             ts.emotion_label,
             ts.emotion_reason
         from readable_meetings rm
-        inner join current_completed_transcript_jobs cj on cj.meeting_id = rm.id
+        inner join transcript_speaker_names sn on sn.meeting_id = rm.id
         inner join transcript_segments ts
-            on ts.meeting_id = rm.id and ts.job_id = cj.job_id
-        left join transcript_speaker_names sn
-            on sn.id = ts.meeting_speaker_id
-            and sn.meeting_id = ts.meeting_id and sn.job_id = ts.job_id
+            on ts.meeting_id = sn.meeting_id and ts.job_id = sn.job_id
     ),
     readable_meeting_entities as (
         select

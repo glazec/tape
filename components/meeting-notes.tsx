@@ -116,7 +116,7 @@ export function MeetingNotes({
   userId: string;
   momentSources?: NoteMomentSource[];
 }) {
-  const { blocks, change, status, loaded, save, reload, retry, requiresSignIn, requireSignIn, restoreSession } =
+  const { blocks, change, status, loaded, savedImageIds, save, reload, retry, requiresSignIn, requireSignIn, restoreSession } =
     useMeetingNote(meetingId, userId);
   const [preview, setPreview] = useState(false);
   const [pasteError, setPasteError] = useState("");
@@ -798,7 +798,9 @@ export function MeetingNotes({
             key={block.id}
             blockId={block.id}
             image={block.image}
-            src={imagePreviews[block.id]?.url ?? `${imagesUrl}?id=${block.image.id}`}
+            src={imagePreviews[block.id]?.url ?? (
+              savedImageIds?.has(block.image.id) ? `${imagesUrl}?id=${block.image.id}` : undefined
+            )}
             uploadStatus={block.pendingImage ? imagePreviews[block.id]?.error ?? "Uploading image…" : undefined}
             onRetry={imagePreviews[block.id]?.error ? () => {
               const upload = imagePreviews[block.id];
@@ -1045,15 +1047,23 @@ export function MeetingNotes({
       {removedImage ? (
         <div className="flex items-center gap-2 text-sm text-muted-foreground">
           <span role="status">Image removed</span>
-          <Button size="sm" variant="ghost" onClick={() => {
-            change((current) => {
-              const next = [...current];
-              const index = next.findIndex((block) => block.id === removedImage.beforeId);
-              next.splice(index < 0 ? removedImage.index : index, 0, removedImage.block);
-              return next;
-            });
-            setRemovedImage(null);
-          }}>Undo</Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            // Blurring the empty editor moves Undo out from under the pointer.
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => {
+              change((current) => {
+                const next = [...current];
+                const index = next.findIndex((block) => block.id === removedImage.beforeId);
+                next.splice(index < 0 ? removedImage.index : index, 0, removedImage.block);
+                return next;
+              });
+              setRemovedImage(null);
+            }}
+          >
+            Undo
+          </Button>
         </div>
       ) : null}
       {content.length >= 19_000 ? (

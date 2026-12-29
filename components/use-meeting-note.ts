@@ -11,6 +11,8 @@ import {
 type Note = { content: string; version: number; blocks: NoteBlock[] };
 export type DraftNoteBlock = NoteBlock & { pendingImage?: true };
 const blocksForSave = (blocks: DraftNoteBlock[]) => blocks.filter((block) => !block.pendingImage);
+const noteImageIds = (blocks: NoteBlock[]) =>
+  new Set(blocks.flatMap((block) => block.image ? [block.image.id] : []));
 type Status =
   | "loading"
   | "idle"
@@ -41,7 +43,8 @@ export function useMeetingNote(meetingId: string, userId: string) {
     { id: "legacy", text: "" },
   ]);
   const [status, setStatus] = useState<Status>("loading");
-  const [loaded, setLoaded] = useState(false);
+  const [savedImageIds, setSavedImageIds] = useState<Set<string> | null>(null);
+  const loaded = savedImageIds !== null;
   const [requiresSignIn, setRequiresSignIn] = useState(false);
   const sessionExpired = useRef(false);
   const requireSignIn = useCallback(() => {
@@ -121,7 +124,7 @@ export function useMeetingNote(meetingId: string, userId: string) {
         );
         retainDraft();
         setBlocks(draft.current);
-        setLoaded(true);
+        setSavedImageIds(noteImageIds(note.blocks));
         setStatus(
           conflict.current
             ? "conflict"
@@ -172,6 +175,7 @@ export function useMeetingNote(meetingId: string, userId: string) {
           ...readNote(result),
           blocks: result.blocks ?? next.blocks,
         };
+        setSavedImageIds(noteImageIds(saved.current.blocks));
         draftVersion.current = saved.current.version;
         retainDraft();
         persistable = blocksForSave(draft.current);
@@ -236,7 +240,7 @@ export function useMeetingNote(meetingId: string, userId: string) {
       /* Storage is optional. */
     }
     setStatus("loading");
-    setLoaded(false);
+    setSavedImageIds(null);
     void load();
   }
 
@@ -248,5 +252,5 @@ export function useMeetingNote(meetingId: string, userId: string) {
     }
   }
 
-  return { blocks, change, status, loaded, save, reload, retry, requiresSignIn, requireSignIn, restoreSession };
+  return { blocks, change, status, loaded, savedImageIds, save, reload, retry, requiresSignIn, requireSignIn, restoreSession };
 }

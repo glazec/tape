@@ -55,7 +55,7 @@ export type Match = z.infer<typeof rankingSchema>["matches"][number] & {
 };
 export type SearchResult = { matches: Match[]; source: { text: string; url?: string }; coverage: string; historyId?: string; historyWarning?: string; catalog?: IntelBrowserCatalog; actualUsd?: number };
 export type HistoryEntry = { savedJob?: boolean; id: string; input: SearchInput; label: string; createdAt: string };
-export type IntelCatalog = { intel: IntelCard[]; people: Person[]; coverage: string; pending: number };
+export type IntelCatalog = { intel: IntelCard[]; people: Person[]; coverage: string; pending: number; failed: number };
 export const relevanceLabels = { expressed_interest: "Expressed interest", related_focus: "Related focus", possible_synergy: "Possible synergy" };
 export const kindLabels = { reported_fact: "Reported fact", anecdote: "Anecdote", plan: "Plan", opinion: "Opinion", insight: "AI insight", number: "Number" };
 

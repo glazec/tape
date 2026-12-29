@@ -38,11 +38,12 @@ describe("background intel generation", () => {
   mocks.createOpenRouterChatCompletion.mockRejectedValue(new Error("OpenRouter model openai/gpt-6-luna failed after 1 attempts: OpenRouter completion stopped at the token limit"));
   expect(await generateMeetingIntel("m1")).toEqual({ status: "failed" });
   const failure = mocks.set.mock.calls[1][0].aiIntel;
-  expect(failure).toMatchObject({ failedSourceHash: intelSourceHash(m), failures: 1 }); expect(failure.failedAt).toBeTruthy();
+  expect(failure).toMatchObject({ failedSourceHash: intelSourceHash(m), failures: 1, failureReason: "token_limit" }); expect(failure.failedAt).toBeTruthy();
  });
  it("records malformed JSON as a terminal failure", async () => {
   mocks.createOpenRouterChatCompletion.mockResolvedValue('{"items":[');
   expect(await generateMeetingIntel("m1")).toEqual({ status: "failed" });
+  expect(mocks.set.mock.calls[1][0].aiIntel.failureReason).toBe("invalid_output");
  });
  it("increments failures for the same transcript", async () => {
   mocks.loadIntelMeetings.mockResolvedValue([{ ...m, aiIntel: { checkedAt: "x", failedSourceHash: intelSourceHash(m), failures: 1 } }]);

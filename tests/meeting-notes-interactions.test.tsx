@@ -120,6 +120,26 @@ describe("meeting notes editor", () => {
     expect(screen.getByRole("button", { name: "Enlarge note image" })).toBeTruthy();
   });
 
+  it("waits for Undo to save before fetching an image whose removal was already saved", async () => {
+    const id = "11111111-1111-4111-8111-111111111111";
+    const note = { content: "Hello", blocks: [
+      { id: "text", text: "Hello" },
+      { id: "image", text: "", image: { id, width: 75 } },
+    ] };
+    const fetchMock = vi.mocked(fetch);
+    fetchMock.mockResolvedValueOnce(Response.json({ ...note, version: 1 }));
+    await open();
+    fetchMock.mockResolvedValueOnce(Response.json({ ...note, blocks: note.blocks.slice(0, 1), version: 2 }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove image" }));
+    await screen.findByText("Saved");
+    fetchMock.mockResolvedValueOnce(Response.json({ ...note, version: 3 }));
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(screen.queryByRole("img", { name: "Pasted note image" })).toBeNull();
+    const restored = await screen.findByRole("img", { name: "Pasted note image" });
+    expect(restored.getAttribute("src")).toContain(id);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
   it("keeps a failed picture visible and can retry without pasting again", async () => {
     await open();
     const fetchMock = vi.mocked(fetch);

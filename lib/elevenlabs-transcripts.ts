@@ -196,6 +196,7 @@ export function buildElevenLabsTranscriptPersistence(
 
 export async function applyElevenLabsTranscriptEvent(
   event: ElevenLabsTranscriptEvent,
+  recoveredTranscriptId?: string,
 ) {
   const meetingId = getMetadataString(
     event.metadata,
@@ -403,6 +404,19 @@ export async function applyElevenLabsTranscriptEvent(
     where id = ${persistence.transcriptJobId}::uuid
       and meeting_id = ${persistence.meetingId}::uuid and status <> 'completed'
       and id in ${currentGenerationJobIdsSubquery(persistence.meetingId)}
+      ${recoveredTranscriptId ? sql`
+        and status = 'running' and provider = 'elevenlabs' and error_message is null
+        and exists (
+          select 1 from app_private.pending_transcript_results p
+          join meetings m on m.id = p.meeting_id and m.status = 'processing'
+          join recordings r on r.id = p.recording_id and r.meeting_id = p.meeting_id
+          where p.job_id = transcript_jobs.id and p.meeting_id = transcript_jobs.meeting_id
+            and p.recording_id = transcript_jobs.recording_id and p.recording_id = ${persistence.recordingId}::uuid
+            and p.request_id = transcript_jobs.provider_job_id and p.request_id = ${persistence.providerJobId}
+            and p.transcription_id = ${recoveredTranscriptId}
+          for update of m
+        )
+      ` : sql``}
     for update
   `);
   const transcriptWriteClaimCondition = sql`current_setting('tape.transcript_write', true) = ${persistence.transcriptJobId}`;

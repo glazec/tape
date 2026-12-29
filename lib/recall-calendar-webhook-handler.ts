@@ -1,9 +1,6 @@
+import { inngest } from "@/inngest/client";
+import { normalizeRecallCalendarWebhook } from "@/lib/recall-calendar";
 import {
-  normalizeRecallCalendarWebhook,
-  processRecallCalendarWebhook,
-} from "@/lib/recall-calendar";
-import {
-  markVendorWebhookEventProcessed,
   MissingWebhookIdempotencyKeyError,
   recordVendorWebhookEvent,
   releaseVendorWebhookEventClaim,
@@ -13,6 +10,8 @@ import {
   webhookVerificationResponse,
 } from "@/lib/webhook-signatures";
 import { logWebhookProcessingError } from "@/lib/webhook-error-logging";
+
+const CALENDAR_DISPATCH_TIMEOUT_MS = 8_000;
 
 export async function handleRecallCalendarWebhook(request: Request) {
   const rawBody = await request.text();
@@ -32,6 +31,10 @@ export async function handleRecallCalendarWebhook(request: Request) {
     return webhookVerificationResponse(error);
   }
 
+  return queueVerifiedRecallCalendarWebhook(body, request.headers);
+}
+
+export async function queueVerifiedRecallCalendarWebhook(body: unknown, headers: Headers) {
   let event: ReturnType<typeof normalizeRecallCalendarWebhook>;
 
   try {
@@ -40,9 +43,7 @@ export async function handleRecallCalendarWebhook(request: Request) {
     return Response.json({ error: "Invalid webhook payload" }, { status: 400 });
   }
 
-  const idempotencyKey = getRecallCalendarWebhookIdempotencyKey(
-    request.headers,
-  );
+  const idempotencyKey = headers.get("webhook-id") ?? headers.get("svix-id") ?? "";
   let processingStartedAt: Date | null = null;
 
   try {
@@ -52,11 +53,10 @@ export async function handleRecallCalendarWebhook(request: Request) {
       idempotencyKey,
       payload: body,
     });
-    let result: Awaited<ReturnType<typeof processRecallCalendarWebhook>> | {
-      action: "duplicate";
-    };
-
-    if (!recorded.shouldProcess && recorded.processed === false) {
+    if (!recorded.shouldProcess) {
+      if (recorded.processed) {
+        return Response.json({ received: true, result: { action: "duplicate" } });
+      }
       return Response.json(
         {
           received: false,
@@ -66,22 +66,18 @@ export async function handleRecallCalendarWebhook(request: Request) {
       );
     }
 
-    if (recorded.shouldProcess) {
-      if (!recorded.processingStartedAt) {
-        throw new Error("Recall calendar webhook processing claim is missing");
-      }
-
-      processingStartedAt = recorded.processingStartedAt;
-      result = await processRecallCalendarWebhook(event);
-      await markVendorWebhookEventProcessed({
-        provider: "recall",
-        idempotencyKey,
-      });
-    } else {
-      result = { action: "duplicate" };
+    if (!recorded.processingStartedAt || !recorded.id) {
+      throw new Error("Recall calendar webhook processing claim is missing");
     }
 
-    return Response.json({ received: true, result });
+    processingStartedAt = recorded.processingStartedAt;
+    await dispatchCalendarDelivery(recorded.id, event.calendarId, processingStartedAt);
+    const requestId = headers.get("x-railway-request-id");
+    console.info("calendar.webhook.queued", {
+      deliveryId: recorded.id,
+      requestId: requestId && /^[\w-]{1,128}$/.test(requestId) ? requestId : undefined,
+    });
+    return Response.json({ received: true, result: { action: "queued" } });
   } catch (error) {
     if (idempotencyKey && processingStartedAt) {
       await releaseVendorWebhookEventClaim({
@@ -111,6 +107,22 @@ export async function handleRecallCalendarWebhook(request: Request) {
   }
 }
 
-function getRecallCalendarWebhookIdempotencyKey(headers: Headers) {
-  return headers.get("webhook-id") ?? headers.get("svix-id") ?? "";
+async function dispatchCalendarDelivery(deliveryId: string, calendarId: string, claimedAt: Date) {
+  // A timed-out send may still arrive. Workers serialize by calendar and recheck the stored receipt.
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const { ids } = await Promise.race([
+      inngest.send({
+        id: `recall-calendar:${deliveryId}:${claimedAt.getTime()}`,
+        name: "calendar/recall.delivery",
+        data: { deliveryId, calendarId },
+      }),
+      new Promise<never>((_, reject) => {
+        timeout = setTimeout(() => reject(new Error("Calendar dispatch timed out")), CALENDAR_DISPATCH_TIMEOUT_MS);
+      }),
+    ]);
+    if (!ids[0]) throw new Error("Calendar dispatch was not confirmed");
+  } finally {
+    clearTimeout(timeout);
+  }
 }

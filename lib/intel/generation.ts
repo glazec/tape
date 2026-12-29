@@ -9,16 +9,12 @@ import { createOpenRouterChatCompletion } from "@/lib/vendors/openrouter";
 import { getOwnedMeetingCondition } from "@/lib/meeting-write-policy";
 import { loadIntelMeetings } from "./store";
 import { verifyIntelClaims } from "./verification";
-import { currentIntel, intelSourceHash, validateExtraction } from "./provenance";
+import { getIntelExtractionState, intelSourceHash, validateExtraction } from "./provenance";
 import { extractionSchemaFor } from "./types";
 
 // Luna extracts candidate claims; Jev verifies them independently. Search
 // keeps its separate model selection in search.ts.
 export const INTEL_MODEL = "openai/gpt-6-luna";
-// A transcript that fails extraction this many times is not retried until it changes.
-export const INTEL_MAX_FAILURES = 2;
-
-type FailureState = { failedSourceHash?: string; failures?: number };
 // The extraction model returned output that cannot be used.
 class IntelExtractionOutputError extends Error {
   constructor(cause: unknown) {
@@ -29,10 +25,10 @@ class IntelExtractionOutputError extends Error {
 // Extraction output that is truncated, malformed or unsupported will not
 // improve on an identical retry. Transport, gateway and verifier errors are
 // rethrown so Inngest retries them.
-function isDeterministicFailure(error: unknown) {
-  if (error instanceof IntelExtractionOutputError) return true;
+function extractionFailureReason(error: unknown) {
+  if (error instanceof IntelExtractionOutputError) return "invalid_output";
   const message = error instanceof Error ? error.message : "";
-  return /stopped at the token limit/i.test(message);
+  return /stopped at the token limit/i.test(message) ? "token_limit" : null;
 }
 export async function generateMeetingIntel(meetingId: string) {
   const workspace = await getMeetingOwnerWorkspace(meetingId);
@@ -47,19 +43,18 @@ export async function generateMeetingIntel(meetingId: string) {
     meeting.aiIntel == null ? isNull(meetings.aiIntel) : eq(meetings.aiIntel, meeting.aiIntel),
   )).returning({ id: meetings.id });
   if (!claimed.length) return { status: "meeting_changed" };
-  if (currentIntel(meeting)) return { status: "already_current" };
-  if (JSON.stringify(meeting.segments).length > 600000) return { status: "too_long" };
-  const sourceHash = intelSourceHash(meeting);
-  const failed = previous as FailureState;
-  const priorFailures = failed.failedSourceHash === sourceHash ? failed.failures ?? 0 : 0;
-  if (priorFailures >= INTEL_MAX_FAILURES) return { status: "gave_up" };
+  const state = getIntelExtractionState(meeting);
+  if (state.status === "ready") return { status: "already_current" };
+  if (state.status !== "pending") return { status: state.status };
+  const { sourceHash, failures } = state;
   await assertWorkspaceHasProviderCredit(workspace);
   let result;
   try {
     result = await extractVerifiedIntel(meeting, meetingId);
   } catch (error) {
-    if (!isDeterministicFailure(error)) throw error;
-    await db.update(meetings).set({ aiIntel: { ...checkpoint, failedSourceHash: sourceHash, failures: priorFailures + 1, failedAt: new Date().toISOString() } })
+    const failureReason = extractionFailureReason(error);
+    if (!failureReason) throw error;
+    await db.update(meetings).set({ aiIntel: { ...checkpoint, failedSourceHash: sourceHash, failures: failures + 1, failureReason, failedAt: new Date().toISOString() } })
       .where(and(getOwnedMeetingCondition(workspace, meetingId), eq(meetings.aiIntel, checkpoint)));
     return { status: "failed" };
   }

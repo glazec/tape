@@ -16,6 +16,32 @@ describe("ElevenLabs vendor", () => {
     vi.resetModules();
   });
 
+  it("looks up the saved transcript by transcription ID without uploading audio again", async () => {
+    vi.stubEnv("ELEVENLABS_API_KEY", "test-key");
+    const saved = { text: "Done", words: [{ type: "word", text: "Done", start: 0, end: 1 }] };
+    const fetchMock = vi.fn().mockResolvedValue(Response.json(saved));
+    vi.stubGlobal("fetch", fetchMock);
+    const { getSavedElevenLabsTranscript } = await import("@/lib/vendors/elevenlabs");
+    await expect(getSavedElevenLabsTranscript("request", "result_1")).resolves.toMatchObject(saved);
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+      "https://api.elevenlabs.io/v1/speech-to-text/transcripts/result_1",
+      expect.objectContaining({ method: "GET", headers: { "xi-api-key": "test-key" },
+        redirect: "error", cache: "no-store", signal: expect.any(AbortSignal) }),
+    );
+  });
+
+  it.each([
+    { transcription_id: "other" }, { request_id: "other" }, { status: "processing" },
+    { text: "" }, { words: [] }, { words: [{ type: "word", text: "missing timestamps" }] },
+  ])("rejects mismatched or incomplete saved transcripts (%j)", async override => {
+    vi.stubEnv("ELEVENLABS_API_KEY", "test-key");
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({
+      text: "Done", words: [{ type: "word", text: "Done", start: 0, end: 1 }], ...override,
+    })));
+    const { getSavedElevenLabsTranscript } = await import("@/lib/vendors/elevenlabs");
+    await expect(getSavedElevenLabsTranscript("request", "result")).resolves.toBeNull();
+  });
+
   it("targets only this app in a workspace with multiple transcription webhooks", async () => {
     vi.stubEnv("ELEVENLABS_API_KEY", "eleven-key\n");
     const fetchMock = vi.fn()

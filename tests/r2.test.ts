@@ -19,6 +19,7 @@ import {
   getObjectMetadata,
   parseR2Env,
   putObject,
+  readObject,
 } from "@/lib/r2";
 
 beforeEach(() => {
@@ -134,6 +135,25 @@ describe("parseR2Env", () => {
 });
 
 describe("R2 operations", () => {
+  it("streams objects with cancellation and distinguishes missing keys from storage failures", async () => {
+    const signal = new AbortController().signal;
+    const input = { key: "meetings/notes/image", signal };
+    const body = new Response("bytes").body;
+    aws.send.mockResolvedValueOnce({
+      Body: { transformToWebStream: () => body },
+      ContentType: "image/png",
+    });
+    expect(await readObject(input)).toEqual({ body, contentType: "image/png" });
+    expect(aws.send).toHaveBeenCalledWith(
+      expect.objectContaining({ input: { Bucket: "recordings", Key: input.key } }),
+      { abortSignal: signal },
+    );
+    aws.send.mockRejectedValueOnce({ name: "NoSuchKey" });
+    expect(await readObject(input)).toBeNull();
+    aws.send.mockRejectedValueOnce(new Error("storage unavailable"));
+    await expect(readObject(input)).rejects.toThrow("storage unavailable");
+  });
+
   it("creates signed upload and read URLs", async () => {
     aws.getSignedUrl.mockResolvedValueOnce("https://upload").mockResolvedValueOnce("https://read");
     await expect(createUploadUrl({ key: "key.mp3", contentType: "audio/mpeg" })).resolves.toBe("https://upload");

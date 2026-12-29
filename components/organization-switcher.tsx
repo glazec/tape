@@ -22,10 +22,10 @@ export function OrganizationSwitcher() {
 
   if (organizations.length < 2) return null;
   return (
-    <div>
+    <div className="min-w-0">
       <select
         aria-label="Organization"
-        className="min-h-9 max-w-48 rounded-md border bg-background px-2 text-sm"
+        className="min-h-9 w-full max-w-48 rounded-md border bg-background px-2 text-sm"
         disabled={saving}
         value={teamId}
         onChange={async (event) => {

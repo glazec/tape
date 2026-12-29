@@ -11,7 +11,7 @@ const people: IntelBrowserPerson[] = [
  { id: "maya", name: "Maya Patel", detail: "Product and distribution", kind: "participant", meetingIds: ["m3"], sourceDate: evidence.date, sourceMeetingId: "m3", sourceSegmentId: "s3" },
  { id: "contact", name: "Unnamed infrastructure contact", detail: "Mentioned by Alex · Advises teams on enterprise security", kind: "mentioned", relationship: "knows", meetingIds: ["m1"], sourceDate: evidence.date, sourceMeetingId: "m1", sourceSegmentId: "s1" },
 ];
-const catalog: IntelBrowserCatalog = { people, pending: 0, coverage: "Fictional fixture: four accessible meetings. No live meeting data.", intel: [
+const catalog: IntelBrowserCatalog = { people, pending: 0, failed: 0, coverage: "Fictional fixture: four accessible meetings. No live meeting data.", intel: [
  { id: "i1", kind: "plan", importance: "high", text: "Alex is looking for inference teams with enterprise customers.", speaker: "Alex Chen", date: evidence.date, evidence: [evidence], speakerSegmentId: "s1", segmentIds: ["s1"] },
  { id: "i2", kind: "anecdote", importance: "high", text: "Two enterprise pilots stalled during security approval, despite strong usage.", speaker: "Maya Patel", date: "2026-10-30T12:00:00Z", evidence: [{ ...evidence, speaker: "Maya Patel", text: "Two of our pilots stalled in security review." }], speakerSegmentId: "s1", segmentIds: ["s1"] },
  { id: "i3", kind: "opinion", importance: "normal", text: "Distribution is becoming a more durable advantage than model performance.", speaker: "Alex Chen", date: "2026-10-28T12:00:00Z", evidence: [evidence], speakerSegmentId: "s1", segmentIds: ["s1"] },

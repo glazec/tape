@@ -47,7 +47,7 @@ function EvidenceList({ evidence }: { evidence: Evidence[] }) {
     </a>
   </blockquote>)}</div>;
 }
-const emptyCatalog: IntelCatalog = { people: [], intel: [], pending: 0, coverage: "" };
+const emptyCatalog: IntelCatalog = { people: [], intel: [], pending: 0, failed: 0, coverage: "" };
 type Estimate = { lowUsd: number; highUsd: number; expectedUsd?: number; seconds?: number; batches?: number };
 // Searches expected to cost less than this start without a confirmation step.
 const CONFIRM_ABOVE_USD = 1;
@@ -421,14 +421,19 @@ export function IntelSearch({ historyCacheKey }: { historyCacheKey?: string } = 
           {tab === "intel" && <select aria-label="Sort intel" className="mb-3 bg-transparent text-xs text-muted-foreground" value={sort} onChange={event => setSort(event.target.value)}><option value="important">Important first</option><option value="recent">Newest first</option></select>}
         </div>
         <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
-          {tab === "intel" ? <div className="space-y-1">{filteredIntel.slice(0,30).map(item => <div key={item.id} className="py-5">
+          {tab === "intel" ? <div className="space-y-1">
+            {!text && catalog.failed > 0 && <p className="py-3 text-sm leading-6 text-muted-foreground" role="status">
+              Intel is unavailable for {catalog.failed} {catalog.failed === 1 ? "meeting" : "meetings"}. You can still read the transcripts.
+              {catalog.pending > 0 && <> {catalog.pending} {catalog.pending === 1 ? "meeting is" : "meetings are"} still being processed.</>}
+            </p>}
+            {filteredIntel.slice(0,30).map(item => <div key={item.id} className="py-5">
             <button type="button" onClick={() => { setSelected({ kind: "intel", id: item.id }); setText(""); void run({ kind: "intel", id: item.id }); }} className="group w-full rounded text-left outline-none focus-visible:ring-2 focus-visible:ring-ring">
               <div className="mb-2 flex items-center gap-2 text-xs text-muted-foreground"><span>{kindLabels[item.kind]}</span><span aria-hidden="true">·</span><span>{dateLabel(item.date)}</span></div>
               <div className="flex items-start gap-5"><p className="flex-1 text-[15px] leading-6 group-hover:underline group-hover:underline-offset-4">{item.text}</p><ArrowUpRight aria-hidden="true" className="mt-1 size-4 shrink-0 text-muted-foreground" /></div>
               <p className="mt-2 text-xs text-muted-foreground">{item.speaker} · {item.evidence[0]?.meetingTitle}</p>
             </button>
             <details className="tape-accordion mt-3"><summary className="flex min-h-11 w-fit cursor-pointer items-center text-xs text-muted-foreground underline underline-offset-4">View source</summary><div className="mt-3"><EvidenceList evidence={item.evidence} /></div></details>
-          </div>)}{!filteredIntel.length && <div className="py-10 text-sm leading-6 text-muted-foreground">{text ? "No intel matches this text. Submit it to find interested people." : catalog.pending ? "Intel will appear as your meetings are processed. You can already search with a person, content, or a link." : "Intel will appear here when meeting transcripts are ready."}</div>}
+          </div>)}{!filteredIntel.length && (text || !catalog.failed) && <div className="py-10 text-sm leading-6 text-muted-foreground">{text ? "No intel matches this text. Submit it to find interested people." : catalog.pending ? "Intel will appear as your meetings are processed. You can already search with a person, content, or a link." : "Intel will appear here when meeting transcripts are ready."}</div>}
           {filteredIntel.length > 30 && <p className="py-3 text-xs text-muted-foreground">Showing 30 of {filteredIntel.length}. Type above to narrow the list.</p>}</div>
           : <div className="space-y-1">{filteredPeople.slice(0,30).map(([key, group]) => {
             const [candidate] = group;

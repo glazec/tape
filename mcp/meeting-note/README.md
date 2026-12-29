@@ -44,6 +44,8 @@ Run the MCP suite from the repository root:
 npm run test:mcp
 ```
 
+Set `MCP_TEST_DATABASE_URL` to a disposable, fully migrated local PostgreSQL database to include the transcript history regression. The test login must be able to seed fixtures and assume `tape_authenticated` and `tape_mcp`. The test rolls back its transaction. It checks current speaker names, replacements, appended recordings, and revoked meeting access.
+
 ## Production
 
 Deploy the MCP and image worker as separate services in one Railway project named `tape`. This keeps the MCP OAuth volume attached to the MCP service while the stateless image worker can sleep and scale independently.

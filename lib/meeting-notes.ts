@@ -12,12 +12,22 @@ import type { WorkspaceContext } from "@/lib/workspace";
 export async function canReadMeetingNotes(
   workspace: WorkspaceContext,
   meetingId: string,
+  imageId?: string,
 ) {
   const rows = await db
     .select({ id: meetings.id })
     .from(meetings)
     .where(
-      and(eq(meetings.id, meetingId), getReadableMeetingsCondition(workspace)),
+      and(
+        eq(meetings.id, meetingId),
+        getReadableMeetingsCondition(workspace),
+        imageId === undefined ? undefined : sql`exists (
+          select 1 from ${meetingNotes}
+          where ${meetingNotes.meetingId} = ${meetings.id}
+            and ${meetingNotes.userId} = ${workspace.userId}
+            and ${meetingNotes.blocks} @> ${JSON.stringify([{ image: { id: imageId } }])}::jsonb
+        )`,
+      ),
     )
     .limit(1);
   return Boolean(rows[0]);

@@ -239,9 +239,9 @@ export async function processRecallCalendarWebhook(
     return processRecallCalendarUpdate(event.calendarId);
   }
 
-  const connection = await findConnectionByRecallCalendarId(event.calendarId);
+  const original = await findConnectionByRecallCalendarId(event.calendarId);
 
-  if (!connection) {
+  if (!original) {
     return { action: "skipped" as const, reason: "unknown_calendar" as const };
   }
 
@@ -249,6 +249,16 @@ export async function processRecallCalendarWebhook(
     calendarId: event.calendarId,
     updatedAtGte: event.lastUpdatedTs ?? undefined,
   });
+  // A manual or hourly sync can replace a disconnected calendar during the provider request.
+  const connection = await findConnectionByRecallCalendarId(event.calendarId);
+  if (
+    !connection ||
+    connection.id !== original.id ||
+    connection.userId !== original.userId ||
+    connection.teamId !== original.teamId
+  ) {
+    return { action: "skipped" as const, reason: "calendar_replaced" as const };
+  }
   const changes = events.map(normalizeRecallCalendarEvent).filter((event) => event !== null);
   await syncCalendarChanges(connection, changes);
 
@@ -561,6 +571,9 @@ async function advanceRecallCalendarSyncCursor(
     .where(
       and(
         eq(calendarConnections.id, connection.id),
+        eq(calendarConnections.userId, connection.userId),
+        eq(calendarConnections.teamId, connection.teamId),
+        connection.recallCalendarId ? eq(calendarConnections.recallCalendarId, connection.recallCalendarId) : undefined,
         or(
           isNull(calendarConnections.recallCalendarLastSyncedAt),
           lt(calendarConnections.recallCalendarLastSyncedAt, cursor),

@@ -46,15 +46,17 @@ export function PersonActivity({ months }: { months: ActivityMonth[] }) {
         {focus ? <span className="text-foreground/80">{focus.label} · {focus.count} {focus.count === 1 ? "meeting" : "meetings"} · {formatDuration(focus.ms)}</span> : null}
         <AppLabel as="span">Now</AppLabel>
       </p>
-      <table className="sr-only">
-        <caption>Meetings and time together by month, last 12 months</caption>
-        <thead><tr><th>Month</th><th>Meetings</th><th>Time</th></tr></thead>
-        <tbody>
-          {months.map(month => (
-            <tr key={month.key}><td>{month.label}</td><td>{month.count}</td><td>{formatDuration(month.ms)}</td></tr>
-          ))}
-        </tbody>
-      </table>
+      <div className="sr-only">
+        <table>
+          <caption>Meetings and time together by month, last 12 months</caption>
+          <thead><tr><th>Month</th><th>Meetings</th><th>Time</th></tr></thead>
+          <tbody>
+            {months.map(month => (
+              <tr key={month.key}><td>{month.label}</td><td>{month.count}</td><td>{formatDuration(month.ms)}</td></tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </figure>
   );
 }

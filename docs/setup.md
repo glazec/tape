@@ -612,6 +612,12 @@ This is the cloud bot continuation flow. Existing native recorder uploads and re
 
 ## Recall notification recovery
 
+Apply migration `0091_transcript_result_recovery` before deploying the Web service. Run `npm run inngest:sync` with the deployed environment and confirm `process-recall-calendar-delivery` and `reconcile-stale-meeting-jobs` are registered. Deploy the MCP service separately for the transcript query change. The unsigned status log change also requires rebuilding the media worker.
+
+Both signed calendar endpoints persist a receipt and wait up to eight seconds for the queue to acknowledge `calendar/recall.delivery`. The worker serializes deliveries per calendar and retries failures. A queued response confirms acceptance. Verify completion using the receipt ID, its `processed_at` timestamp and the connection’s sync cursor. A failed enqueue returns an error so the provider can retry.
+
+For asynchronous speech requests, the worker stores the request and result IDs together in a private receipt. The existing 15 minute sweep checks up to four current jobs per run, beginning at least 15 minutes after submission and spacing checks by at least 30 minutes. [ElevenLabs](https://elevenlabs.io/docs/api-reference/speech-to-text/get) requires the transcription ID to retrieve a saved result. Requests without that ID still rely on their callback. A lookup neither resubmits audio nor extends the six hour timeout. The regular completion flow handles followups and eligible notifications.
+
 Configure the Recall dashboard endpoint against the current production `NEXT_PUBLIC_APP_URL` at `/api/recall/webhook`. Do not leave it on an obsolete hosting provider domain. This endpoint accepts both bot/recording events and signed Calendar V2 events; the dedicated calendar route remains supported. After changing the endpoint, verify a real delivery returns 200 and reaches `vendor_webhook_events`.
 
 Register `reconcile-recall-meetings` with Inngest after deployment. It runs every five minutes and accepts `meeting/reconcile.recall` for an immediate recovery pass. It checks up to 100 oldest-updated unresolved bot meetings from the past 30 days, verifies recording readiness, and reuses the recording and transcription job. Inngest event IDs deduplicate interrupted queued dispatches. Per-meeting durable steps isolate failures; failed steps retry and surface a failed run rather than silently reporting success.

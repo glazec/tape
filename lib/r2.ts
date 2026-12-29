@@ -140,6 +140,21 @@ export async function createReadUrl(input: CreateReadUrlInput) {
   return getSignedUrl(client, command, { expiresIn: 900 });
 }
 
+export async function readObject({ key, signal }: { key: string; signal: AbortSignal }) {
+  const { R2_BUCKET } = parseR2Env(process.env);
+  try {
+    const object = await createR2Client().send(
+      new GetObjectCommand({ Bucket: R2_BUCKET, Key: key }),
+      { abortSignal: signal },
+    );
+    if (!object.Body) return null;
+    return { body: object.Body.transformToWebStream(), contentType: object.ContentType };
+  } catch (error) {
+    if (isNotFoundError(error)) return null;
+    throw error;
+  }
+}
+
 export async function getObjectMetadata(input: GetObjectMetadataInput) {
   const client = createR2Client();
   const env = parseR2Env(process.env);
