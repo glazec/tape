@@ -285,6 +285,29 @@ describe("meeting followup interaction", () => {
     expect(screen.queryByRole("button", { name: "Regenerate" })).toBeNull();
   });
 
+  it("shows results before unstarted questions and keeps the report separate from the prompt", async () => {
+    const answer = "Costs fell. The sample is small.";
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json([
+      null, { status: "completed", answer, report: answer + "\n---\n# Cost comparison\n\n## Verified figures\nDetails." },
+    ])));
+    render(<MeetingFollowup {...props} initialResult={{ ...result, research: [
+      { ...research, question: "What remains open?" }, research,
+    ] }} />);
+    await screen.findByText("1/1 complete");
+    expect(screen.getByText(answer)).toBeTruthy();
+    const heading = screen.getByText("Cost comparison");
+    fireEvent.click(heading.closest("summary")!);
+    expect(heading.closest("details")?.open).toBe(true);
+    expect(heading.closest("details")?.textContent).toContain(research.context);
+    const more = screen.getByText("1 more question");
+    expect(more.closest("details")?.open).toBe(false);
+    fireEvent.click(more);
+    expect(screen.getByText("What remains open?")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "View full report" }));
+    expect((await screen.findByRole("dialog")).textContent).toContain("Verified figures");
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  });
+
   it("reports clipboard failure without claiming success and allows retry", async () => {
     const writeText = vi.fn().mockRejectedValueOnce(new Error("denied")).mockResolvedValue(undefined);
     vi.stubGlobal("navigator", { clipboard: { writeText } });

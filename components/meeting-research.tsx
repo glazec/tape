@@ -1,9 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { LoaderCircle } from "kubai-icons-react/line";
+import { useEffect, useId, useState, type ReactNode } from "react";
+import { ArrowUpRight, ChevronDown, Copy, LoaderCircle, X } from "kubai-icons-react/line";
 import { Dialog, DialogClose, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { NoteMarkdown } from "@/components/note-markdown";
+
+import { appLabelClassName } from "@/components/app-label";
+import type { MeetingFollowup } from "@/lib/meeting-followup";
 
 const labels = {
   queued: ["Queued", "排队中"],
@@ -13,7 +16,6 @@ const labels = {
   incomplete: ["Needs more information", "待补充"],
   failed: ["Research failed", "研究失败"],
   unavailable: ["Status unavailable", "状态暂不可用"],
-  idle: ["Not started", "未开始"],
 };
 
 type Research = { status: keyof typeof labels; answer: string | null; report: string | null };
@@ -50,38 +52,133 @@ export function useMeetingResearch(meetingId: string, sourceHash: string, enable
   return enabled && state?.url === url ? state.items : undefined;
 }
 
-export function MeetingResearch({ item, question, chinese }: {
-  item: Research | null | undefined;
-  question: string;
+type Question = MeetingFollowup["research"][number];
+
+function reportParts(item: Research | null | undefined) {
+  const [summary, ...sections] = (item?.report ?? "").split(/^---[ \t]*\r?$/m);
+  const body = sections.join("\n---\n").trim();
+  const heading = item?.status === "completed" ? body.match(/^# +([^\n]+)\n+/) : null;
+  return { summary, title: heading?.[1].trim(), body: body.slice(heading?.[0].length ?? 0) };
+}
+
+export function MeetingResearchList({ questions, research, chinese, copyResearch, renderSources }: {
+  questions: Question[];
+  research: ReturnType<typeof useMeetingResearch>;
   chinese: boolean;
+  copyResearch: (question: Question) => void;
+  renderSources: (question: Question) => ReactNode;
 }) {
-  const [open, setOpen] = useState(false);
-  const status = item?.status ?? "idle";
-  if (item === undefined) return null;
-  return (
-    <div className="mb-2 space-y-1.5">
-      <div className="flex flex-wrap items-center gap-x-3 text-xs font-medium text-muted-foreground">
-        <span role="status" className="inline-flex items-center gap-1.5">
-          {active(item) ? <LoaderCircle aria-hidden="true" className="size-3 motion-safe:animate-spin" /> :
-            <span aria-hidden="true" className={`size-1.5 rounded-full ${status === "completed" ? "bg-emerald-600" : status === "failed" || status === "incomplete" ? "bg-amber-500" : "bg-current"}`} />}
-          {labels[status][chinese ? 1 : 0]}
-        </span>
-        {item?.report ? (
-          <Dialog open={open} onOpenChange={setOpen}>
-            <button type="button" className="min-h-7 cursor-pointer text-foreground underline underline-offset-4" aria-haspopup="dialog" onClick={() => setOpen(true)}>
-              {chinese ? "查看全文" : "View full report"}
-            </button>
-            <DialogContent className="max-h-[85dvh] max-w-3xl overflow-y-auto sm:p-8">
-              <div className="mb-5 flex items-start justify-between gap-4">
-                <DialogTitle className="break-words text-lg font-semibold">{question}</DialogTitle>
-                <DialogClose className="shrink-0 cursor-pointer text-sm text-muted-foreground hover:text-foreground">{chinese ? "关闭" : "Close"}</DialogClose>
+  const id = useId();
+  const rows = questions.map((question, index) => ({ question, index, item: research?.[index] }));
+  const started = rows.filter(row => row.item);
+  const remaining = rows.filter(row => !row.item);
+  const completed = started.filter(row => row.item?.status === "completed").length;
+  const t = (en: string, zh: string) => chinese ? zh : en;
+
+  function list(items: typeof rows) {
+    return (
+      <ul role="list" className="divide-y divide-border/60">
+        {items.map(({ question, index, item }) => {
+          const status = item?.status ?? "unavailable";
+          const { title } = reportParts(item);
+          const compact = title && title.length < question.question.length && (!chinese || /[一-鿿]/.test(title));
+          const description = `${id}-research-${index}`;
+          return (
+            <li key={index} className="min-w-0 py-4 first:pt-3">
+              <details className="group/scope">
+                <summary className="flex cursor-pointer list-none items-start gap-2 rounded-sm [&::-webkit-details-marker]:hidden">
+                  <h4 className="flex-1 text-pretty text-[15px] font-medium leading-[1.55] [overflow-wrap:anywhere]">{compact ? title : question.question}</h4>
+                  <ChevronDown aria-hidden="true" className="mt-1 size-4 shrink-0 text-muted-foreground/70 transition-transform group-open/scope:rotate-180" />
+                </summary>
+                <div className="my-3 space-y-1.5 border-l-2 pl-4 leading-6 text-muted-foreground [overflow-wrap:anywhere]">
+                  {compact && <p className="font-medium text-foreground">{question.question}</p>}
+                  <p>{question.context}</p>
+                  <p id={description}>{question.evidenceToCollect}</p>
+                </div>
+              </details>
+              {item?.answer && status === "completed" ? (
+                <p className="mt-1.5 leading-6 text-foreground/75 [overflow-wrap:anywhere]">{item.answer}</p>
+              ) : null}
+              <div className="relative mt-1.5 flex min-h-9 flex-wrap items-center gap-x-3 pr-10 text-xs sm:min-h-7 sm:gap-x-4 text-muted-foreground">
+                {item || research === null ? (
+                  <span role="status" className="inline-flex min-h-9 items-center gap-1.5 sm:min-h-7">
+                    {active(item ?? null) ? <LoaderCircle aria-hidden="true" className="size-3 motion-safe:animate-spin" /> :
+                      <span aria-hidden="true" className={`size-1.5 rounded-full ${status === "completed" ? "bg-emerald-600" : "bg-amber-500"}`} />}
+                    {labels[status][chinese ? 1 : 0]}
+                  </span>
+                ) : null}
+                {item?.report ? <Report item={item} question={question.question} chinese={chinese} /> : null}
+                <div className="flex min-w-0">{renderSources(question)}</div>
+                <button
+                  type="button"
+                  onClick={() => copyResearch(question)}
+                  aria-label={chinese ? `复制研究问题：${question.question}` : `Copy research prompt: ${question.question}`}
+                  title={t("Copy question and meeting context", "复制问题和会议背景")}
+                  aria-describedby={description}
+                  className="absolute right-0 top-0 inline-flex size-9 cursor-pointer items-center justify-center rounded-md hover:bg-muted hover:text-foreground sm:size-7"
+                >
+                  <Copy aria-hidden="true" className="size-3.5" />
+                </button>
               </div>
-              <NoteMarkdown>{item.report.replace(/\n---\r?\n/, "\n\n---\n\n")}</NoteMarkdown>
-            </DialogContent>
-          </Dialog>
-        ) : null}
+            </li>
+          );
+        })}
+      </ul>
+    );
+  }
+
+  return (
+    <section className="max-w-[66ch] text-sm" aria-labelledby="research">
+      <div className="flex items-center gap-3">
+        <h3 id="research" className={`scroll-mt-20 ${appLabelClassName}`}>
+          {started.length ? t("Research", "研究") : t("Potential research", "待研究问题")}
+        </h3>
+        {started.length > 0 && (
+          <span className="inline-flex items-center gap-2 text-xs tabular-nums text-muted-foreground">
+            <span className="flex gap-0.5" aria-hidden="true">
+              {started.map(({ item, index }) => <span key={index} className={`h-1 w-3 rounded-full ${item?.status === "completed" ? "bg-emerald-600" : "bg-muted-foreground/25"}`} />)}
+            </span>
+            {completed}/{started.length} {t("complete", "已完成")}
+          </span>
+        )}
       </div>
-      {item?.answer ? <p className="break-words leading-6">{item.answer}</p> : null}
-    </div>
+      {list(started.length ? started : rows)}
+      {started.length && remaining.length ? (
+        <details className="group/more border-t border-border/60">
+          <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
+            <ChevronDown className="size-3.5 transition-transform group-open/more:rotate-180" aria-hidden="true" />
+            {t(`${remaining.length} more ${remaining.length === 1 ? "question" : "questions"}`, `另有 ${remaining.length} 个待研究问题`)}
+          </summary>
+          {list(remaining)}
+        </details>
+      ) : null}
+    </section>
+  );
+}
+
+function Report({ item, question, chinese }: { item: Research; question: string; chinese: boolean }) {
+  const [open, setOpen] = useState(false);
+  const completed = item.status === "completed";
+  const { summary, body, title } = reportParts(item);
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <button type="button" className="inline-flex min-h-9 cursor-pointer items-center gap-1 font-medium text-foreground hover:underline hover:underline-offset-4 sm:min-h-7" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+        {completed ? (chinese ? "查看全文" : "View full report") : (chinese ? "查看草稿" : "View draft")}
+        <ArrowUpRight aria-hidden="true" className="size-3.5" />
+      </button>
+      <DialogContent className="flex max-h-[88dvh] max-w-3xl flex-col overflow-hidden rounded-2xl p-0">
+        <div className="flex shrink-0 items-center justify-between border-b px-5 py-2 sm:px-8">
+          <span className={appLabelClassName}>{labels[item.status][chinese ? 1 : 0]}</span>
+          <DialogClose aria-label={chinese ? "关闭" : "Close"} className="flex size-9 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"><X className="size-4" /></DialogClose>
+        </div>
+        <article className="min-h-0 overflow-y-auto overscroll-contain px-5 py-6 sm:px-10 sm:py-8">
+          <DialogTitle className="text-pretty text-xl font-semibold leading-snug [overflow-wrap:anywhere]">{title ?? question}</DialogTitle>
+          {completed && body ? (
+            <div className="my-5 border-l-2 border-emerald-600/60 pl-4"><NoteMarkdown>{summary}</NoteMarkdown></div>
+          ) : null}
+          <NoteMarkdown>{completed && body ? body : item.report ?? ""}</NoteMarkdown>
+        </article>
+      </DialogContent>
+    </Dialog>
   );
 }

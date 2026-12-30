@@ -1,12 +1,12 @@
 "use client";
 
-import { MeetingResearch, useMeetingResearch } from "@/components/meeting-research";
+import { MeetingResearchList, useMeetingResearch } from "@/components/meeting-research";
 import { pollMeetingStatus } from "@/lib/poll-meeting-status";
 import { appLabelClassName } from "@/components/app-label";
 import { useEffect, useId, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Popover } from "@base-ui/react/popover";
-import { Check, Copy, LoaderCircle, Pencil, Sparkles } from "kubai-icons-react/line";
+import { Check, LoaderCircle, Pencil, Sparkles } from "kubai-icons-react/line";
 
 import { TodoStatusButton } from "@/components/todo-status-button";
 import type { TodoStatus } from "@/lib/people";
@@ -521,39 +521,13 @@ export function MeetingFollowup({
                 </div>
               ) : null}
               {result.research?.length ? (
-                <div>
-                  <h3 id="research" className={SUBHEAD}>{t("Potential research", "待研究问题")}</h3>
-                  <ul role="list" className="max-w-[60ch] space-y-3 text-sm">
-                    {result.research.map((item, index) => (
-                      <li className="-mx-3 min-w-0 rounded-lg px-3 pt-2 pb-1 transition-colors hover:bg-muted/40" key={index}>
-                        <button
-                          type="button"
-                          onClick={() => void copyResearch(item)}
-                          aria-label={chinese ? `复制研究问题：${item.question}` : `Copy research prompt: ${item.question}`}
-                          title={t("Copy question and meeting context", "复制问题和会议背景")}
-                          aria-describedby={`${headingId}-research-${index}`}
-                          className="flex min-h-11 w-full cursor-pointer items-start gap-3 rounded-md text-left leading-6 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                        >
-                          <span className="min-w-0 flex-1 break-words text-pretty">
-                            <span className="block font-semibold">
-                              {item.question}
-                              <Copy aria-hidden="true" className="ml-2 inline size-3.5 align-[-0.125em] text-muted-foreground" />
-                            </span>
-                            <span
-                              id={`${headingId}-research-${index}`}
-                              className={research?.[index]?.answer ? "sr-only" : "block text-muted-foreground"}
-                            >
-                              {item.evidenceToCollect}
-                            </span>
-                          </span>
-                        </button>
-                        <MeetingResearch question={item.question} chinese={chinese}
-                          item={research === null ? { status: "unavailable", answer: null, report: null } : research?.[index]} />
-                        <div className="flex text-xs text-muted-foreground">{renderEvidence(item.evidence, true)}</div>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
+                <MeetingResearchList
+                  questions={result.research}
+                  research={research}
+                  chinese={chinese}
+                  copyResearch={copyResearch}
+                  renderSources={item => renderEvidence(item.evidence, true)}
+                />
               ) : null}
             </div>
           </>
