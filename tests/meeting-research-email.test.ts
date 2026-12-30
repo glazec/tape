@@ -17,13 +17,17 @@ vi.mock("@/lib/meeting-participant-access", () => mocks);
 vi.mock("@/lib/vendors/resend", () => mocks);
 import { sendReadyResearchEmails } from "@/lib/meeting-research-email";
 
+function pendingDigest() {
+  mocks.db.execute.mockResolvedValueOnce({ rows: [{ meeting_id: "meeting", source_hash: "hash" }] })
+    .mockResolvedValueOnce({}).mockResolvedValueOnce({ rows: [{ email: "owner@example.org" }] })
+    .mockResolvedValueOnce({ rows: ["owner", "member", "revoked", "partial"].map(id => ({ id, email: id + "@example.org" })) });
+}
+
 beforeEach(() => {
   vi.stubEnv("RESEND_API_KEY", "test");
   vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://example.org");
   vi.stubEnv("CAPY_RESEARCH_OWNER_ID", "owner");
-  mocks.db.execute.mockResolvedValueOnce({ rows: [{ meeting_id: "meeting", source_hash: "hash" }] })
-    .mockResolvedValueOnce({}).mockResolvedValueOnce({ rows: [{ email: "owner@example.org" }] })
-    .mockResolvedValueOnce({ rows: ["owner", "member", "revoked", "partial"].map(id => ({ id, email: id + "@example.org" })) });
+  pendingDigest();
   mocks.getMeetingOwnerWorkspace.mockResolvedValue({ userId: "owner", teamId: "team" });
   mocks.getComposedMeetingForFollowup.mockImplementation(({ userId }) =>
     userId === "revoked" ? null : { title: "Test", hash: userId === "partial" ? "other" : "hash" });
@@ -33,7 +37,7 @@ beforeEach(() => {
 });
 afterEach(() => { vi.resetAllMocks(); vi.unstubAllEnvs(); });
 
-it("sends one digest after all results and excludes revoked or partial readers", async () => {
+it("reuses one digest key after all results and excludes revoked or partial readers", async () => {
   mocks.readMeetingResearch.mockResolvedValue([{ question: "A", answer: "Answer A", status: "completed" },
     { question: "B", status: "incomplete", answer: "private clarification" }]);
   await sendReadyResearchEmails();
@@ -43,6 +47,10 @@ it("sends one digest after all results and excludes revoked or partial readers",
     text: expect.stringContaining("Answer A"),
   }), "meeting-research/meeting/hash");
   expect(mocks.sendResendEmail.mock.calls[0][0].text).not.toContain("private clarification");
+  // Simulate losing the receipt after the provider accepted the first request.
+  pendingDigest();
+  await sendReadyResearchEmails();
+  expect(mocks.sendResendEmail.mock.calls[1]).toEqual(mocks.sendResendEmail.mock.calls[0]);
 });
 
 it("waits for the entire question set", async () => {

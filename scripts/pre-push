@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Git clients may start without the interactive shell's Node and Homebrew paths.
+export PATH="$PWD/node_modules/.bin:$PATH:/opt/homebrew/bin:/usr/local/bin"
+runner="$PWD/scripts/test-combinations.sh"
+snapshot=$(mktemp -d /tmp/tape-push.XXXXXXXX)
+trap 'rm -rf "$snapshot"' EXIT
+while read -r ref oid remote_ref remote_oid; do
+  [[ "$oid" =~ ^0+$ ]] && continue
+  commit=$(git rev-parse --verify "$oid^{commit}")
+  dir="$snapshot/$commit"
+  [[ -d "$dir" ]] && continue
+  echo "Tape combination checks for $ref (${commit:0:10})"
+  mkdir "$dir"
+  git archive "$commit" | tar -xf - -C "$dir"
+  ln -s "$PWD/node_modules" "$dir/node_modules"
+  (cd "$dir" && bash "$runner") </dev/null
+done

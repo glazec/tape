@@ -82,13 +82,15 @@ describe("DashboardStats", () => {
   });
 
   it("does not refresh a recent cached summary", async () => {
+    const now = "2026-07-27T12:00:00.000Z";
+    vi.useFakeTimers({ toFake: ["Date"] }).setSystemTime(new Date(now));
     const fetchMock = vi.fn();
 
     vi.stubGlobal("fetch", fetchMock);
     render(
       <DashboardStats
         initialResult={dashboardResult(
-          new Date().toISOString(),
+          now,
           1,
         )}
         name="Tape"

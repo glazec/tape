@@ -1,3 +1,4 @@
+import workflow from "../formal/workflow.json";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -52,7 +53,8 @@ it("starts private threads on the selected device with stable request IDs and no
   expect(first.message).not.toContain("raw transcript");
   expect(new Set(bodies().map(b => b.requestId)).size).toBe(3);
   await startMeetingResearch("meeting");
-  expect(bodies()[3].requestId).toBe(first.requestId);
+  expect(bodies().slice(3).map(b => b.requestId)).toEqual(bodies().slice(0, 3).map(b => b.requestId));
+  expect(new Set(bodies().map(b => b.requestId)).size).toBe(workflow.unique);
 });
 
 it("skips other owners, invalidated followups and missing device settings", async () => {

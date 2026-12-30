@@ -36,6 +36,15 @@ const eslintConfig = defineConfig([
       ],
     },
   },
+  {
+    files: ["tests/{dashboard,calendar,meeting-list}*.test.{ts,tsx}"],
+    rules: {
+      "no-restricted-syntax": ["error", {
+        selector: "NewExpression[callee.name='Date'][arguments.length=0], CallExpression[callee.object.name='Date'][callee.property.name='now'], CallExpression[callee.name='Date']",
+        message: "Use an explicit reference instant for date-sensitive lists and calendar fixtures.",
+      }],
+    },
+  },
   // Override default ignores of eslint-config-next.
   globalIgnores([
     // Default ignores of eslint-config-next:

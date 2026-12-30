@@ -1,3 +1,4 @@
+import { checkPageLayout } from "./check-page-layout";
 import { expect, test } from "@playwright/test";
 
 import { authenticatedPageRenderHeadings } from "./page-render-contracts";
@@ -25,6 +26,7 @@ for (const [route, heading] of Object.entries(
     await expect(
       page.getByRole("heading", { name: "Internal Server Error" }),
     ).toHaveCount(0);
+    await checkPageLayout(page);
     expect(pageErrors).toEqual([]);
     expect(serverErrors).toEqual([]);
   });

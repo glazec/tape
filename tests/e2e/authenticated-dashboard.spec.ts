@@ -1,3 +1,4 @@
+import { checkPageLayout } from "./check-page-layout";
 import { expect, test } from "@playwright/test";
 
 import {
@@ -43,6 +44,7 @@ test("renders the authenticated dashboard with RLS scoped data", async ({
   await expect(
     page.getByRole("status", { name: "Loading meetings" }),
   ).toHaveCount(0);
+  await checkPageLayout(page);
   expect(pageErrors).toEqual([]);
   expect(serverErrors).toEqual([]);
 });

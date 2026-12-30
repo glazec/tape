@@ -1,3 +1,4 @@
+import { checkPageLayout } from "./check-page-layout";
 import { readdirSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 
@@ -31,6 +32,7 @@ for (const [route, heading] of Object.entries(publicPageRenderHeadings)) {
     ).toHaveCount(0);
     expect(pageErrors).toEqual([]);
     await expect(page.getByRole("heading", { name: heading })).toBeVisible();
+    await checkPageLayout(page);
   });
 }
 

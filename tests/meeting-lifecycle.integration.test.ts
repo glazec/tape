@@ -1,3 +1,5 @@
+import workflow from "../formal/workflow.json";
+import { assetSource } from "@/db/schema";
 import { randomUUID } from "node:crypto";
 import { Client } from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
@@ -9,7 +11,13 @@ let client: Client;
 const { beforeWrite, removeBot, removeMedia, send } = vi.hoisted(() => ({
   beforeWrite: vi.fn(), removeBot: vi.fn(), removeMedia: vi.fn(), send: vi.fn(),
 }));
-vi.mock("@/lib/database-env", () => ({ databaseEnv: {} }));
+const session = vi.hoisted(() => ({ getCurrentUser: vi.fn(), getOrCreateWorkspaceForSessionUser: vi.fn() }));
+vi.mock("@/lib/auth", () => ({ getCurrentUser: session.getCurrentUser }));
+vi.mock("@/lib/workspace", async original => ({
+  ...await original<typeof import("@/lib/workspace")>(),
+  getOrCreateWorkspaceForSessionUser: session.getOrCreateWorkspaceForSessionUser,
+}));
+vi.mock("@/lib/database-env", () => ({ databaseEnv: { DATABASE_URL: database } }));
 vi.mock("@neondatabase/serverless", () => ({ neon: () => ({}) }));
 vi.mock("drizzle-orm/neon-http", () => ({
   drizzle: () => ({ execute: (statement: SQL) => drizzle(client).execute(statement) }),
@@ -94,6 +102,36 @@ describe.skipIf(!database)("meeting lifecycle on migrated PostgreSQL", () => {
     vi.resetAllMocks();
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
+  });
+
+  it("resumes queued research with one key and never reopens a dispatched or manual task", async () => {
+    const { queueResearch, recordResearchThread } = await import("@/db/client");
+    const key = randomUUID();
+    const enqueue = () => queueResearch(meetingId, "source", "question", key);
+    expect(await enqueue()).toBe(true);
+    expect(await enqueue()).toBe(true);
+    await recordResearchThread(key, "first");
+    await recordResearchThread(key, "duplicate");
+    expect(await enqueue()).toBe(false);
+    const manual = () => queueResearch(meetingId, "source", "other", key + "-manual", true);
+    expect(await manual()).toBe(true);
+    expect(await manual()).toBe(false);
+    const { rows } = await client.query(`select thread_id, email_result from app_private.meeting_research
+      where meeting_id=$1 order by thread_id nulls last`, [meetingId]);
+    expect(rows).toEqual([{ thread_id: "first", email_result: null }, { thread_id: null, email_result: "manual" }]);
+  });
+
+  it("serializes manual and scheduled joins for one room", async () => {
+    const { withMeetingBotRoomLock } = await import("@/lib/meeting-bot-room");
+    const locks = new Set<string>();
+    const join = (meetingUrl: string) => withMeetingBotRoomLock({ teamId, meetingUrl }, async connection => {
+      const { rows } = await connection.query(`select classid, objid from pg_locks
+        where pid = pg_backend_pid() and locktype = 'advisory' and mode = 'ExclusiveLock' and granted`);
+      expect(rows).toHaveLength(1);
+      locks.add(JSON.stringify(rows[0]));
+    });
+    await Promise.all([join("https://meet.google.com/abc-defg-hij"), join("https://meet.google.com/abc-defg-hij?authuser=1")]);
+    expect(locks.size).toBe(workflow.sameRoom);
   });
 
   async function addCalendarEvent(startsAt: Date) {
@@ -204,7 +242,19 @@ describe.skipIf(!database)("meeting lifecycle on migrated PostgreSQL", () => {
           JSON.stringify({ sub: id, email: id === reader ? email : `${userId}@test.invalid` }),
         ]);
       };
-      const canRead = async () => (await client.query("select id from meetings where id=$1", [meetingId])).rowCount === 1;
+      const completed = await job("replace", "completed", 1);
+      await client.query("insert into transcript_segments(meeting_id,job_id,text,start_ms) values ($1,$2,'private',0)", [meetingId, completed]);
+      await client.query(`insert into media_assets(meeting_id,source,type,bucket,object_key,mime_type)
+        values ($1,'upload','audio','r2','private.wav','audio/wav')`, [meetingId]);
+      const canRead = async () => {
+        const { rows: [access] } = await client.query(`select
+          exists(select from meetings where id=$1) as meeting,
+          exists(select from transcript_segments where meeting_id=$1) as transcript,
+          exists(select from media_assets where meeting_id=$1) as media`, [meetingId]);
+        expect(access.transcript).toBe(access.meeting);
+        expect(access.media).toBe(access.meeting);
+        return access.meeting;
+      };
       const share = (related: boolean) => createMeetingSharePolicy({
         createdByUserId: userId, matchKeys: [], meetingIds: related ? [seed, meetingId] : [meetingId],
         ownerUserId: userId, recipientEmail: email, scope: related ? "related" : "single",
@@ -227,7 +277,7 @@ describe.skipIf(!database)("meeting lifecycle on migrated PostgreSQL", () => {
         const related = await share(true);
         await revokeMeetingSharePolicy(policy.id);
         await asUser(reader);
-        expect(await canRead()).toBe(true);
+        expect(await canRead()).toBe(workflow.alternate);
         await asUser(userId);
         await revokeMeetingSharePolicy(related.id);
       } else {
@@ -235,7 +285,18 @@ describe.skipIf(!database)("meeting lifecycle on migrated PostgreSQL", () => {
       }
       await asUser(reader);
       await grantPendingMeetingShares(reader, email);
-      expect(await canRead()).toBe(false);
+      expect(await canRead()).toBe(workflow.revoked);
+      session.getCurrentUser.mockResolvedValue({ id: reader, email });
+      session.getOrCreateWorkspaceForSessionUser.mockResolvedValue({ teamId, userId: reader, domain: "external.test" });
+      const routes = [
+        await import("@/app/api/meetings/[meetingId]/status/route"),
+        await import("@/app/api/meetings/[meetingId]/export/route"),
+        await import("@/app/api/meetings/[meetingId]/audio/route"),
+      ];
+      const context = { params: Promise.resolve({ meetingId }) };
+      for (const route of routes) {
+        expect((await route.GET(new Request("https://test.invalid/?download=1"), context)).status).toBe(404);
+      }
       await client.query("set local role tape_mcp");
       expect(await canRead()).toBe(false);
       await asUser(userId);
@@ -245,6 +306,7 @@ describe.skipIf(!database)("meeting lifecycle on migrated PostgreSQL", () => {
       await asUser(reader);
       await grantPendingMeetingShares(reader, email);
       expect(await canRead()).toBe(true);
+      expect((await routes[0].GET(new Request("https://test.invalid/"), context)).status).toBe(200);
     },
   );
 
@@ -729,6 +791,10 @@ describe.skipIf(!database)("meeting lifecycle on migrated PostgreSQL", () => {
     const late = normalizeElevenLabsWebhook({ type: "speech_to_text_transcription",
       data: { request_id: "request", transcription: savedTranscript, webhook_metadata: metadata } });
     expect(await applyElevenLabsTranscriptEvent(late)).toMatchObject({ action: "skip" });
+    const { markTranscriptJobFailedSafely } = await import("@/lib/transcript-job-failure");
+    expect(await markTranscriptJobFailedSafely({ meetingId, transcriptJobId: metadata.transcriptJobId,
+      errorMessage: "late failure" })).toEqual({ jobUpdated: workflow.lateFailure, meetingFinalized: false });
+    expect(await status()).toBe("ready");
     await recoverMissingTranscriptCallbacks(afterMinutes(90));
     // PostgreSQL's now() stays fixed at the start of this rollback fixture.
     await client.query("update app_private.meeting_outbox set due_at=now() where meeting_id=$1", [meetingId]);
@@ -865,11 +931,38 @@ describe.skipIf(!database)("meeting lifecycle on migrated PostgreSQL", () => {
     expect(send).toHaveBeenCalledOnce();
   });
 
-  it("coalesces completed parts, survives a failed delivery and does not reset translation on retry", async () => {
+  it("linking an existing meeting does not reissue completion events", async () => {
+    const other = randomUUID();
+    await client.query(`insert into meetings(id,team_id,owner_user_id,title,platform,status)
+      values ($1,$2,$3,'Source','upload','ready')`, [other, teamId, userId]);
+    await client.query("update meetings set status='ready' where id=$1", [meetingId]);
+    for (const kind of ["merge", "continuation"]) {
+      await client.query("insert into meeting_parts(meeting_id,source_meeting_id,kind) values ($1,$2,$3)", [meetingId, other, kind]);
+      const pending = await client.query(`select 1 from app_private.meeting_outbox
+        where meeting_id in ($1, $2) and kind='enrich_transcript'`, [meetingId, other]);
+      expect(pending.rowCount).toBe(0);
+      await client.query("delete from meeting_parts where source_meeting_id=$1", [other]);
+    }
+  });
+
+  // Manual text is tested through completeManualTranscriptUpload below.
+  const inputs = {
+    recall: "google_meet", local_recorder: "in_person", upload: "upload",
+    elevenlabs: null, // derived output, never a recording input
+  } as const satisfies Record<typeof assetSource.enumValues[number], string | null>;
+  it.each(assetSource.enumValues.filter(source => inputs[source]))("coalesces continued recordings and retries delivery without resetting translation (%s)", async source => {
+    await client.query("update meetings set platform=$2 where id=$1", [meetingId, inputs[source]]);
     const { deliverMeetingTasks } = await import("@/lib/meeting-outbox");
     const { finalizeMeetingTranscriptGeneration } = await import("@/lib/transcript-job-failure");
     const first = await job("replace", "running", 2);
     const last = await job("append", "running", 1);
+    for (const id of [first, last]) {
+      await client.query(`with asset as (
+        insert into media_assets(meeting_id,source,type,bucket,object_key,mime_type)
+        values ($1,$2,'audio','r2',$3,'audio/wav') returning id)
+        update transcript_jobs set media_asset_id=asset.id from asset where transcript_jobs.id=$4`,
+        [meetingId, source, id + ".wav", id]);
+    }
     const complete = async (id: string) => {
       await client.query("update transcript_jobs set status='completed',completion_email_ready_at=now() where id=$1", [id]);
       return finalizeMeetingTranscriptGeneration(meetingId, new Date());
@@ -897,6 +990,7 @@ describe.skipIf(!database)("meeting lifecycle on migrated PostgreSQL", () => {
 
   it.each([
     ["Ada: Hello everyone.", false],
+    ["Speaker 1: Shall we begin? Yes, please.", true],
     ["Shall we begin? Yes, please.", true],
   ] as const)("schedules an authenticated import once, with the speaker delay when needed (%s)", async (transcriptText, infer) => {
     const { completeManualTranscriptUpload } = await import("@/lib/meeting-recovery-uploads");

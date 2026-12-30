@@ -98,6 +98,25 @@ describe("MeetingAutoRefresh polling transitions", () => {
   };
   const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(5000); });
 
+  it("ignores transient errors, rechecks access on denial and stops after unmount", async () => {
+    vi.useFakeTimers();
+    const { pollMeetingStatus } = await import("@/lib/poll-meeting-status");
+    const fetchStatus = vi.fn();
+    vi.stubGlobal("fetch", fetchStatus);
+    const changed = vi.fn();
+    const stop = pollMeetingStatus("primary", 5000, changed, mocks.refresh);
+    for (const status of [503, 401, 403, 404]) {
+      fetchStatus.mockResolvedValueOnce(new Response(null, { status }));
+      await tick();
+      expect(mocks.refresh).toHaveBeenCalledTimes(status === 503 ? 0 : 1);
+      mocks.refresh.mockClear();
+    }
+    stop();
+    await tick();
+    expect(fetchStatus).toHaveBeenCalledTimes(4);
+    expect(changed).not.toHaveBeenCalled();
+  });
+
   it.each(capture.stalled)("recovers a hung request at $elapsed seconds, recent=$recent", async row => {
     vi.useFakeTimers();
     const { pollMeetingStatus } = await import("@/lib/poll-meeting-status");

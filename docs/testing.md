@@ -1,10 +1,32 @@
 # Testing Architecture
 
+## Required checks
+
+Use the cheapest layer that can distinguish the failure. Add a row to a shared case when the behavior changes. Retire duplicate reproductions once the shared case detects the same defect. Compare suite counts and timings before adding another CI job.
+
+* The migration job checks the JSON reports from its existing Vitest runs. Every database suite must be registered and every collected example must pass except the named paid Intel evaluation. The video extraction integration suite uses no database. Offline Vitest deliberately skips database tests.
+* On a disposable migrated database run `cd mcp/meeting-note && MCP_TEST_DATABASE_URL="$DATABASE_URL" uv run --frozen python check_sql_contract.py`. The read only check compares names and PostgreSQL types as tape_mcp and prepares the example queries. The separate SQL history test exercises revocation.
+* The lifecycle suite checks recording sources, appended parts, manual text with and without speaker inference, and linking existing records. New media sources must declare their platform or explicitly opt out as derived output. Completion events feed the existing followup and research tests. Revocation checks include transcript and media rows, meeting status, export, audio and MCP access.
+* Run `lean -DwarningAsError=true --run formal/Workflow.lean | diff -u formal/workflow.json -` with Lean 4.19.0. Generated expectations cover key reuse, late failure and grant removal. External provider deduplication remains a provider guarantee.
+* Existing page loads check overflow and button names at 1280 and 390 px, plus 44 px task controls when present. Authenticated runs require the isolated browser fixtures. Date sensitive list tests must use an explicit instant.
+
+## Production verification
+
+Run `npm run verify:production -- <previous-production-sha>` after deployment from a clean release checkout linked to the tape Railway project with SSH access. A nonzero exit leaves the release unverified. This is a read only operator command, separate from pull request CI.
+
+The command checks the Web commit, health, page redirects, MCP endpoint, media health, migration ledger and live Inngest registrations including failure handlers and cron schedules. Changes to MCP or worker inputs require the corresponding release SHA. Migrations 0029 and 0034 have historical hash differences. Only the two observed hash pairs generate warnings. Any new difference fails. An unauthenticated redirect cannot confirm an authenticated workflow. Check the changed workflow with an authorized account before reporting success.
+
+## Local combinations
+
+Run `npm run test:combinations` with Node 24 and PostgreSQL 17 tools. This runs the full Hegel budgets alongside generated database cases on a temporary loopback cluster. The cluster is removed on exit. No Chrome session or existing database is required.
+
+The local Git hook checks each distinct outgoing commit tip using a temporary archive and the checkout’s installed dependencies. Uncommitted edits stay out. A failed check blocks the push. Deleting a ref needs no test. For a new clone with the default Git hooks directory and no existing hook, install with `ln -s "$PWD/scripts/pre-push" "$(git rev-parse --git-path hooks)/pre-push"`. Keep dependencies current when switching branches.
+
 ## Weekly exploration
 
 Every Sunday at 04:00 America/New_York the weekly workflow runs the existing regression workflow without inheriting repository secrets. The PostgreSQL jobs use disposable databases. The Web job uses public browser tests. Signed in E2E fixtures remain in the regular workflow when configured. Weekly native tests use Intel macOS 15 runners to avoid the ARM queue. Regular builds retain ARM coverage. Both exercise recorder logic without capturing real devices.
 
-Run `npm run test:hegel` for generated recording timelines, chunk boundaries, automatic access, calendar identity, usage calculations, search, translation, speaker attribution, Intel and Followup evidence, email retries and MCP pagination. Pure rules have a budget of 10,000 cases each. The eight Vitest rules also run with 100 cases in ordinary tests. Weekly PostgreSQL jobs set `TAPE_EXPLORATION=1` to add generated upload replays, webhook claims, usage deduplication and outbox delivery after replacement or deletion. Use only the disposable database setups described below.
+Run `npm run test:hegel` for generated recording timelines, chunk boundaries, automatic access, calendar identity, usage calculations, search, translation, speaker attribution, Intel and Followup evidence, email retries and MCP pagination. Pure rules have a budget of 10,000 cases each. The eight Vitest rules also run with 100 cases in ordinary tests. The local hook and manually dispatched weekly workflow set `TAPE_EXPLORATION=1` to add generated upload replays, webhook claims, usage deduplication and outbox delivery after replacement or deletion. Use only the disposable database setups described below.
 
 Run `npm run test:bombadil -- notes` to check the key transition with Playwright and explore for 30 seconds in Chrome. Replace `notes` with `capture`, `gallery`, `sharing` or `dashboard`. The scheduled budgets are 8, 6, 5, 5 and 3 minutes respectively. Browser fixtures render isolated components with synthetic media, a stub router and local responses. They do not establish server authorization or device behavior. The manual workflow accepts `30s` or `scheduled`. Inspect a failed exploration with `npx bombadil browser inspect test-results/bombadil/notes/trace` using the appropriate scene. Failure artifacts expire after seven days.
 
