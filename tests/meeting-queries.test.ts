@@ -1257,7 +1257,7 @@ describe("listMeetingsForWorkspace", () => {
         userId: "user_123",
         domain: "iosg.vc",
         canCreateMeetings: true,
-      }),
+      }, undefined, { now: new Date("2026-07-01T00:00:00Z") }),
     ).resolves.toMatchObject([
       {
         id: "2702fadb-cdf7-4d99-89ca-416eaa5bf640",
