@@ -1,3 +1,4 @@
+import { checkWritingReview, writingMarker } from "@/lib/tape-writing";
 import { confirmResearchFiling, pendingResearch, pendingResearchFiling, saveResearch } from "@/lib/meeting-research-store";
 
 export function parseResearchReport(text: string) {
@@ -38,12 +39,20 @@ export async function readResearchResult(threadId: string) {
   let cursor = "";
   let started = false;
   let reply = "";
+  let reviewRequired = false;
+  let delegations = 0;
+  const parseReply = () => parseResearchReport(reviewRequired ? checkWritingReview(reply, delegations) : reply);
   do {
     const page = await capyRequest(`threads/${id}/messages?limit=200${cursor ? "&after=" + encodeURIComponent(cursor) : ""}`);
     for (const message of page.items) {
       if (message.source === "user") {
-        if (started) return reply ? parseResearchReport(reply) : { status: "failed" as const };
+        if (started) return reply ? parseReply() : { status: "failed" as const };
+        reviewRequired = message.text?.includes(writingMarker) === true;
         started = true;
+      }
+      if (started && message.source === "tool") {
+        if (message.tool === "subagent_create") delegations++;
+        else delegations += message.calls?.filter((call: { tool: string }) => call.tool === "subagent_create").length ?? 0;
       }
       if (started && message.source === "assistant" && message.text?.trim()) reply = message.text;
     }
@@ -51,7 +60,7 @@ export async function readResearchResult(threadId: string) {
     if (page.cursor && (page.cursor === cursor || !page.items.length)) return { status: "working" as const };
     cursor = page.cursor;
   } while (cursor);
-  return reply ? parseResearchReport(reply) : { status: "working" as const };
+  return reply ? parseReply() : { status: "working" as const };
 }
 
 async function fileCompletedResearch() {

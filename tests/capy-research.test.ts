@@ -47,6 +47,8 @@ it("starts private threads on the selected device with stable request IDs and no
     device: { deviceId: "lima", workspace: { kind: "worktree" } } });
   expect(first).not.toHaveProperty("authorId");
   expect(first.message).toMatch(/^Classify the question/);
+  expect(first.message).toContain("Tape Writing v1");
+  expect(first.message).toContain("/opt/tape-writing/current");
   expect(first.message).not.toContain("raw transcript");
   expect(new Set(bodies().map(b => b.requestId)).size).toBe(3);
   await startMeetingResearch("meeting");

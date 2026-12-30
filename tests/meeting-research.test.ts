@@ -123,3 +123,37 @@ it("defers queued idle threads and repeated cursors until the next sync", async 
   expect(await readResearchResult("id")).toEqual({ status: "working" });
   expect(fetcher).toHaveBeenCalledTimes(4);
 });
+
+it("requires separate reviewer calls and applies the pinned Writing thresholds without publishing metadata", async () => {
+  vi.stubEnv("CAPY_AUTHOR_ID", "author");
+  vi.stubEnv("CAPY_RESEARCH_PROJECT_ID", "project");
+  const report = "Yes. Costs fell.\n---\n# Details";
+  const receipt = {
+    revision: "a".repeat(40),
+    limits: {
+      research: { max_reviews: 3, min_score_percent: 90, min_criterion_score: 4 },
+      writing: { max_reviews: 4, min_score: 90, max_minor_issues: 3 },
+    },
+    scores: [5, 5, 5, 4, 4], writingScore: 90, minor: 3, researchRound: 1, writingRound: 1,
+    verified: true, format: true, blocking: 0, meaningPreserved: true,
+  };
+  const read = async (data: unknown, calls = 2) => {
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(Response.json({ status: "idle", visibility: "private", projectId: "project", authorId: "author" }))
+      .mockResolvedValueOnce(Response.json({ items: [
+        { source: "user", text: "Tape Writing v1" },
+        ...Array(calls).fill({ source: "tool", tool: "execute", calls: [{ tool: "subagent_create" }] }),
+        { source: "assistant", text: report + (data ? "\nTAPE_REVIEW " + JSON.stringify(data) : "") },
+      ] })));
+    return readResearchResult("id");
+  };
+  expect(await read(receipt)).toEqual({ status: "completed", answer: "Yes. Costs fell.", report });
+  expect((await read(receipt, 1)).status).toBe("incomplete");
+  expect((await read(null)).status).toBe("incomplete");
+  for (const change of [{ scores: [5, 5, 5, 5, 3] }, { scores: [5, 5, 4, 4, 4] },
+    { minor: 4 }, { blocking: 1 }, { verified: false }, { writingScore: 89 }, { writingRound: 5 }]) {
+    expect((await read({ ...receipt, ...change }, 8)).status).toBe("incomplete");
+  }
+  receipt.limits.writing.min_score = 95;
+  expect((await read(receipt)).status).toBe("incomplete");
+});
