@@ -4,7 +4,7 @@ import { useMemo, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { Lock } from "kubai-icons-react/line";
 
-import { AppLabel } from "@/components/app-label";
+import { SectionSubheading } from "@/components/section-subheading";
 import { Button } from "@/components/ui/button";
 
 import { formatDuration } from "@/lib/person-format";
@@ -58,7 +58,7 @@ export function PersonMeetingList({ meetings, nowIso, viewerName }: { meetings: 
       ) : null}
       {groups.map(group => (
         <section className="mt-6" key={group.label}>
-          <AppLabel as="h3">{group.label}</AppLabel>
+          <SectionSubheading>{group.label}</SectionSubheading>
           <ul className="mt-1 -mx-2">
             {group.items.map(meeting => <MeetingRow isClient={isClient} key={meeting.id} meeting={meeting} upcoming={meeting.at > nowIso} />)}
           </ul>

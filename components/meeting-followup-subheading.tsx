@@ -1,3 +1,4 @@
+import { SectionSubheading } from "@/components/section-subheading";
 import { useEffect, useRef, type ReactNode } from "react";
 import { captureClientAction } from "@/lib/telemetry/client";
 
@@ -36,12 +37,7 @@ export function MeetingFollowupSubheading({
 }) {
   return (
     <div className={cn("mb-3.5 flex flex-wrap items-center gap-x-2.5 gap-y-1", className)}>
-      <h3
-        id={id}
-        className="scroll-mt-28 text-[0.9375rem] font-semibold leading-6 tracking-[-0.01em] text-foreground"
-      >
-        {title}
-      </h3>
+      <SectionSubheading id={id}>{title}</SectionSubheading>
       {meta ? (
         meta
       ) : typeof count === "number" && count > 0 ? (

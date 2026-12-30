@@ -1,5 +1,5 @@
 import { ArrowUpRight } from "kubai-icons-react/line";
-import { AppLabel } from "@/components/app-label";
+import { SectionSubheading } from "@/components/section-subheading";
 import { LocalDateTime } from "@/components/local-date-time";
 import type { PersonTimelineTopic } from "@/lib/person-timeline";
 
@@ -19,7 +19,7 @@ export function PersonTimeline({ topics }: { topics: PersonTimelineTopic[] }) {
         if (!entries.length) return null;
         return (
           <div key={category}>
-            <AppLabel as="h3">{headings[category]}</AppLabel>
+            <SectionSubheading>{headings[category]}</SectionSubheading>
             <ul className="mt-3 divide-y divide-border">
               {entries.map(topic => <Topic key={topic.id} topic={topic} />)}
             </ul>

@@ -2,7 +2,7 @@ import type React from "react";
 import Link from "next/link";
 import { Globe, Mail } from "kubai-icons-react/line";
 
-import { AppLabel } from "@/components/app-label";
+import { SectionSubheading } from "@/components/section-subheading";
 import { LocalDateTime } from "@/components/local-date-time";
 import { PersonActivity } from "@/components/person-activity";
 import { PersonMeetingList } from "@/components/person-meeting-list";
@@ -159,7 +159,7 @@ function Colleagues({ colleagues }: { colleagues: PersonColleague[] }) {
 function Dynamics({ items }: { items: PersonFollowupItem[] }) {
   return (
     <div className="mt-8">
-      <AppLabel as="h3">Offers and needs</AppLabel>
+      <SectionSubheading>Offers and needs</SectionSubheading>
       <ul className="mt-3 space-y-4">
         {items.slice(0, 8).map(item => (
           <li className="min-w-0 text-sm leading-6" key={`${item.meetingId}:${item.todoKey}`}>

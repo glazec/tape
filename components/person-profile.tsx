@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { LoaderCircle as Loader2, RotateCw as RefreshCw } from "kubai-icons-react/line";
 
 import { AppLabel } from "@/components/app-label";
+import { SectionSubheading } from "@/components/section-subheading";
 import { PersonTimeline } from "@/components/person-timeline";
 import type { PersonTimelineTopic } from "@/lib/person-timeline";
 import { LocalDateTime } from "@/components/local-date-time";
@@ -156,7 +157,7 @@ function ProfileBody({ stored, showRecentFocus }: { stored: StoredPersonProfile;
       <div className="mt-8 space-y-8">
         {groups.filter(group => group.items.length).map(group => (
           <div key={group.label}>
-            <AppLabel as="h3">{group.label}</AppLabel>
+            <SectionSubheading>{group.label}</SectionSubheading>
             <ul className="mt-3 space-y-3">
               {group.items.map((item, index) => (
                 <li className="text-sm leading-6 text-pretty" key={index}>
@@ -168,7 +169,7 @@ function ProfileBody({ stored, showRecentFocus }: { stored: StoredPersonProfile;
         ))}
       </div>
       {known.length ? <div className="mt-8">
-        <AppLabel as="h3">Expertise</AppLabel>
+        <SectionSubheading>Expertise</SectionSubheading>
         <dl className="mt-3 space-y-4">
           {known.map(key => {
             const skill = profile.expertise[key];

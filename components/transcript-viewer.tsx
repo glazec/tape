@@ -1,6 +1,6 @@
 "use client";
 
-import { appLabelClassName } from "@/components/app-label";
+import { SectionSubheading } from "@/components/section-subheading";
 import type { MeetingDisplayStatus } from "@/lib/meeting-display-status";
 import {
   type MouseEvent,
@@ -1135,9 +1135,7 @@ export function TranscriptViewer({
             />
             <div className="mb-5">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                <h3 className={appLabelClassName}>
-                  Speakers
-                </h3>
+                <SectionSubheading>Speakers</SectionSubheading>
                 {speakerInferenceStatus === "recognizing" ? (
                   <p
                     aria-live="polite"
