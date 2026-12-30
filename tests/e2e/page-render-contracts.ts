@@ -15,18 +15,19 @@ export const authenticatedPageRenderHeadings = {
   [`/meetings/${authenticatedDashboardFixture.meetingId}/record`]:
     "Record this meeting",
   "/meetings/new": "Add a meeting",
+  "/research": "Research",
   "/settings/team": "Settings",
   "/usage": "Billing & credits",
 } as const;
 
-export const protectedPageRedirectRoutes = ["/people/smoke-test-value"] as const;
+export const protectedPageRedirectRoutes = ["/people/smoke-test-value", "/research"] as const;
 
 export const adminPageRenderHeading = "User view control";
 
 export const pageRenderContractRoutes = [
   ...Object.keys(publicPageRenderHeadings),
   ...Object.keys(authenticatedPageRenderHeadings),
-  ...protectedPageRedirectRoutes,
+  ...protectedPageRedirectRoutes.filter(route => !(route in authenticatedPageRenderHeadings)),
   "/admin",
   "/blog/smoke-test-value",
   "/dashboard",
