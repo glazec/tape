@@ -1,48 +1,65 @@
 "use client";
 
-import { useState } from "react";
-import { CircleCheck as CheckCircle2, Circle, CircleX } from "kubai-icons-react/line";
+import { useState, type ReactNode } from "react";
+import { CircleCheck, Circle, CircleX, MoreHorizontal } from "kubai-icons-react/line";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import type { TodoState, TodoStatus } from "@/lib/people";
+import { captureClientAction } from "@/lib/telemetry/client";
+import { cn } from "@/lib/utils";
 
-const next: Record<TodoStatus, TodoStatus> = { todo: "done", done: "cancelled", cancelled: "todo" };
-const labels = {
-  todo: ["To do", "待办", "Mark done", "标为已完成"],
-  done: ["Done", "已完成", "Cancel", "取消待办"],
-  cancelled: ["Cancelled", "已取消", "Reopen", "重新打开"],
-};
+const actions = {
+  todo: ["Mark done", "标为已完成", "complete"],
+  done: ["Undo completion", "撤销完成", "undo"],
+  cancelled: ["Reopen", "重新打开", "reopen"],
+} as const;
 
-export function TodoStatusButton({ meetingId, todoKey, text, initialStatus = "todo", chinese = false, onSaved }: {
-  meetingId: string; todoKey: string; text: string; initialStatus?: TodoStatus;
-  chinese?: boolean; onSaved?: (state: TodoState) => void;
+export function TodoStatusButton({ meetingId, todoKey, text, status, chinese = false, children, onSaved }: {
+  meetingId: string; todoKey: string; text: string; status: TodoStatus;
+  chinese?: boolean; children: ReactNode; onSaved: (state: TodoState) => void;
 }) {
-  const [status, setStatus] = useState(initialStatus);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const Icon = status === "done" ? CheckCircle2 : status === "cancelled" ? CircleX : Circle;
-  async function advance() {
+  const Icon = status === "done" ? CircleCheck : status === "cancelled" ? CircleX : Circle;
+  const action = actions[status][chinese ? 1 : 0];
+  const event = "todo_" + actions[status][2];
+  async function save(target: TodoStatus) {
     setSaving(true);
     setError("");
     try {
       const response = await fetch(`/api/meetings/${encodeURIComponent(meetingId)}/todos`, {
         method: "PATCH", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ todoKey, status: next[status] }),
+        body: JSON.stringify({ todoKey, status: target }),
       });
       const state = await response.json();
-      if (!response.ok || !Object.hasOwn(next, state.status)) throw new Error(state.error);
-      setStatus(state.status);
-      onSaved?.(state);
+      if (!response.ok || state.status !== target) throw new Error(state.error);
+      onSaved(state);
+      captureClientAction(target === "cancelled" ? "todo_cancel_saved" : event + "_saved");
     } catch (cause) {
       setError(cause instanceof Error && cause.message ? cause.message : chinese ? "保存失败，请重试。" : "Could not save. Try again.");
     } finally {
       setSaving(false);
     }
   }
-  const action = labels[status][chinese ? 3 : 2];
-  return <span className="inline-flex flex-wrap items-center gap-1">
-    <button type="button" disabled={saving} onClick={advance} title={action}
-      aria-label={`${action}: ${text}`} className="inline-flex min-h-9 items-center gap-1 rounded px-1 text-xs text-muted-foreground hover:text-foreground">
-      <Icon className="size-4" />{labels[status][chinese ? 1 : 0]}
+  return <div className="-mx-3 grid max-w-[64ch] grid-cols-[auto_minmax(0,1fr)_auto] items-start">
+    <button type="button" disabled={saving} onClick={() => save(status === "todo" ? "done" : "todo")} title={action}
+      data-telemetry-action={event} aria-label={`${action}: ${text}`} aria-pressed={status === "done"}
+      className="grid size-11 cursor-pointer place-items-center rounded-md text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60">
+      <Icon aria-hidden="true" className={cn("size-5", status === "done" && "text-emerald-600 dark:text-emerald-500")} />
     </button>
-    {error && <span role="alert" className="text-xs text-destructive">{error}</span>}
-  </span>;
+    <div className="min-w-0 pt-2.5">
+      {children}
+      {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+    </div>
+    {status !== "cancelled" && <DropdownMenu>
+      <DropdownMenuTrigger disabled={saving} aria-label={`${chinese ? "更多待办操作" : "More actions"}: ${text}`}
+        className="grid size-11 cursor-pointer place-items-center rounded-md text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+        <MoreHorizontal aria-hidden="true" className="size-4" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuItem className="min-h-11" data-telemetry-action="todo_cancel" onClick={() => save("cancelled")}>
+          {chinese ? "取消待办" : "Cancel task"}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>}
+  </div>;
 }

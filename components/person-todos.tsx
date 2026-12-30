@@ -44,9 +44,8 @@ export function PersonTodos({ items }: { items: PersonFollowupItem[] }) {
 function TodoRow({ item, state, setState }: { item: PersonFollowupItem; state: TodoState; setState: (state: TodoState) => void }) {
   const status = state.status;
   return (
-    <li className="-mx-2 flex items-start gap-1 rounded-lg px-1 py-1">
-      <TodoStatusButton meetingId={item.meetingId} todoKey={item.todoKey} text={item.text} initialStatus={status} onSaved={setState} />
-      <div className="min-w-0 pt-1.5">
+    <li className="py-1">
+      <TodoStatusButton meetingId={item.meetingId} todoKey={item.todoKey} text={item.text} status={status} onSaved={setState}>
         <p className={cn("max-w-[60ch] break-words text-sm leading-6 text-pretty transition-colors duration-150", status === "done" && "text-muted-foreground line-through decoration-muted-foreground/60")}>
           {item.text}
         </p>
@@ -63,7 +62,7 @@ function TodoRow({ item, state, setState }: { item: PersonFollowupItem; state: T
             {item.meetingTitle}
           </Link>
         </p>
-      </div>
+      </TodoStatusButton>
     </li>
   );
 }

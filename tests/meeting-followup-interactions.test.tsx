@@ -9,6 +9,9 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { captureClientAction } from "@/lib/telemetry/client";
+vi.mock("@/lib/telemetry/client", () => ({ captureClientAction: vi.fn() }));
+
 const { refresh } = vi.hoisted(() => ({ refresh: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh }) }));
 import { MeetingFollowup } from "@/components/meeting-followup";
@@ -65,6 +68,22 @@ afterEach(() => {
 });
 
 describe("meeting followup interaction", () => {
+  it("keeps section hierarchy, item spacing and task targets consistent", () => {
+    render(<MeetingFollowup {...props} initialResult={{ ...result, research: [research] }}
+      todoControls={[{ key: "a".repeat(32), status: "todo", updatedAt: null }]} />);
+    for (const name of ["To do list", "Offers and needs", "Research"]) {
+      const heading = screen.getByRole("heading", { level: 3, name });
+      expect(heading.className.split(" ")).toEqual(expect.arrayContaining([
+        "text-[0.9375rem]", "font-semibold", "text-foreground",
+      ]));
+      expect(heading.closest(".space-y-11")).toBeTruthy();
+    }
+    const task = screen.getByRole("button", { name: /Mark done: Momir/ });
+    expect(task.classList.contains("size-11")).toBe(true);
+    expect(task.closest("ul")?.classList.contains("space-y-4")).toBe(true);
+    expect(task.dataset.telemetryAction).toBe("todo_complete");
+  });
+
   it("shows an ongoing topic with its participant, factual update and source", () => {
     render(<MeetingFollowup {...props} initialResult={{ ...result, ongoingProjects: [{
       topic: "Fundraising",
@@ -83,12 +102,54 @@ describe("meeting followup interaction", () => {
     vi.stubGlobal("fetch", fetch);
     render(<MeetingFollowup {...props} initialResult={result} canGenerate={false}
       todoControls={[{ key, status: "done", updatedAt: null }]} />);
-    fireEvent.click(screen.getByRole("button", { name: /Cancel: Momir/ }));
+    fireEvent.click(screen.getByRole("button", { name: /More actions: Momir/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Cancel task" }));
     await waitFor(() => expect(screen.getByRole("button", { name: /Reopen: Momir/ })).toBeTruthy());
+    expect(screen.getByText("All cancelled")).toBeTruthy();
     expect(fetch).toHaveBeenCalledWith("/api/meetings/meeting-one/todos", expect.objectContaining({
       method: "PATCH", body: JSON.stringify({ todoKey: key, status: "cancelled" }),
     }));
   });
+
+  it("only advances the section progress after the server confirms a change", async () => {
+    const save = vi.fn()
+      .mockResolvedValueOnce(Response.json({ error: "Try later" }, { status: 500 }))
+      .mockResolvedValueOnce(Response.json({ status: "done" }));
+    vi.stubGlobal("fetch", save);
+    const two = { ...result, todos: [...result.todos, { ...result.todos[0], person: "Alex", text: "Alex will follow up." }] };
+    render(<MeetingFollowup {...props} initialResult={two} todoControls={[
+      { key: "a".repeat(32), status: "done", updatedAt: null },
+      { key: "b".repeat(32), status: "todo", updatedAt: null },
+    ]} />);
+    const markDone = screen.getByRole("button", { name: /Mark done: Alex/ });
+    expect(screen.getByText(/1\s*\/\s*2/)).toBeTruthy();
+    fireEvent.click(markDone);
+    await screen.findByRole("alert");
+    expect(screen.getByText(/1\s*\/\s*2/)).toBeTruthy();
+    fireEvent.click(markDone);
+    await screen.findByText(/2\s*\/\s*2/);
+    expect(captureClientAction).toHaveBeenCalledWith("todo_complete_saved");
+    expect(captureClientAction).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses the latest saved progress when another reader updates the meeting", () => {
+    const task = { key: "a".repeat(32), status: "todo" as const, updatedAt: null };
+    const { rerender } = render(<MeetingFollowup {...props} initialResult={result} todoControls={[task]} />);
+    expect(screen.getByText(/0\s*\/\s*1/)).toBeTruthy();
+    rerender(<MeetingFollowup {...props} initialResult={result} todoControls={[
+      { ...task, status: "done", updatedAt: "2026-12-30T15:00:00Z" },
+    ]} />);
+    expect(screen.getByText(/1\s*\/\s*1/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Undo completion: Momir/ })).toBeTruthy();
+  });
+
+  it("does not invent progress for readers without shared task states", () => {
+    render(<MeetingFollowup {...props} initialResult={result} canGenerate={false} />);
+    expect(screen.getByRole("heading", { name: "To do list" })).toBeTruthy();
+    expect(screen.queryByText(/0\s*\/\s*1/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /Mark done/ })).toBeNull();
+  });
+
   const connection: MeetingConnection = {
     kind: "team", name: null, company: "Citi", title: null,
     context: "Works with the debt financing team.", relationship: "works_with",
@@ -285,6 +346,36 @@ describe("meeting followup interaction", () => {
     expect(screen.queryByRole("button", { name: "Regenerate" })).toBeNull();
   });
 
+  it("folds questions after three and starts the original question without logging its text", async () => {
+    const questions = Array.from({ length: 5 }, (_, index) => ({ ...research, question: "Private question " + index }));
+    const fetch = vi.fn().mockImplementation(async () => Response.json(Array(5).fill(null), { headers: { "X-Research-Start": "yes" } }));
+    vi.stubGlobal("fetch", fetch);
+    render(<MeetingFollowup {...props} initialResult={{ ...result, research: questions }} />);
+    const more = screen.getByText("2 more questions");
+    expect(more.closest("details")?.open).toBe(false);
+    expect(document.getElementById("research-2")?.closest("details")).toBeNull();
+    expect(document.getElementById("research-3")?.closest("details")).toBe(more.closest("details"));
+    fireEvent.click(more);
+    await waitFor(() => expect(captureClientAction).toHaveBeenCalledWith("research_more_expand"));
+    const buttons = await screen.findAllByText("Start research");
+    expect(buttons[4].dataset.telemetryAction).toBe("research_start");
+    fireEvent.click(buttons[4]);
+    await waitFor(() => expect(captureClientAction).toHaveBeenCalledWith("research_start_accepted"));
+    expect(fetch).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ method: "POST", body: '{"index":4}' }));
+    expect(JSON.stringify(vi.mocked(captureClientAction).mock.calls)).not.toContain("Private question");
+  });
+
+  it("combines only missing sections and keeps populated ones", () => {
+    const { rerender } = render(<MeetingFollowup {...props} initialResult={{ ...result, todos: [] }} />);
+    expect(screen.getByText("No explicit next actions.")).toBeTruthy();
+    expect(screen.getByText("Offers and needs")).toBeTruthy();
+    expect(screen.queryByText("To do list")).toBeNull();
+    rerender(<MeetingFollowup {...props} initialResult={{ ...result, dynamics: [] }} />);
+    expect(screen.getByText("No explicit offers or needs.")).toBeTruthy();
+    expect(screen.getByText("To do list")).toBeTruthy();
+    expect(screen.queryByText("Offers and needs")).toBeNull();
+  });
+
   it("shows results before unstarted questions and keeps the report separate from the prompt", async () => {
     const answer = "Costs fell. The sample is small.";
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json([
@@ -329,7 +420,7 @@ describe("meeting followup interaction", () => {
     await screen.findByRole("dialog");
     expect(writeText).not.toHaveBeenCalled();
     rerender(<MeetingFollowup {...props} key="empty" initialResult={result} />);
-    expect(screen.queryByText("Potential research")).toBeNull();
+    expect(screen.queryByText("Research")).toBeNull();
   });
 
   it("auto generates once when no followup exists", async () => {
@@ -397,7 +488,7 @@ describe("meeting followup interaction", () => {
     fireEvent.click(screen.getByRole("button", { name: "Generate followup" }));
     await screen.findByText("@Momir Amidzic");
     expect(screen.getByText("To do list")).toBeTruthy();
-    expect(screen.getByText("Dynamic")).toBeTruthy();
+    expect(screen.getByText("Offers and needs")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "View source at 2:00" }));
     expect(await screen.findByText("“We will discuss at IC tomorrow.”")).toBeTruthy();
     const transcriptLink = screen.getByRole("link", { name: "View in transcript" });
@@ -517,9 +608,9 @@ describe("meeting followup interaction", () => {
     open();
     fireEvent.click(screen.getByRole("button", { name: "Generate followup" }));
     await waitFor(() =>
-      expect(screen.getByText("No explicit next actions.")).toBeTruthy(),
+      expect(screen.getByText("No explicit next actions, offers or needs.")).toBeTruthy(),
     );
-    expect(screen.getByText("No explicit offers or needs.")).toBeTruthy();
+    expect(screen.queryByText("Offers and needs")).toBeNull();
   });
 });
 
@@ -530,7 +621,7 @@ it("localizes followup controls and relationship labels for Chinese readers", as
     speakerSegmentId: "one", evidence: [{ segmentId: "one" }],
   };
   render(<MeetingFollowup {...props} preferredLanguage="zh-CN" initialResult={{ ...result, research: [research], connections: [connection] }} />);
-  for (const name of ["会后跟进", "待办事项", "双方需求与资源", "待研究问题", "潜在人脉"]) {
+  for (const name of ["会后跟进", "待办事项", "双方需求与资源", "研究", "潜在人脉"]) {
     expect(screen.getByRole("heading", { name })).toBeTruthy();
   }
   expect(screen.getByText("愿意引荐")).toBeTruthy();

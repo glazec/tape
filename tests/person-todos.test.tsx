@@ -16,7 +16,7 @@ const item = (text: string, extra: Partial<PersonFollowupItem> = {}): PersonFoll
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("PersonTodos", () => {
-  it("cycles To do, Done and Cancelled, tagging who changed it and keeping the open count live", async () => {
+  it("undoes completion directly and cancels through the menu, tagging who changed it and keeping the open count live", async () => {
     const fetch = vi.fn(async (_url: string, init: RequestInit) => Response.json({ ...JSON.parse(String(init.body)), updatedBy: "Yiping Lu", updatedAt: "2026-11-07T12:00:00.000Z" }));
     vi.stubGlobal("fetch", fetch);
     render(<PersonTodos items={[item("Send the data room.")]} />);
@@ -28,13 +28,16 @@ describe("PersonTodos", () => {
     expect(screen.getByText("Send the data room.").className).toContain("line-through");
     expect(screen.queryByText(/by Friday/)).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: /Cancel:/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Undo completion/ }));
+    await screen.findByRole("button", { name: /Mark done/ });
+    fireEvent.click(screen.getByRole("button", { name: /More actions/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Cancel task" }));
     await waitFor(() => expect(screen.getByText(/Cancelled · Yiping Lu/)).toBeTruthy());
     expect(screen.getByText("0 open")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: /Reopen/ }));
     await waitFor(() => expect(screen.getByText("1 open")).toBeTruthy());
-    expect(fetch.mock.calls.map(([, init]) => JSON.parse(String(init.body)).status)).toEqual(["done", "cancelled", "todo"]);
+    expect(fetch.mock.calls.map(([, init]) => JSON.parse(String(init.body)).status)).toEqual(["done", "todo", "cancelled", "todo"]);
   });
 
   it("reverts and explains when saving fails", async () => {

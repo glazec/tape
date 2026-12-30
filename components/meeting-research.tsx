@@ -5,7 +5,9 @@ import { ArrowUpRight, ChevronDown, Copy, LoaderCircle, X } from "kubai-icons-re
 import { Dialog, DialogClose, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { NoteMarkdown } from "@/components/note-markdown";
 
+import { captureClientAction } from "@/lib/telemetry/client";
 import { appLabelClassName } from "@/components/app-label";
+import { MeetingFollowupProgress, MeetingFollowupSubheading, useFollowupImpression } from "@/components/meeting-followup-subheading";
 import type { MeetingFollowup } from "@/lib/meeting-followup";
 
 const labels = {
@@ -57,6 +59,7 @@ export function useMeetingResearch(meetingId: string, sourceHash: string, enable
     });
     setRevision(value => value + 1);
     if (!response.ok) throw new Error();
+    captureClientAction("research_start_accepted");
   }
 
   const current = enabled && state?.url === url ? state : undefined;
@@ -72,6 +75,14 @@ function reportParts(item: Research | null | undefined) {
   return { summary, title: heading?.[1].trim(), body: body.slice(heading?.[0].length ?? 0) };
 }
 
+function trackDisclosure(group: HTMLDetailsElement, kind: "more" | "question") {
+  if (group.dataset.fromLink) {
+    delete group.dataset.fromLink;
+    return;
+  }
+  captureClientAction(`research_${kind}_${group.open ? "expand" : "collapse"}`);
+}
+
 export function MeetingResearchList({ questions, research, chinese, copyResearch, renderSources }: {
   questions: Question[];
   research: ReturnType<typeof useMeetingResearch>;
@@ -82,21 +93,32 @@ export function MeetingResearchList({ questions, research, chinese, copyResearch
   const id = useId();
   const loaded = Boolean(research.items);
   useEffect(() => {
-    if (loaded && /^#research-\d+$/.test(location.hash)) {
-      document.getElementById(location.hash.slice(1))?.scrollIntoView();
+    function reveal() {
+      if (!/^#research-\d+$/.test(location.hash)) return;
+      const row = document.getElementById(location.hash.slice(1));
+      const group = row?.closest("details");
+      if (group && !group.open) {
+        group.dataset.fromLink = "true";
+        group.open = true;
+      }
+      row?.scrollIntoView();
     }
+    reveal();
+    window.addEventListener("hashchange", reveal);
+    return () => window.removeEventListener("hashchange", reveal);
   }, [loaded]);
   const [pending, setPending] = useState<number | null>(null);
   const [failed, setFailed] = useState<number | null>(null);
   const rows = questions.map((question, index) => ({ question, index, item: research.items?.[index] }));
   const started = rows.filter(row => row.item);
-  const remaining = rows.filter(row => !row.item);
+  const remaining = started.length ? rows.filter(row => !row.item) : rows.slice(3);
+  const moreRef = useFollowupImpression<HTMLElement>(loaded && remaining.length ? "research_more_seen" : undefined);
   const completed = started.filter(row => row.item?.status === "completed").length;
   const t = (en: string, zh: string) => chinese ? zh : en;
 
-  function list(items: typeof rows) {
+  function list(items: typeof rows, nested = false) {
     return (
-      <ul role="list" className="mt-3 space-y-4">
+      <ul role="list" className={nested ? "mt-3 space-y-4" : "space-y-4"}>
         {items.map(({ question, index, item }) => {
           const status = item?.status ?? "unavailable";
           const { title } = reportParts(item);
@@ -104,9 +126,9 @@ export function MeetingResearchList({ questions, research, chinese, copyResearch
           const description = `${id}-research-${index}`;
           return (
             <li key={index} id={`research-${index}`} className="min-w-0 scroll-mt-28">
-              <details className="group/scope">
+              <details className="group/scope" onToggle={event => trackDisclosure(event.currentTarget, "question")}>
                 <summary className="flex cursor-pointer list-none items-start gap-2 rounded-sm [&::-webkit-details-marker]:hidden">
-                  <h4 className="flex-1 text-pretty text-sm font-semibold leading-6 [overflow-wrap:anywhere]">{compact ? title : question.question}</h4>
+                  <h4 className="flex-1 text-pretty text-sm font-medium leading-6 text-foreground [overflow-wrap:anywhere]">{compact ? title : question.question}</h4>
                   <ChevronDown aria-hidden="true" className="mt-1 size-4 shrink-0 text-muted-foreground/70 transition-transform group-open/scope:rotate-180" />
                 </summary>
                 <div className="my-3 space-y-2 rounded-xl bg-muted/50 p-4 leading-6 text-muted-foreground [overflow-wrap:anywhere]">
@@ -120,7 +142,7 @@ export function MeetingResearchList({ questions, research, chinese, copyResearch
               ) : null}
               <div className="relative mt-1.5 flex min-h-11 flex-wrap items-center gap-x-3 pr-11 text-xs sm:min-h-7 sm:gap-x-4 text-muted-foreground">
                 {!item && research.start && (
-                  <button type="button" disabled={pending !== null}
+                  <button type="button" data-telemetry-action="research_start" disabled={pending !== null}
                     className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 font-medium text-foreground hover:underline disabled:opacity-60 sm:min-h-7"
                     onClick={async () => {
                       setPending(index);
@@ -145,6 +167,7 @@ export function MeetingResearchList({ questions, research, chinese, copyResearch
                 <div className="flex min-w-0">{renderSources(question)}</div>
                 <button
                   type="button"
+                  data-telemetry-action="research_copy"
                   onClick={() => copyResearch(question)}
                   aria-label={chinese ? `复制研究问题：${question.question}` : `Copy research prompt: ${question.question}`}
                   title={t("Copy question and meeting context", "复制问题和会议背景")}
@@ -163,27 +186,28 @@ export function MeetingResearchList({ questions, research, chinese, copyResearch
 
   return (
     <section className="max-w-[60ch] text-sm" aria-labelledby="research">
-      <div className="flex items-center gap-3">
-        <h3 id="research" className={`scroll-mt-28 ${appLabelClassName}`}>
-          {started.length ? t("Research", "研究") : t("Potential research", "待研究问题")}
-        </h3>
-        {started.length > 0 && (
-          <span className="inline-flex items-center gap-2 text-xs tabular-nums text-muted-foreground">
-            <span className="flex gap-0.5" aria-hidden="true">
-              {started.length <= 6 && started.map(({ item, index }) => <span key={index} className={`h-1 w-3 rounded-full ${item?.status === "completed" ? "bg-emerald-600" : "bg-muted-foreground/25"}`} />)}
-            </span>
-            {completed}/{started.length} {t("complete", "已完成")}
-          </span>
-        )}
-      </div>
-      {list(started.length ? started : rows)}
-      {started.length && remaining.length ? (
-        <details className="group/more mt-3">
-          <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
+      <MeetingFollowupSubheading
+        id="research"
+        title={t("Research", "研究")}
+        count={started.length ? undefined : questions.length}
+        countLabel={chinese ? `${questions.length} 个问题` : `${questions.length} ${questions.length === 1 ? "question" : "questions"}`}
+        meta={started.length > 0 ? (
+          <MeetingFollowupProgress
+            completedCount={completed}
+            totalCount={started.length}
+            label={t("complete", "已完成")}
+            segments={started.map(({ item }) => (item?.status === "completed" ? "done" : "pending"))}
+          />
+        ) : undefined}
+      />
+      {list(started.length ? started : rows.slice(0, 3))}
+      {remaining.length ? (
+        <details className="group/more mt-3" onToggle={event => trackDisclosure(event.currentTarget, "more")}>
+          <summary ref={moreRef} className="flex min-h-11 cursor-pointer list-none items-center gap-2 text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
             <ChevronDown className="size-3.5 transition-transform group-open/more:rotate-180" aria-hidden="true" />
             {t(`${remaining.length} more ${remaining.length === 1 ? "question" : "questions"}`, `另有 ${remaining.length} 个待研究问题`)}
           </summary>
-          {list(remaining)}
+          {list(remaining, true)}
         </details>
       ) : null}
     </section>
@@ -196,7 +220,7 @@ function Report({ item, question, chinese }: { item: Research; question: string;
   const { summary, body, title } = reportParts(item);
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <button type="button" className="inline-flex min-h-11 cursor-pointer items-center gap-1 font-medium text-foreground hover:underline hover:underline-offset-4 sm:min-h-7" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+      <button type="button" className="inline-flex min-h-11 cursor-pointer items-center gap-1 font-medium text-foreground hover:underline hover:underline-offset-4 sm:min-h-7" data-telemetry-action={completed ? "research_report_open" : "research_draft_open"} aria-haspopup="dialog" onClick={() => setOpen(true)}>
         {completed ? (chinese ? "查看全文" : "View full report") : (chinese ? "查看草稿" : "View draft")}
         <ArrowUpRight aria-hidden="true" className="size-3.5" />
       </button>

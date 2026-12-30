@@ -2,7 +2,7 @@
 
 import { MeetingResearchList, useMeetingResearch } from "@/components/meeting-research";
 import { pollMeetingStatus } from "@/lib/poll-meeting-status";
-import { appLabelClassName } from "@/components/app-label";
+import { MeetingFollowupProgress, MeetingFollowupSubheading, useFollowupImpression } from "@/components/meeting-followup-subheading";
 import { useEffect, useId, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Popover } from "@base-ui/react/popover";
@@ -16,10 +16,10 @@ import type { MeetingFollowup as Followup } from "@/lib/meeting-followup";
 import { buildMeetingResearchPrompt } from "@/lib/meeting-research-prompt";
 import { speakerEditDelayRemaining } from "@/lib/followup-speaker-delay";
 import { introProgressLabels, connectionRelationshipLabels, isOrganizationSpeaker, SPEAKER_LABELS_CHANGED, type ConnectionChanges, type MeetingConnection, type SpeakerLabelsChanged } from "@/lib/meeting-connections";
+import { cn } from "@/lib/utils";
 
 const EMPTY_CONNECTIONS: MeetingConnection[] = [];
 const EMPTY_IDS: string[] = [];
-const SUBHEAD = `mb-2 ${appLabelClassName}`;
 const BACKGROUND_POLL_MS = 15_000;
 const BACKGROUND_WAIT_MS = 3 * 60_000;
 
@@ -80,6 +80,7 @@ export function MeetingFollowup({
   const latestSpeakerEdit = Math.max(localSpeakerEditMs, lastSpeakerEditMs);
   const [retryCount, setRetryCount] = useState(0);
   const [result, setResult] = useState(initialResult);
+  const [savedStatuses, setSavedStatuses] = useState<Record<string, TodoStatus>>({});
   const research = useMeetingResearch(meetingId, sourceHash, Boolean(result?.research?.length));
   const [connections, setConnections] = useState(initialResult?.connections ?? initialConnections);
   const [groupOverrides, setGroupOverrides] = useState<Record<string, { personId?: string | null; meetingSpeakerId?: string | null }>>({});
@@ -186,6 +187,17 @@ export function MeetingFollowup({
       return next;
     });
   }
+
+  // A refreshed server version supersedes edits saved against an older snapshot.
+  const controls = result && result === initialResult ? todoControls.map(control => {
+    const version = `${control.key}:${control.updatedAt}:${control.status}`;
+    return { key: control.key, version, status: savedStatuses[version] ?? control.status };
+  }) : [];
+  const hasLiveTodoStatuses = controls.length > 0 && controls.length === result?.todos.length;
+  const todoRef = useFollowupImpression<HTMLUListElement>(hasLiveTodoStatuses ? "todo_controls_seen" : undefined);
+  const liveTodoStatuses = controls.map(control => control.status);
+  const activeTodoCount = liveTodoStatuses.filter(status => status !== "cancelled").length;
+  const completedTodoCount = liveTodoStatuses.filter(status => status === "done").length;
 
   if (!canGenerate && !result && !connections.length) return null;
 
@@ -316,6 +328,7 @@ export function MeetingFollowup({
           return (
             <Popover.Root key={evidenceIndex}>
               <Popover.Trigger
+                data-telemetry-action="followup_source"
                 aria-label={chinese ? `查看 ${timestamp} 的原文` : `View source at ${timestamp}`}
                 className={`group/source inline-flex cursor-pointer items-center justify-center rounded-md text-xs tabular-nums text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring ${inline ? "min-h-11 sm:min-h-7" : "min-h-11 min-w-11"}`}
                 openOnHover
@@ -361,31 +374,52 @@ export function MeetingFollowup({
 
   function renderItems(items: Followup["dynamics"] | Followup["todos"], showStatus = false) {
     return (
-      <ul className="space-y-4">
-        {items.map((item, index) => (
-          <li className="min-w-0 text-sm leading-6" key={index}>
-            {showStatus && result === initialResult && todoControls[index] && (
-              <TodoStatusButton key={`${todoControls[index].key}:${todoControls[index].updatedAt}`}
-                meetingId={meetingId} todoKey={todoControls[index].key} initialStatus={todoControls[index].status}
-                chinese={chinese} text={item.text} />
-            )}
-            <p className="max-w-[60ch] break-words text-pretty">
-              <span className="font-semibold">@{item.person}</span>
-              {item.text.slice(item.person.length)}
-            </p>
-            <div className="flex flex-wrap items-center gap-x-1 text-xs text-muted-foreground">
-              {"timing" in item &&
-              typeof item.timing === "string" &&
-              item.timing ? (
-                <>
-                  <span>{item.timing}</span>
-                  <span aria-hidden="true">·</span>
-                </>
-              ) : null}
-              {renderEvidence(item.evidence, true)}
-            </div>
-          </li>
-        ))}
+      <ul ref={showStatus ? todoRef : undefined} className="space-y-4">
+        {items.map((item, index) => {
+          const control = showStatus ? controls[index] : undefined;
+          const status = control?.status;
+          const content = (
+            <>
+              <p
+                className={cn(
+                  "max-w-[60ch] break-words text-pretty transition-colors duration-150",
+                  status === "done" && "text-muted-foreground line-through decoration-muted-foreground/60",
+                  status === "cancelled" && "text-muted-foreground line-through decoration-muted-foreground/40",
+                )}
+              >
+                <span className="font-medium">@{item.person}</span>
+                {item.text.slice(item.person.length)}
+              </p>
+              <div className="flex flex-wrap items-center gap-x-1 text-xs text-muted-foreground">
+                {status === "cancelled" && <span>{t("Cancelled", "已取消")} ·</span>}
+                {(!status || status === "todo") && "timing" in item &&
+                typeof item.timing === "string" &&
+                item.timing ? (
+                  <>
+                    <span>{item.timing}</span>
+                    <span aria-hidden="true">·</span>
+                  </>
+                ) : null}
+                {renderEvidence(item.evidence, true)}
+              </div>
+            </>
+          );
+          return (
+            <li className="min-w-0 text-sm leading-6" key={index}>
+              {control && status ? (
+                <TodoStatusButton
+                  key={control.version}
+                  meetingId={meetingId}
+                  todoKey={control.key}
+                  status={status}
+                  chinese={chinese}
+                  text={item.text}
+                  onSaved={state => setSavedStatuses(current => ({ ...current, [control.version]: state.status }))}
+                >{content}</TodoStatusButton>
+              ) : content}
+            </li>
+          );
+        })}
       </ul>
     );
   }
@@ -417,6 +451,7 @@ export function MeetingFollowup({
     });
     return Number(internal(first)) - Number(internal(second));
   });
+  const visibleConnectionCount = orderedGroups.reduce((total, [, items]) => total + items.length, 0);
   const editorConnection = editingConnection === null ? null : connections[editingConnection];
   const speakerOptions = new Map<string, { id: string; name: string }>();
   for (const segment of segments) {
@@ -461,17 +496,16 @@ export function MeetingFollowup({
   ) : null;
 
   return (
-    <div className="mb-12">
+    <div className="mt-2 mb-14">
       <p className="sr-only" role="status">
         {announcement}
       </p>
       <section
         aria-labelledby={headingId}
-
         aria-busy={busy}
       >
-        <div className="mb-6 flex min-h-8 items-center justify-between gap-3">
-          <h2 className="flex items-center gap-1.5 text-base font-semibold" id={headingId}>
+        <div className="mb-7 flex min-h-8 items-center justify-between gap-3">
+          <h2 className="flex items-center gap-2 text-base font-semibold tracking-[-0.01em] text-foreground" id={headingId}>
             <Sparkles aria-hidden="true" className="size-4 text-muted-foreground" />
             {t("From the transcript", "会后跟进")}
           </h2>
@@ -479,30 +513,29 @@ export function MeetingFollowup({
         </div>
         {result ? (
           <>
-            <div className="space-y-8">
-              <div>
-                <h3 className={SUBHEAD}>{t("To do list", "待办事项")}</h3>
-                {result.todos.length ? (
-                  renderItems(result.todos, true)
-                ) : (
-                  <p className="text-sm leading-6 text-muted-foreground">
-                    {t("No explicit next actions.", "暂无明确的后续行动。")}
-                  </p>
-                )}
-              </div>
-              <div>
-                <h3 className={SUBHEAD}>{t("Dynamic", "双方需求与资源")}</h3>
-                {result.dynamics.length ? (
-                  renderItems(result.dynamics)
-                ) : (
-                  <p className="text-sm leading-6 text-muted-foreground">
-                    {t("No explicit offers or needs.", "暂无明确的资源或需求。")}
-                  </p>
-                )}
-              </div>
+            <div className="space-y-11">
+              {result.todos.length > 0 && <div>
+                <MeetingFollowupSubheading
+                  title={t("To do list", "待办事项")}
+                  count={hasLiveTodoStatuses ? undefined : result.todos.length}
+                  countLabel={chinese ? `${result.todos.length} 项` : `${result.todos.length} ${result.todos.length === 1 ? "item" : "items"}`}
+                  meta={hasLiveTodoStatuses && (activeTodoCount > 0 ? (
+                    <MeetingFollowupProgress completedCount={completedTodoCount} totalCount={activeTodoCount} label={t("done", "已完成")} live />
+                  ) : <span aria-live="polite" className="text-xs text-muted-foreground">{t("All cancelled", "全部已取消")}</span>)}
+                />
+                {renderItems(result.todos, true)}
+              </div>}
+              {result.dynamics.length > 0 && <div>
+                <MeetingFollowupSubheading title={t("Offers and needs", "双方需求与资源")} />
+                {renderItems(result.dynamics)}
+              </div>}
               {result.ongoingProjects?.length ? (
                 <div>
-                  <h3 className={SUBHEAD}>{t("Ongoing Project", "进行中的项目与关注")}</h3>
+                  <MeetingFollowupSubheading
+                    title={t("Ongoing Project", "进行中的项目与关注")}
+                    count={result.ongoingProjects.length}
+                    countLabel={chinese ? `${result.ongoingProjects.length} 项` : `${result.ongoingProjects.length} ${result.ongoingProjects.length === 1 ? "item" : "items"}`}
+                  />
                   <ul role="list" className="max-w-[60ch] space-y-4 text-sm leading-6">
                     {result.ongoingProjects.map((item, index) => {
                       const segmentId = item.evidence[0].segmentId;
@@ -511,7 +544,7 @@ export function MeetingFollowup({
                         : segments.find(segment => segment.id === segmentId)?.speaker;
                       return (
                         <li className="break-words" key={index}>
-                          <p className="font-semibold">{speaker ? `${speaker} · ${item.topic}` : item.topic}</p>
+                          <p className="font-medium text-foreground">{speaker ? `${speaker} · ${item.topic}` : item.topic}</p>
                           <p className="text-muted-foreground">{item.update}</p>
                           <div className="flex text-xs text-muted-foreground">{renderEvidence(item.evidence, true)}</div>
                         </li>
@@ -547,12 +580,16 @@ export function MeetingFollowup({
           </div>
         )}
         {connectionGroups.size ? (
-          <div className={result ? "mt-8" : "mt-3"}>
-            <h3 className={SUBHEAD}>{t("Potential connections", "潜在人脉")}</h3>
-            <div className="max-w-[60ch] space-y-4">
+          <div className={result ? "mt-11" : "mt-3"}>
+            <MeetingFollowupSubheading
+              title={t("Potential connections", "潜在人脉")}
+              count={visibleConnectionCount}
+              countLabel={chinese ? `${visibleConnectionCount} 条人脉` : `${visibleConnectionCount} ${visibleConnectionCount === 1 ? "connection" : "connections"}`}
+            />
+            <div className="max-w-[60ch] space-y-6">
               {orderedGroups.map(([speaker, items]) => (
                 <section key={speaker} aria-label={chinese ? `${connectionLabels.get(speaker)} 提到的人脉` : `Connections mentioned by ${connectionLabels.get(speaker)}`}>
-                  <h4 className="mb-1.5 text-sm font-semibold">@{connectionLabels.get(speaker)}</h4>
+                  <h4 className="mb-2 text-sm font-medium text-foreground">@{connectionLabels.get(speaker)}</h4>
                   {renderConnections(hasIntroProgress(items[0]) ? items : items.slice(0, 3))}
                   {items.length > 3 && !hasIntroProgress(items[0]) ? (
                     <details className="tape-accordion mt-2">
@@ -565,6 +602,14 @@ export function MeetingFollowup({
             </div>
           </div>
         ) : null}
+        {result && (!result.todos.length || !result.dynamics.length) && (
+          <p className="mt-5 text-sm leading-6 text-muted-foreground">
+            {!result.todos.length && !result.dynamics.length
+              ? t("No explicit next actions, offers or needs.", "未识别到明确的待办、资源或需求。")
+              : !result.todos.length ? t("No explicit next actions.", "暂无明确的后续行动。")
+                : t("No explicit offers or needs.", "暂无明确的资源或需求。")}
+          </p>
+        )}
         {error ? (
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/20 bg-destructive/5 p-3">
             <p className="min-w-0 flex-1 text-sm leading-6 text-destructive" role="alert">
