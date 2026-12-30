@@ -1101,15 +1101,16 @@ class MeetingCitation(BaseModel):
 
 @mcp.tool(app=AppConfig(resource_uri=MEETING_APP), annotations={"readOnlyHint": True})
 async def present_meeting_answer(
-    answer: str,
     citations: list[MeetingCitation],
+    answer: str = "",
 ) -> dict[str, Any]:
-    """Present a cross-meeting conclusion after searching Tape with execute_meeting_sql or get_meeting_transcript. Cite each meeting once in order as [1], [2], etc. Supply 1 to 8 meetings with real segment IDs. Never include private notes. Tape reloads the original quotes."""
+    """Present a cross-meeting conclusion after searching Tape with execute_meeting_sql or get_meeting_transcript. Cite each meeting once in order as [1], [2], etc. Supply 1 to 8 meetings with real segment IDs. Never include private notes. Tape reloads the original quotes. Omit answer to show matching evidence alone when no conclusion is supported."""
     if not 1 <= len(citations) <= 8 or len({c.meeting_id for c in citations}) != len(citations):
         raise ValueError("Cite 1 to 8 distinct meetings")
-    if not answer.strip() or len(answer) > 4000 or set(re.findall(r"\[(\d+)\]", answer)) != {
+    answer = answer.strip()
+    if answer and (len(answer) > 4000 or set(re.findall(r"\[(\d+)\]", answer)) != {
         str(i) for i in range(1, len(citations) + 1)
-    }:
+    }):
         raise ValueError("Use up to 4000 characters and reference every meeting as [1], [2], etc.")
 
     user = await _tape_user_for_current_user()

@@ -208,6 +208,11 @@ Destructive actions stay visually quiet until the user enters the destructive fl
 
 Button labels should describe the outcome: `Upload audio`, `Copy transcript`, `Record on phone`. Avoid vague labels such as `Submit`, `Continue`, or `Apply` when a more specific label fits.
 
+### Bulk actions
+
+**Across Tape, use checkboxes for multiple selection and radio buttons for single selection. For bulk actions, show the selected count and one primary button at the bottom right of the group. Disable it when nothing is selected. Keep the action visible while scrolling a long list. Never repeat the bulk action on individual rows.** A consistent selection pattern lets people apply what they learned in one list to the next.
+<!-- 2026-12-29: “这个UI和戴根进一样吧，就是你可以打钩，然后右下角有个按钮叫可以开始研究。” -->
+
 ### Forms
 
 After successfully adding a meeting link, open the returned meeting's detail page so the user can write notes while the bot joins or waits for its scheduled start. Apply this after bot selection and nearby meeting confirmation as well.
@@ -351,7 +356,21 @@ Keep source controls outside the copy button. Hover, tap, or keyboard activation
 
 Generate the followup automatically when a transcript finishes, and from the meeting page when none exists yet; show a quiet writing status rather than a Generate button while that happens. Show one saved result for each transcript version. Readers see translated copies in their personal default language, with the same evidence. Settings → Preferences exposes English and Simplified Chinese to every reader. Existing summaries remain visible without a research section. Hide unavailable or source stale results. Announce generation and errors, offer Retry, and avoid exposing model details.
 
+## MCP Apps
+
+**When supported, show the conclusion before the meeting evidence. If the evidence is inconclusive, show the matches without requiring a conclusion. Each numbered citation must reveal the original words from the corresponding meeting.** An investment can come up in three or four meetings. Readers need the combined answer and a way to check each source.
+<!-- 2026-12-29: “先给综合结论，再展开各场会议的证据。” -->
+
+**Use the bulk action pattern for research questions. One click on `开始研究` requests one new conversation for all selected questions and their evidence. Keep the selection and prevent repeated submission while the request is pending.** Related questions share context and readers only have to submit once. The web meeting page retains its paragraph copy behavior.
+<!-- 2026-12-29: “加一个新的thread里。” “你可以打钩，然后右下角有个按钮叫可以开始研究。” -->
+
 ## Design decision process
+
+**Before implementing a new feature interface, show an interactive mockup in the conversation and wait for user approval. Minor UI fixes are exempt.** Trying the interaction before implementation helps the user catch design problems while changes are still inexpensive.
+<!-- 2026-12-29: “你把设计给我看一下，放在上下文里。 先把 mockup 给我看一下。” -->
+
+**Review at realistic content density.** Check ordinary and empty results, long text, many items, narrow screens and pending requests. Two short sample questions can hide an unreachable action in a real meeting with six long questions.
+<!-- 2026-12-29: “剩下的按照你推荐的来。” -->
 
 Before finalizing any UI change:
 

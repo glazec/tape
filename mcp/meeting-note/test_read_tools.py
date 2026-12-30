@@ -81,6 +81,9 @@ class MeetingAppTests(unittest.IsolatedAsyncioTestCase):
                     "evidence": [{"segmentId": segment, "quote": "Wait", "speaker": "Alex", "startMs": 42000}],
                 })
                 self.assertIn("Wait", result.content[0].text)
+                matches = await client.call_tool("present_meeting_answer", {"citations": [citation]})
+                self.assertEqual(matches.structured_content["answer"], "")
+                self.assertEqual(matches.structured_content["citations"], result.structured_content["citations"])
                 identity.reset_mock()
                 other = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
                 post.side_effect = lambda path, user, body: {**payload, "meeting": {"id": body["meetingId"]}}

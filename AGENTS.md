@@ -1,5 +1,7 @@
 ## Product Direction
 
+Before building or changing UI, read `DESIGN.md`.
+
 Tape is an internal meeting workspace for capture, review, search, sharing, correction, and follow up.
 
 Prioritize the colleague's task over system details. Use plain language, sensible defaults, progressive disclosure, and truthful status. Keep meeting identifiers, provider metadata, and operational controls hidden unless they help the user complete the current task.

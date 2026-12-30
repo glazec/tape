@@ -157,11 +157,11 @@ Provide `meeting_id` as a UUID or Tape meeting URL. Optional `limit` defaults to
 
 ### present_meeting_answer
 
-After finding relevant transcript segments, provide a plain text `answer` of up to 4,000 characters with numbered references such as `[1]` and `[2]`. Each number indexes the ordered `citations` array, with one entry per meeting. Each entry contains a `meeting_id` and one to four `segment_ids` from that meeting. Include up to eight distinct meetings. Use `execute_meeting_sql` or `get_meeting_transcript` to find IDs first.
+After finding relevant transcript segments, provide a plain text `answer` of up to 4,000 characters with numbered references such as `[1]` and `[2]`. Omit `answer` when the evidence does not support a conclusion. Each number indexes the ordered `citations` array, with one entry per meeting. Each entry contains a `meeting_id` and one to four `segment_ids` from that meeting. Include up to eight distinct meetings. Use `execute_meeting_sql` or `get_meeting_transcript` to find IDs first.
 
 Tape checks each meeting through the signed transcript endpoint, restricts reads to requested segments in the current generation, and rejects missing evidence. The assistant writes the conclusion. Tape retrieves the actual words, speaker, time and web link. A matching ID does not verify the assistant's interpretation.
 
-Supporting MCP Apps hosts render `ui://tape/meetings.html`. Expand a reference to inspect the quote or open the meeting. Hosts with server tool access can load single meeting followup in place. Other clients receive the same text and structured data without an iframe.
+Supporting MCP Apps hosts render `ui://tape/meetings.html`. Expand a reference to inspect the quote and jump to that transcript segment. Hosts with server tool access can load single meeting followup in place. Other clients receive the same text and structured data without an iframe.
 
 ### get_meeting_followup
 
