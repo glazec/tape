@@ -164,7 +164,7 @@ The application uses a fixed rem scale with a tight ratio: `text-2xl` for a page
 
 Headings should be short, sentence case, and visually distinct through size and weight rather than uppercase. Small uppercase text may label a section, but it must not repeat the heading below it. Mono microcopy is never smaller than 11px.
 
-The one exception to Geist inside the workspace is `AppLabel` (`components/app-label.tsx`): IBM Plex Mono, `text-label` (11px), uppercase, `tracking-[0.2em]`, muted. It is the shared brand cue for small section labels: meeting list day headings, follow-up subheads, and transcript Speakers and Mentioned labels. Use the component, or `appLabelClassName` where an element already exists, rather than hand-writing uppercase label classes. Step numbers in the setup card use the same mono face.
+The one exception to Geist inside the workspace is `AppLabel` (`components/app-label.tsx`): IBM Plex Mono, `text-label` (11px), uppercase, `tracking-[0.2em]`, muted. It is the shared brand cue for small section labels: follow-up subheads, and transcript Speakers and Mentioned labels. Use the component, or `appLabelClassName` where an element already exists, rather than hand-writing uppercase label classes. Step numbers in the setup card use the same mono face.
 
 Use tabular numerals for timers, durations, and changing metrics. Keep body copy readable with generous line height and a narrow measure: cap prose around 48ch to 52ch, and use `text-pretty` on body copy and `text-balance` on display headings so lines do not end in orphans.
 
@@ -192,7 +192,7 @@ Accordions (an inline disclosure, not a menu) change height over 260ms on a mode
 
 ### Navigation
 
-Keep global navigation short and stable. On narrow screens, keep the full account control visible and let organization controls wrap. Keep the monthly activity table available to screen readers without widening the Person page. Make the active location clear. The primary create action may use coral; other navigation items should remain quiet. Account actions, including Setup guide and Sign out, live behind the compact account control at the end of the header.
+Keep global navigation short and stable. At desktop widths place workspace links in the left sidebar. Keep creation and account actions at the top right. On narrow screens, keep the full account control visible and let organization controls wrap. Keep the monthly activity table available to screen readers without widening the Person page. Make the active location clear. The primary create action may use coral; other navigation items should remain quiet. Account actions, including Setup guide and Sign out, live behind the compact account control at the end of the header.
 
 Task critical flows such as recording use a focused layout for the entire route, including setup, active recording, and upload. Remove global navigation, provide a clear safe exit before recording starts, and warn before any action would discard unsaved work.
 
@@ -293,7 +293,7 @@ Keep public and shared pages quieter than the owner workspace, but retain enough
 
 ### Dashboard
 
-The meeting library and search are the dashboard's primary job. Full workspace users also see the page title, one sentence of this week's activity, and a one line calendar status with its sync action. Shared only users go directly to the transcripts granted to them.
+The meeting library and search are the dashboard's primary job. Smart order groups upcoming events on a quiet surface above the archive. Use 24px page titles, 18px Coming up, 14px medium date labels and titles, and 12px metadata. Align times at the right. Leave 40px before subsequent day groups. Full workspace users also see the page title, one sentence of this week's activity, and a one line calendar status with its sync action. Shared only users go directly to the transcripts granted to them.
 
 Scheduled meetings appear only within the next 48 hours. Apply this cutoff before grouping and pagination so distant invitations do not push recent meetings down the dashboard.
 
@@ -346,7 +346,7 @@ Write like a helpful colleague. Be direct, calm, and specific.
 
 ## AI followup
 
-Show the generated followup in the Notes view under From the transcript, below My notes. To do list and Dynamic are stacked plain lists with at most two short entries each. Begin those entries with explicit @Name labels and preserve named team ownership. Add Potential research below them only when research items exist, with one concise question and evidence paragraph per distinct material investigation. Each question starts on its own semibold line, followed by muted evidence text, with a small copy icon inline after the question. Align questions and source rows with the section heading, and constrain the copy surface to the reading measure with a small outward hover gutter. Each entire paragraph is a keyboard accessible copy button with a quiet copy icon and visible focus ring. Expose the evidence request as the button’s accessible description. The copy button tooltip explains that it includes the question and meeting context; omit a separate helper paragraph. Keep detailed context in the clipboard prompt and source excerpts behind timestamp controls. Do not assign research owners or deadlines unless explicitly agreed.
+Show the generated followup in the Notes view under From the transcript, below My notes. To do list and Dynamic are stacked plain lists with at most two short entries each. Begin those entries with explicit @Name labels and preserve named team ownership. Research shows short titles and two sentence answers. Expand a title for context and evidence requests. Separate the copy control from the source timestamps and report action. Show progress for started questions and disclose remaining questions below them. Eligible internal readers can start one saved question at a time. The workspace Research page groups answers by accessible meeting and links back to the original question. Do not assign research owners or deadlines unless explicitly agreed.
 
 Show Potential connections after research when supported leads exist. Group entries under the current speaker name. Each compact entry shows the known name, company and title, a plain relationship label, brief context and existing timestamp source controls. Use Unnamed person, Unnamed team or Unnamed project when no name was said; omit absent company and title metadata. Names and organizations link to the cited transcript rather than guessed external profiles. Show three entries per speaker initially and disclose the remainder with Show more connections. Keep distinct unnamed teams separate. A saved speaker correction updates only entries anchored to affected segments; failed saves retain the previous labels. Saved connections remain readable after a rename even when the other summary sections need regeneration.
 

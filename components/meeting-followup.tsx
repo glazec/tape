@@ -503,7 +503,7 @@ export function MeetingFollowup({
               {result.ongoingProjects?.length ? (
                 <div>
                   <h3 className={SUBHEAD}>{t("Ongoing Project", "进行中的项目与关注")}</h3>
-                  <ul role="list" className="max-w-[60ch] space-y-3 text-sm leading-6">
+                  <ul role="list" className="max-w-[60ch] space-y-4 text-sm leading-6">
                     {result.ongoingProjects.map((item, index) => {
                       const segmentId = item.evidence[0].segmentId;
                       const speaker = segmentId in speakerOverrides
@@ -549,7 +549,7 @@ export function MeetingFollowup({
         {connectionGroups.size ? (
           <div className={result ? "mt-8" : "mt-3"}>
             <h3 className={SUBHEAD}>{t("Potential connections", "潜在人脉")}</h3>
-            <div className="max-w-[60ch] space-y-5">
+            <div className="max-w-[60ch] space-y-4">
               {orderedGroups.map(([speaker, items]) => (
                 <section key={speaker} aria-label={chinese ? `${connectionLabels.get(speaker)} 提到的人脉` : `Connections mentioned by ${connectionLabels.get(speaker)}`}>
                   <h4 className="mb-1.5 text-sm font-semibold">@{connectionLabels.get(speaker)}</h4>

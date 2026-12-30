@@ -7,6 +7,8 @@ const mocks = vi.hoisted(() => ({
   getFollowupSourceHash: () => "current",
   getCurrentMeetingFollowup: () => ({ research: [{ question: "Q1" }, { question: "Q2" }] }),
   readMeetingResearch: vi.fn(),
+  canStartMeetingResearch: vi.fn(),
+  startSelectedResearch: vi.fn(),
   pendingResearch: vi.fn(),
   pendingResearchFiling: vi.fn(),
   confirmResearchFiling: vi.fn(),
@@ -19,7 +21,8 @@ vi.mock("@/lib/meeting-followup-source", () => mocks);
 vi.mock("@/db/client", () => mocks);
 vi.mock("@/lib/meeting-research-store", () => mocks);
 
-import { GET } from "@/app/api/meetings/[meetingId]/research/route";
+vi.mock("@/lib/capy-research", () => ({ ...mocks, researchConfigured: () => true }));
+import { GET, POST } from "@/app/api/meetings/[meetingId]/research/route";
 import { parseResearchReport, readResearchResult, syncMeetingResearch } from "@/lib/capy-research-results";
 
 afterEach(() => {
@@ -156,4 +159,25 @@ it("requires separate reviewer calls and applies the pinned Writing thresholds w
   }
   receipt.limits.writing.min_score = 95;
   expect((await read(receipt)).status).toBe("incomplete");
+});
+
+it("starts only a current saved question for an authorized reader and rejects duplicate submissions", async () => {
+  mocks.getCurrentUser.mockResolvedValue({ id: "reader" });
+  mocks.getOrCreateWorkspaceForSessionUser.mockResolvedValue({ userId: "reader" });
+  mocks.getComposedMeetingForFollowup.mockResolvedValue({ canManage: false });
+  const meetingId = "11111111-1111-4111-8111-111111111111";
+  const post = (body: object, hash = "current") => POST(new Request("https://example.com/?sourceHash=" + hash, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  }), { params: Promise.resolve({ meetingId }) });
+  mocks.canStartMeetingResearch.mockResolvedValue(false);
+  expect((await post({ index: 1 })).status).toBe(403);
+  mocks.canStartMeetingResearch.mockResolvedValue(true);
+  expect((await post({ index: 1 }, "old")).status).toBe(409);
+  expect((await post({ index: 1, question: "override" })).status).toBe(400);
+  expect((await post({ index: 2 })).status).toBe(400);
+  expect(mocks.startSelectedResearch).not.toHaveBeenCalled();
+  mocks.startSelectedResearch.mockResolvedValueOnce(["id"]).mockResolvedValueOnce([]);
+  expect((await post({ index: 1 })).status).toBe(202);
+  expect(mocks.startSelectedResearch).toHaveBeenCalledWith(meetingId, "current", { question: "Q2" });
+  expect((await post({ index: 1 })).status).toBe(409);
 });

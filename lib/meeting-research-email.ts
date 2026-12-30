@@ -14,9 +14,11 @@ async function deliverResearch(meetingId: string, sourceHash: string) {
   const current = getCurrentMeetingFollowup(meeting);
   if (!current) return "skipped";
   const rows = await readMeetingResearch(meetingId, sourceHash);
-  const questions = [...new Set(current.research.map(item => item.question))].slice(0, 3);
+  const questions = [...new Set(current.research.map(item => item.question))].slice(0, 3)
+    .filter(question => !rows.some(row => row.question === question && row.manual));
+  if (!questions.length) return "skipped";
   const items = questions.map(question => rows.find(row => row.question === question));
-  if (!items.length || items.some(row => !row || !["completed", "incomplete", "failed"].includes(row.status))) return;
+  if (items.some(row => !row || !["completed", "incomplete", "failed"].includes(row.status))) return;
 
   const { rows: [account] } = await db.execute<{ email: string }>(sql`
     select lower(trim(email)) as email from users where id = ${owner.userId}
@@ -77,12 +79,12 @@ export async function sendReadyResearchEmails() {
   for (const row of rows) {
     await db.execute(sql`
       update app_private.meeting_research set email_started_at = now()
-      where meeting_id = ${row.meeting_id} and source_hash = ${row.source_hash} and email_started_at is null
+      where meeting_id = ${row.meeting_id} and source_hash = ${row.source_hash} and email_result is null and email_started_at is null
     `);
     const result = await deliverResearch(row.meeting_id, row.source_hash);
     if (result) await db.execute(sql`
       update app_private.meeting_research set email_result = ${result}
-      where meeting_id = ${row.meeting_id} and source_hash = ${row.source_hash}
+      where meeting_id = ${row.meeting_id} and source_hash = ${row.source_hash} and email_result is null
     `);
   }
 }

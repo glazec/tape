@@ -3,8 +3,12 @@ import { Skeleton } from "@/components/ui/skeleton";
 
 export function DashboardPageLoading() {
   return (
-    <div className="min-h-screen bg-background text-foreground">
-      <header className="border-b border-border/70 bg-background/90 pt-[env(safe-area-inset-top)]">
+    <div className="min-h-screen bg-background text-foreground lg:pl-52">
+      <div aria-hidden="true" className="fixed inset-y-0 left-0 hidden w-52 space-y-4 border-r bg-muted/70 p-5 lg:block">
+        <ProductLogo />
+        {[1, 2, 3, 4].map(row => <Skeleton key={row} className="h-5 w-28" />)}
+      </div>
+      <header className="lg:invisible border-b border-border/70 bg-background/90 pt-[env(safe-area-inset-top)]">
         <div className="mx-auto flex h-14 w-full max-w-4xl items-center gap-8 px-4 sm:px-6">
           <ProductLogo />
           <div aria-hidden="true" className="flex items-center gap-6">
@@ -14,11 +18,11 @@ export function DashboardPageLoading() {
           <Skeleton aria-hidden="true" className="ml-auto h-8 w-28" />
         </div>
       </header>
-      <main className="mx-auto w-full max-w-4xl px-4 py-8 sm:px-6 sm:py-10">
+      <main className="mx-auto w-full max-w-4xl px-4 py-8 sm:px-6 sm:py-10 lg:pt-3">
         <section
           aria-busy="true"
           aria-label="Loading dashboard"
-          className="flex flex-col gap-6"
+          className="flex flex-col gap-8"
         >
           <DashboardOverviewSkeleton />
           <MeetingLibrarySkeleton />
@@ -72,14 +76,12 @@ export function MeetingLibrarySkeleton() {
     <section
       aria-busy="true"
       aria-label="Loading meetings"
-      className="flex flex-col gap-4 pt-2"
+      className="flex flex-col gap-4"
       role="status"
     >
-      {/* Stands in for the visually hidden "Meetings" heading row. */}
-      <div aria-hidden="true" />
       <div
         aria-hidden="true"
-        className="grid gap-2 pb-3 md:grid-cols-[minmax(12rem,1fr)_11rem_auto] md:items-center"
+        className="grid gap-2 md:grid-cols-[minmax(12rem,1fr)_11rem_auto] md:items-center"
       >
         <Skeleton className="h-11 w-full sm:h-9" />
         <Skeleton className="h-11 w-full sm:h-9" />
@@ -108,8 +110,7 @@ export function MeetingLibraryRowsScaffold({ rowCount }: { rowCount: number }) {
 function MeetingDayGroupSkeleton({ rowCount }: { rowCount: number }) {
   return (
     <>
-      {/* Day heading: TableCell pt-8 pb-2 pl-0 around an 11px/1.4 AppLabel. */}
-      <div className="flex h-[0.9625rem] items-center pt-8 pb-2 box-content">
+      <div className="flex h-5 items-center pt-10 first:pt-4 pb-2 box-content">
         <Skeleton className="h-3 w-24" />
       </div>
       {Array.from({ length: rowCount }, (_, index) => (
@@ -121,11 +122,10 @@ function MeetingDayGroupSkeleton({ rowCount }: { rowCount: number }) {
 
 function MeetingRowSkeleton() {
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_7rem] md:grid-cols-[7rem_minmax(0,1fr)_7rem]">
-      {/* Time: w-28, pl-0 pr-2 pt-3.5, text-sm. */}
-      <div className="hidden pt-3.5 pr-2 md:block">
+    <div className="grid grid-cols-[minmax(0,1fr)_7rem] md:grid-cols-[3rem_minmax(0,1fr)_7rem]">
+      <div className="hidden py-3 px-2 md:block">
         <div className="flex h-5 items-center">
-          <Skeleton className="h-4 w-16" />
+          <Skeleton className="h-4 w-8" />
         </div>
       </div>
       {/* Title (text-sm font-medium) + meta (mt-0.5 text-xs), px-2 py-3. */}

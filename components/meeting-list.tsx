@@ -12,6 +12,7 @@ import {
   type ReactNode,
 } from "react";
 import {
+  CalendarDays,
   ArrowDown,
   ArrowUp,
   History,
@@ -19,7 +20,6 @@ import {
   RotateCcw,
 } from "kubai-icons-react/line";
 
-import { AppLabel } from "@/components/app-label";
 import { EmptyState } from "@/components/empty-state";
 import { MeetingBotRecoveryPanel } from "@/components/meeting-bot-recovery-panel";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -157,8 +157,14 @@ export function MeetingList({
   const orderedMeetings = isClient && sort === "smart"
     ? orderMeetingLibraryDays(meetings, now)
     : meetings;
+  const upcoming = sort === "smart" && isClient
+    ? orderedMeetings.filter(m => m.status === "scheduled" && Date.parse(m.startedAt) >= now.getTime())
+    : [];
+  const visibleMeetings = upcoming.length
+    ? [...upcoming, ...orderedMeetings.filter(m => !upcoming.includes(m))]
+    : orderedMeetings;
   const dayLabels = isClient && groupableSorts.has(sort)
-    ? getDayGroupLabels(orderedMeetings, now)
+    ? [...upcoming.map((_, i) => i === 0 ? "Coming up" : null), ...getDayGroupLabels(visibleMeetings.slice(upcoming.length), now)]
     : null;
 
   const requestedTimeZone = useRef<string | null>(null);
@@ -198,21 +204,11 @@ export function MeetingList({
 
   return (
     <div>
-      <Table>
+      <Table className="max-md:block [&_tbody]:max-md:block">
         {/* The rows describe themselves; headers stay for screen readers and
             keep their sort links reachable by keyboard. */}
         <TableHeader className="sr-only focus-within:not-sr-only">
           <TableRow className="border-0 hover:bg-transparent">
-            <TableHead
-              aria-sort={getHeaderAriaSort("startedAt", sort)}
-              className="hidden w-28 pl-0 text-xs font-normal text-muted-foreground md:table-cell"
-            >
-              <SortableHeader
-                activeDirection={getSortDirection("startedAt", sort)}
-                href={sortLinks?.startedAt}
-                label="Time"
-              />
-            </TableHead>
             <TableHead
               aria-sort={getHeaderAriaSort("title", sort)}
               className="text-xs font-normal text-muted-foreground"
@@ -226,6 +222,16 @@ export function MeetingList({
             <TableHead className="w-28 pr-4 text-right text-xs font-normal text-muted-foreground">
               Status
             </TableHead>
+            <TableHead
+              aria-sort={getHeaderAriaSort("startedAt", sort)}
+              className="w-24 text-right text-xs font-normal text-muted-foreground"
+            >
+              <SortableHeader
+                activeDirection={getSortDirection("startedAt", sort)}
+                href={sortLinks?.startedAt}
+                label="Time"
+              />
+            </TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -236,7 +242,7 @@ export function MeetingList({
               </TableCell>
             </TableRow>
           ) : (
-            orderedMeetings.map((meeting, index) => {
+            visibleMeetings.map((meeting, index) => {
               const recentMeetings = meeting.relatedMeetings ?? [];
               const relatedMeetings = [...recentMeetings, ...(meeting.olderRelatedMeetings ?? [])];
               const visibleCount = visibleRelatedCounts[meeting.id] ?? Math.min(3, recentMeetings.length);
@@ -247,18 +253,18 @@ export function MeetingList({
               return (
                 <Fragment key={meeting.id}>
                   {groupLabel ? (
-                    <TableRow className="border-0 hover:bg-transparent">
+                    <TableRow className="border-0 hover:bg-transparent max-md:block">
                       <TableCell
-                        className="pt-8 pb-2 pl-0"
+                        className={cn("pb-2 pl-0", index === 0 ? "pt-4" : "pt-10")}
                         colSpan={3}
                         scope="rowgroup"
                       >
-                        <AppLabel as="span">{groupLabel}</AppLabel>
+                        <span className={groupLabel === "Coming up" ? "text-lg font-semibold tracking-tight" : "text-sm font-medium text-muted-foreground"}>{groupLabel}</span>
                       </TableCell>
                     </TableRow>
                   ) : null}
                   <MeetingTableRow
-                    grouped={dayLabels !== null}
+                    grouped={dayLabels !== null && index >= upcoming.length}
                     isExpanded={isExpanded}
                     meeting={meeting}
                     moreAction={
@@ -368,20 +374,14 @@ function MeetingTableRow({
       aria-expanded={relatedCount > 0 ? isExpanded : undefined}
       className={cn(
         // Rows separate by spacing and a hover tone, never a resting rule.
-        "group/meeting-row meeting-row border-0",
+        "group/meeting-row meeting-row border-0 max-md:grid max-md:grid-cols-[minmax(0,1fr)_auto] max-md:items-center max-md:rounded-xl",
         isChild && "tape-row-enter",
+        "[&>td:first-child]:rounded-l-xl [&>td:last-child]:rounded-r-xl",
+        !isChild && displayStatus === "scheduled" && "bg-muted/60",
       )}
       style={{ "--tape-row-index": rowIndex } as CSSProperties}
     >
-      <TableCell
-        className={cn(
-          "hidden w-28 pl-0 align-top whitespace-nowrap text-sm tabular-nums md:table-cell",
-          isChild ? "pt-2.5 text-muted-foreground/80" : "pt-3.5 text-muted-foreground",
-        )}
-      >
-        <LocalDateTime timeOnly={grouped && !isChild} value={meeting.startedAt} />
-      </TableCell>
-      <TableCell className={cn("min-w-0 whitespace-normal", isChild ? "py-2" : "py-3")}>
+      <TableCell className={cn("min-w-0 whitespace-normal max-md:row-span-2", isChild ? "py-2" : "py-3")}>
         <MeetingTitleCell
           isChild={isChild}
           isExpanded={isExpanded}
@@ -392,7 +392,7 @@ function MeetingTableRow({
           renderedAtMs={renderedAtMs}
         />
       </TableCell>
-      <TableCell className="w-28 pr-4 align-top pt-3 text-right">
+      <TableCell className={cn("w-px px-0 align-middle text-right max-md:col-start-2 max-md:row-start-2 max-md:w-auto max-md:pt-0 max-md:pr-2", displayStatus === "ready" && "max-md:sr-only")}>
         {displayStatus === "failed" && meeting.silentRecording ? (
           <span className="text-sm text-muted-foreground">Silent recording</span>
         ) : displayStatus === "failed" && meeting.canRecoverBot ? (
@@ -404,6 +404,9 @@ function MeetingTableRow({
         ) : (
           <MeetingStatusLabel status={displayStatus} />
         )}
+      </TableCell>
+      <TableCell className={cn("w-px pr-3 text-right align-middle text-xs whitespace-nowrap text-muted-foreground tabular-nums max-md:col-start-2 max-md:row-start-1 max-md:w-auto max-md:pr-2", displayStatus === "ready" && "max-md:row-span-2")}>
+        <LocalDateTime timeOnly={grouped && !isChild} value={meeting.startedAt} />
       </TableCell>
     </TableRow>
   );
@@ -600,12 +603,17 @@ function MeetingTitleCell({
           "pl-4",
       )}
     >
+      {!isChild && (
+        <span aria-hidden="true" className="mr-3 hidden size-9 shrink-0 items-center justify-center rounded-lg bg-foreground/[0.055] text-base text-muted-foreground sm:flex">
+          {displayStatus === "scheduled" ? <CalendarDays className="size-4" /> : Array.from(meeting.title.trim())[0]?.toUpperCase()}
+        </span>
+      )}
       <div className="min-w-0">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <Link
             className={cn(
               "transition-opacity duration-150 active:opacity-70 has-[[data-meeting-opening]]:underline has-[[data-meeting-opening]]:decoration-dotted",
-              isChild ? "text-sm hover:underline" : "font-medium hover:underline",
+              isChild ? "text-sm hover:underline" : "text-sm font-medium leading-5 hover:underline",
               shouldDimMeetingCopy
                 ? "text-muted-foreground hover:text-foreground"
                 : "text-foreground",
@@ -823,18 +831,13 @@ function MeetingMeta({
   }
 
   return (
-    <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
+    <span className="mt-1 flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
       {parts.map((part, index) => (
-        <Fragment key={index}>
+        <span key={index} className="inline-flex items-center gap-1.5">
           {index > 0 ? <span aria-hidden="true">·</span> : null}
           {part}
-        </Fragment>
+        </span>
       ))}
-      {/* The Started column is hidden below md, so the date joins the line. */}
-      <span className="inline-flex items-center gap-x-1.5 md:hidden">
-        <span aria-hidden="true">·</span>
-        <LocalDateTime value={meeting.startedAt} />
-      </span>
     </span>
   );
 }

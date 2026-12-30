@@ -1,23 +1,7 @@
 import { sql } from "drizzle-orm";
 import { db } from "@/db/client";
 
-export async function queueResearch(meetingId: string, sourceHash: string, question: string, requestId: string) {
-  const { rows } = await db.execute(sql`
-    insert into app_private.meeting_research as r (meeting_id, source_hash, question, request_id, status)
-    values (${meetingId}, ${sourceHash}, ${question}, ${requestId}, 'queued')
-    on conflict (request_id) do update set checked_at = now()
-    where r.status = 'queued'
-    returning request_id
-  `);
-  return rows.length > 0;
-}
-
-export async function recordResearchThread(requestId: string, threadId: string) {
-  await db.execute(sql`
-    update app_private.meeting_research set thread_id = ${threadId}, status = 'working', checked_at = now()
-    where request_id = ${requestId} and status = 'queued'
-  `);
-}
+export { queueResearch, recordResearchThread } from "@/db/client";
 
 export async function pendingResearch() {
   const { rows } = await db.execute<{ request_id: string; thread_id: string | null; expired: boolean }>(sql`

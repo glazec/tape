@@ -50,3 +50,14 @@ it("waits for the entire question set", async () => {
   await sendReadyResearchEmails();
   expect(mocks.sendResendEmail).not.toHaveBeenCalled();
 });
+
+it("keeps manual answers out of the participant digest", async () => {
+  mocks.readMeetingResearch.mockResolvedValue([
+    { question: "A", status: "completed", answer: "automatic" },
+    { question: "B", status: "completed", answer: "manual", manual: true },
+  ]);
+  await sendReadyResearchEmails();
+  const text = mocks.sendResendEmail.mock.calls[0][0].text;
+  expect(text).toContain("automatic");
+  expect(text).not.toContain("manual");
+});

@@ -1,3 +1,4 @@
+import type { WorkspaceContext } from "@/lib/workspace";
 import { neon } from "@neondatabase/serverless";
 import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/neon-http";
@@ -188,10 +189,62 @@ function isBatchQuery(value: object) {
 // Call only after checking access to the composed meeting and its current source.
 export async function readMeetingResearch(meetingId: string, sourceHash: string) {
   const { rows } = await administrativeDb.execute<{
-    question: string; status: string; answer: string | null; report: string | null;
+    question: string; status: string; answer: string | null; report: string | null; manual: boolean;
   }>(sql`
-    select question, status, answer, report from app_private.meeting_research
+    select question, status, answer, report, email_result is not distinct from 'manual' as manual
+    from app_private.meeting_research
     where meeting_id = ${meetingId} and source_hash = ${sourceHash}
   `);
   return rows;
+}
+
+// Return candidate IDs only. The page rechecks composed transcript visibility and
+// the current source hash before showing even a title or an answer.
+export async function researchMeetingIds(workspace: WorkspaceContext, offset: number) {
+  const { getReadableMeetingsCondition } = await import("@/lib/meeting-access-policy");
+  const { rows } = await administrativeDb.execute<{ id: string }>(sql`
+    select ${schema.meetings.id} as id from ${schema.meetings}
+    join app_private.meeting_research r on r.meeting_id = ${schema.meetings.id}
+    where ${schema.meetings.teamId} = ${workspace.teamId} and ${getReadableMeetingsCondition(workspace)}
+    group by ${schema.meetings.id}
+    order by max(r.started_at) desc, ${schema.meetings.id}
+    limit 11 offset ${offset}
+  `);
+  return rows.map(row => row.id);
+}
+
+// The private schema is unavailable to the session role. Dispatch checks the owner and source first.
+export async function queueResearch(meetingId: string, sourceHash: string, question: string, requestId: string, manual = false) {
+  const { rows } = await administrativeDb.execute(sql`
+    insert into app_private.meeting_research as r (meeting_id, source_hash, question, request_id, status, email_result)
+    values (${meetingId}, ${sourceHash}, ${question}, ${requestId}, 'queued', ${manual ? 'manual' : null})
+    on conflict (request_id) do update set checked_at = now()
+    where r.status = 'queued' and r.email_result is null and not ${manual}
+    returning request_id
+  `);
+  return rows.length > 0;
+}
+
+export async function recordResearchThread(requestId: string, threadId: string) {
+  await administrativeDb.execute(sql`
+    update app_private.meeting_research set thread_id = ${threadId}, status = 'working', checked_at = now()
+    where request_id = ${requestId} and status = 'queued'
+  `);
+}
+
+// The caller must already have loaded the composed meeting using the session role.
+export async function canStartMeetingResearch(workspace: WorkspaceContext, meetingId: string) {
+  const owner = process.env.CAPY_RESEARCH_OWNER_ID;
+  if (!owner || workspace.canCreateMeetings === false) return false;
+  const { rows } = await administrativeDb.execute(sql`
+    select 1 from meetings m
+    join team_memberships tm on tm.team_id = m.team_id and tm.user_id = ${workspace.userId}
+    join users u on u.id = tm.user_id
+    join allowed_domains d on d.team_id = tm.team_id
+      and lower(trim(d.domain)) = split_part(lower(trim(u.email)), '@', 2)
+    where m.id = ${meetingId} and m.team_id = ${workspace.teamId}
+      and m.owner_user_id = ${owner} and tm.role <> 'external'
+    limit 1
+  `);
+  return rows.length > 0;
 }

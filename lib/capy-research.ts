@@ -1,3 +1,4 @@
+import type { MeetingFollowup } from "@/lib/meeting-followup";
 import { writingWorkflow } from "@/lib/tape-writing";
 import { createHash } from "node:crypto";
 import { queueResearch, recordResearchThread } from "@/lib/meeting-research-store";
@@ -7,28 +8,42 @@ import { getComposedMeetingForFollowup } from "@/lib/meeting-composition";
 import { getCurrentMeetingFollowup, getFollowupSourceHash } from "@/lib/meeting-followup-source";
 import { getMeetingOwnerWorkspace } from "@/lib/meeting-followup-generation";
 
-export async function startMeetingResearch(meetingId: string) {
-  const { CAPY_API_KEY: key, CAPY_RESEARCH_PROJECT_ID: projectId, CAPY_DEVICE_ID: deviceId,
-    CAPY_RESEARCH_OWNER_ID: ownerId, CAPY_AUTHOR_ID: authorId, CAPY_RESEARCH_PROMPT: prompt } = process.env;
-  if (!key || !projectId || !deviceId || !ownerId || !authorId || !prompt?.trim()) return [];
+export function researchConfigured() {
+  return ["CAPY_API_KEY", "CAPY_RESEARCH_PROJECT_ID", "CAPY_DEVICE_ID", "CAPY_RESEARCH_OWNER_ID",
+    "CAPY_AUTHOR_ID", "CAPY_RESEARCH_PROMPT"].every(name => process.env[name]?.trim());
+}
 
+export async function startMeetingResearch(meetingId: string) {
+  if (!researchConfigured()) return [];
   const workspace = await getMeetingOwnerWorkspace(meetingId);
-  if (workspace?.userId !== ownerId) return [];
+  if (!workspace || workspace.userId !== process.env.CAPY_RESEARCH_OWNER_ID) return [];
   const meeting = await getComposedMeetingForFollowup(workspace, meetingId);
   if (!meeting?.canManage) return [];
   const followup = getCurrentMeetingFollowup(meeting);
   if (!followup?.research.length) return [];
 
   const sourceHash = getFollowupSourceHash(meeting);
+  return dispatchResearch(meetingId, sourceHash, followup.research, false);
+}
+
+export async function startSelectedResearch(meetingId: string, sourceHash: string, item: MeetingFollowup["research"][number]) {
+  return dispatchResearch(meetingId, sourceHash, [item], true);
+}
+
+async function dispatchResearch(meetingId: string, sourceHash: string, items: MeetingFollowup["research"], manual: boolean) {
+  const { CAPY_API_KEY: key, CAPY_RESEARCH_PROJECT_ID: projectId, CAPY_DEVICE_ID: deviceId,
+    CAPY_RESEARCH_OWNER_ID: ownerId, CAPY_AUTHOR_ID: authorId, CAPY_RESEARCH_PROMPT: prompt } = process.env;
+  if (!key || !projectId || !deviceId || !ownerId || !authorId || !prompt?.trim()) return [];
+
   const threads: string[] = [];
   const seen = new Set<string>();
-  for (const item of followup.research) {
+  for (const item of items) {
     if (seen.size === 3) break;
     const requestId = createHash("sha256")
       .update(JSON.stringify([meetingId, sourceHash, item.question.trim()])).digest("hex");
     if (seen.has(requestId)) continue;
     seen.add(requestId);
-    const queued = await queueResearch(meetingId, sourceHash, item.question, requestId);
+    const queued = await queueResearch(meetingId, sourceHash, item.question, requestId, manual);
     if (!queued) continue;
     const message = [
       prompt.trim(),

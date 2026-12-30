@@ -150,7 +150,7 @@ export default async function DashboardPage({
       canCreateMeetings={canCreateMeetings}
       oneSignalExternalId={workspace.userId}
     >
-      <section className="flex flex-col gap-6">
+      <section className="flex flex-col gap-8">
         <DashboardScrollRestoration />
         {canCreateMeetings ? (
           <Suspense fallback={<DashboardOverviewSkeleton />}>
@@ -554,9 +554,9 @@ async function DashboardMeetingLibrary({
   return (
     <section
       aria-label="Meeting library"
-      className="flex flex-col gap-4 pt-2"
+      className="flex flex-col gap-4"
     >
-      <header className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+      <header className={isSharedOnly ? "flex flex-wrap items-baseline gap-x-3 gap-y-1" : "sr-only"}>
         {isSharedOnly ? (
           <h1 className="text-2xl font-semibold tracking-[-0.015em]">
             Meetings
@@ -833,7 +833,7 @@ function MeetingLibraryControls({
   const syncCalendarValue = getSearchParamValue(syncCalendar);
 
   return (
-    <div className="grid gap-2 pb-3 md:grid-cols-[minmax(12rem,1fr)_11rem_auto] md:items-center">
+    <div className="grid gap-2 md:grid-cols-[minmax(12rem,1fr)_11rem_auto] md:items-center">
       {syncCalendarValue ? (
         <input name="syncCalendar" type="hidden" value={syncCalendarValue} />
       ) : null}
