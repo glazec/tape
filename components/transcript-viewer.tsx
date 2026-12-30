@@ -164,6 +164,8 @@ const VISIBLE_SPEAKER_COUNT = 4;
 
 function emptyTranscriptMessage(status: MeetingDisplayStatus | undefined, hasAudio: boolean) {
   switch (status) {
+    case "waiting_room":
+      return "The meeting bot is in the waiting room. Admit it to start recording.";
     case "recording":
       return "Recording in progress. The transcript will appear here after processing.";
     case "queued":

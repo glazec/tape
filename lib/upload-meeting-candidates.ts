@@ -1,3 +1,4 @@
+import { reservesRecording } from "@/lib/local-recording-reservation";
 import { sql } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
 
@@ -11,8 +12,7 @@ export const recordingImportUnavailableReason = sql`case
     then 'This meeting has an active recording or bot'
   when m.recall_bot_id is not null then 'This meeting has a bot attached. Open it to review.'
   when exists (select 1 from local_recording_attempts a where a.meeting_id = m.id
-    and (a.attempt_state in ('sealed', 'uploading', 'uploaded')
-      or (a.attempt_state = 'started' and a.expires_at > now())))
+    and ${reservesRecording()})
     then 'Another recording is using this meeting'
   when m.recall_recording_id is not null
     or exists (select 1 from recordings r where r.meeting_id = m.id)

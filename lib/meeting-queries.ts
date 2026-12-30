@@ -8,9 +8,11 @@ import { and, asc, desc, eq, inArray, or, sql } from "drizzle-orm";
 import { db } from "@/db/client";
 import {
   calendarEvents,
+  localRecordingAttempts,
   mediaAssets,
   meetingAttendees,
   meetingEntities,
+  meetingParts,
   meetingSpeakerChanges,
   meetingParticipantTimeline,
   meetings,
@@ -19,6 +21,10 @@ import {
   transcriptSegments,
   users,
 } from "@/db/schema";
+import {
+  buildMeetingLiveRevision,
+  sanitizeSharedRecorderName,
+} from "@/lib/meeting-live-revision";
 import type { MeetingListItem } from "@/components/meeting-list";
 import type {
   SpeakerSuggestion,
@@ -109,6 +115,12 @@ export type MeetingTranscript = {
   meetingUrl: string | null;
   status: MeetingListItem["status"];
   botState?: string | null;
+  hasRecallBot?: boolean;
+  activeLocalRecorders?: Array<{
+    userId: string;
+    name: string | null;
+    email: string | null;
+  }>;
   startedAt: string | null;
   endedAt: string | null;
   updatedAt: string;
@@ -284,9 +296,24 @@ const latestTranscriptStatus = sql<TranscriptJobStatus | null>`(
 )`;
 const followupRevision = sql<string | null>`md5(${meetings.aiFollowup}::text)`;
 
+const activeAttempt = sql`${localRecordingAttempts.meetingId} = ${meetings.id}
+  and ${localRecordingAttempts.attemptState} = 'started'
+  and ${localRecordingAttempts.expiresAt} > now()`;
+
+const liveFields = {
+  id: meetings.id,
+  status: meetings.status,
+  botState: meetings.botState,
+  hasRecallBot: sql<boolean>`${meetings.recallBotId} is not null`,
+  activeLocalRecorders: sql<{ userId: string }[]>`(
+    select coalesce(jsonb_agg(jsonb_build_object('userId', ${localRecordingAttempts.userId})), '[]'::jsonb)
+    from ${localRecordingAttempts} where ${activeAttempt}
+  )`,
+};
+
 export async function getMeetingRefreshStatus(workspace: WorkspaceContext, meetingId: string) {
   const [row] = await db.select({
-    meetingStatus: meetings.status,
+    ...liveFields,
     updatedAt: meetings.updatedAt,
     transcriptJobStatus: latestTranscriptStatus,
     translationStatus: meetings.translationStatus,
@@ -295,7 +322,32 @@ export async function getMeetingRefreshStatus(workspace: WorkspaceContext, meeti
     eq(meetings.id, meetingId),
     getReadableMeetingsCondition(workspace),
   )).limit(1);
-  return row;
+  if (!row) return undefined;
+
+  // Match listReadableMeetingSources, including its ordering and visibility cap.
+  const composedSources = await db
+    .select(liveFields)
+    .from(meetingParts)
+    .innerJoin(meetings, eq(meetings.id, meetingParts.sourceMeetingId))
+    .where(
+      and(
+        eq(meetingParts.meetingId, meetingId),
+        getReadableMeetingsCondition(workspace),
+      ),
+    )
+    .orderBy(asc(meetingParts.sortOrder), asc(meetings.startedAt), asc(meetings.createdAt), asc(meetings.id))
+    .limit(20);
+
+  const liveRevision = buildMeetingLiveRevision([row, ...composedSources]);
+  return {
+    meetingStatus: row.status,
+    botState: row.botState,
+    liveRevision,
+    updatedAt: row.updatedAt,
+    transcriptJobStatus: row.transcriptJobStatus,
+    translationStatus: row.translationStatus,
+    followupRevision: row.followupRevision,
+  };
 }
 
 export async function getMeetingTranscriptForWorkspace(
@@ -351,6 +403,15 @@ export async function getMeetingTranscriptForWorkspace(
       )`,
       audioObjectKey: mediaAssets.objectKey,
       calendarAttendeeEmails: getMeetingAttendeeEmailsSnapshot(),
+      hasRecallBot: liveFields.hasRecallBot,
+      activeLocalRecorders: sql<MeetingTranscript["activeLocalRecorders"]>`(
+        select jsonb_agg(jsonb_build_object(
+          'userId', ${localRecordingAttempts.userId}, 'name', ${users.name}, 'email', ${users.email}
+        ) order by ${localRecordingAttempts.claimedAt}, ${localRecordingAttempts.createdAt})
+        from ${localRecordingAttempts}
+        left join ${users} on ${users.id} = ${localRecordingAttempts.userId}
+        where ${activeAttempt}
+      )`,
       recallRecordingId: meetings.recallRecordingId,
       translationErrorMessage: meetings.translationErrorMessage,
       translationLanguage: meetings.translationLanguage,
@@ -505,6 +566,14 @@ export async function getMeetingTranscriptForWorkspace(
     meetingUrl: meeting.meetingUrl,
     status: meeting.status,
     botState: meeting.botState,
+    hasRecallBot: meeting.hasRecallBot,
+    activeLocalRecorders: (meeting.activeLocalRecorders ?? []).map((recorder) =>
+      accessScope === "workspace" ? recorder : {
+        userId: recorder.userId,
+        name: sanitizeSharedRecorderName(recorder.name),
+        email: null,
+      },
+    ),
     scheduledStartedAt: meeting.startedAt?.toISOString() ?? null,
     scheduledEndedAt: meeting.endedAt?.toISOString() ?? null,
     startedAt: getTranscriptStartedAt(meeting, recordingParts),

@@ -123,15 +123,21 @@ export async function applyRecallMeetingEvent(event: RecallWebhookEvent) {
       ? null
       : update.status;
 
+  const confirmedCapture = bot && !isLocalSdk && status === "recording" && (
+    event.eventType.toLowerCase() === "bot.in_call_recording" ||
+    (event.code ?? event.statusCode)?.toLowerCase() === "in_call_recording"
+  );
   const result = await db
     .update(meetings)
     .set({
       recallRecordingId: update.recallRecordingId ?? undefined,
-      botState: update.botState === "joining"
-        ? sql`case when ${meetings.botState} in ('waiting_room', 'in_call') then ${meetings.botState} else 'joining' end`
-        : update.botState === "waiting_room"
-          ? sql`case when ${meetings.botState} = 'in_call' then 'in_call' else 'waiting_room' end`
-          : update.botState,
+      botState: confirmedCapture
+        ? "recording"
+        : update.botState === "joining"
+          ? sql`case when ${meetings.botState} in ('waiting_room', 'in_call') then ${meetings.botState} else 'joining' end`
+          : update.botState === "waiting_room"
+            ? sql`case when ${meetings.botState} = 'in_call' then 'in_call' else 'waiting_room' end`
+            : update.botState,
       status: status ?? undefined,
       updatedAt: new Date(),
     })

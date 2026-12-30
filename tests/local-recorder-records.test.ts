@@ -928,7 +928,7 @@ describe("local recorder records", () => {
     db.update.mockImplementation(() => ({
       set: (values: unknown) => {
         setCalls.push(values);
-        return { where: vi.fn().mockResolvedValue(undefined) };
+        return { where: () => ({ returning: async () => [{ id: "attempt_1" }] }) };
       },
     }));
 
@@ -1153,7 +1153,7 @@ describe("local recorder records", () => {
 
   it("fails a matched attempt whose recording starts after intent expiry", async () => {
     const updateSet = vi.fn(() => ({
-      where: vi.fn().mockResolvedValue(undefined),
+      where: () => ({ returning: async () => [{ id: "attempt_1" }] }),
     }));
     db.update.mockReturnValue({ set: updateSet });
     db.select.mockReturnValueOnce(

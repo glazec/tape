@@ -301,6 +301,16 @@ body {
   }
 }
 
+@keyframes tape-wave-bar {
+  0%,
+  100% {
+    transform: scaleY(0.35);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
 @keyframes tape-shimmer {
   from {
     background-position: 150% 0;
@@ -543,6 +553,11 @@ body:has([data-persistent-player]) .tape-toast-anchor {
   animation: tape-breathe 1.8s ease-in-out infinite;
 }
 
+.tape-wave-bar {
+  transform-origin: center;
+  animation: tape-wave-bar 1.1s ease-in-out infinite;
+}
+
 /* Skeletons sweep a soft highlight instead of blinking. */
 .tape-shimmer {
   background-image: linear-gradient(
@@ -577,6 +592,7 @@ body:has([data-persistent-player]) .tape-toast-anchor {
 
   .tape-live-dot,
   .tape-working-dot,
+  .tape-wave-bar,
   .tape-shimmer {
     animation: none;
   }

@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
 import { recordingTimelineRebaseQuery } from "@/lib/recording-timeline-rebase";
 import { databaseSql, db } from "@/db/client";
@@ -174,6 +174,10 @@ export async function completeLocalRecorderRecordingUpload(input: {
       );
     }
 
+    if (existingRecording.savedAlongsideImport) {
+      return { localRecordingId: existingRecording.id, meetingId: existingRecording.meetingId, queued: false };
+    }
+
     await queueLocalRecorderTranscriptionForRecording({
       localRecordingId: existingRecording.id,
     });
@@ -231,7 +235,12 @@ export async function completeLocalRecorderRecordingUpload(input: {
       where id = ${attempt.id}::uuid
         and meeting_id = ${attempt.meetingId}::uuid
         and attempt_state in ('started', 'sealed', 'uploading')
-      returning meeting_id
+      returning meeting_id, claimed_at
+    ), imported_during_capture as (
+      -- The import takes the same timeline lock. An explicit new capture
+      -- started after an earlier import is still a legitimate continuation.
+      select 1 from recordings r join valid_attempt a on a.meeting_id = r.meeting_id
+      where r.source = 'upload' and (a.claimed_at is null or r.created_at >= a.claimed_at)
     ), inserted_assets as (
       insert into media_assets (
         id,
@@ -308,7 +317,8 @@ export async function completeLocalRecorderRecordingUpload(input: {
         ${input.assets.synthesizedAudioAssetId}::uuid,
         ${JSON.stringify(input.manifest)}::jsonb,
         'completed',
-        not exists (select 1 from local_recordings previous where previous.meeting_id = valid_attempt.meeting_id and previous.is_primary)
+        not exists (select 1 from imported_during_capture)
+        and not exists (select 1 from local_recordings previous where previous.meeting_id = valid_attempt.meeting_id and previous.is_primary)
       from valid_attempt
       on conflict (owner_user_id, client_recording_id) do update
       set updated_at = ${now}
@@ -351,6 +361,7 @@ export async function completeLocalRecorderRecordingUpload(input: {
       update meetings
       set status = 'processing', updated_at = ${now}
       where id in (select meeting_id from valid_attempt)
+        and not exists (select 1 from imported_during_capture)
       returning id
     ), transcript_job as (
       insert into transcript_jobs (
@@ -372,6 +383,7 @@ export async function completeLocalRecorderRecordingUpload(input: {
         (case when exists (select 1 from transcript_jobs prior where prior.meeting_id = local_recording.meeting_id)
           then 'append' else 'replace' end)::transcript_mode
       from local_recording
+      where not exists (select 1 from imported_during_capture)
       on conflict (recording_id) where recording_id is not null do update
       set updated_at = ${now}
       returning id, meeting_id, recording_id, media_asset_id
@@ -379,10 +391,10 @@ export async function completeLocalRecorderRecordingUpload(input: {
     select
       local_recording.id as local_recording_id,
       transcript_job.id as transcript_job_id,
-      transcript_job.meeting_id,
-      transcript_job.media_asset_id
+      local_recording.meeting_id,
+      local_recording.synthesized_audio_asset_id as media_asset_id
     from local_recording
-    join transcript_job on transcript_job.recording_id = local_recording.id
+    left join transcript_job on transcript_job.recording_id = local_recording.id
   `,
     tx.query(timelineRebase.sql, timelineRebase.params),
   ]);
@@ -390,13 +402,17 @@ export async function completeLocalRecorderRecordingUpload(input: {
     local_recording_id: string;
     media_asset_id: string;
     meeting_id: string;
-    transcript_job_id: string;
+    transcript_job_id: string | null;
   }>;
 
   if (!completed) {
     throw new LocalRecorderUploadError(
       "Local recording completion is no longer available",
     );
+  }
+
+  if (!completed.transcript_job_id) {
+    return { localRecordingId: completed.local_recording_id, meetingId: completed.meeting_id, queued: false };
   }
 
   const transcriptionEventInput: LocalRecorderTranscriptionEventInput = {
@@ -507,6 +523,10 @@ async function findExistingLocalRecording(input: {
     .select({
       id: localRecordings.id,
       localRecordingAttemptId: localRecordings.localRecordingAttemptId,
+      // A lost completion response must not create a job for a secondary copy.
+      savedAlongsideImport: sql<boolean>`not ${localRecordings.isPrimary}
+        and exists (select 1 from recordings r where r.meeting_id = ${localRecordings}.meeting_id and r.source = 'upload')
+        and not exists (select 1 from transcript_jobs j where j.recording_id = ${localRecordings}.id)`,
       meetingId: localRecordings.meetingId,
     })
     .from(localRecordings)

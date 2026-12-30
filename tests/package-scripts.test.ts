@@ -6,7 +6,7 @@ describe("package scripts", () => {
   it("exposes the verification and deploy commands used by the repo", () => {
     expect(packageJson.scripts).toMatchObject({
       build: "next build",
-      "db:migrate": "drizzle-kit migrate --config=drizzle.config.ts",
+      "db:migrate": "node scripts/migrate.mjs",
       lint: "eslint",
       test: "vitest run",
       "test:calendar-live": expect.stringContaining(

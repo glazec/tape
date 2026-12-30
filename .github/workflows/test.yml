@@ -16,6 +16,21 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  capture-proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.0
+      - name: Check Lean proofs and generated capture cases
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/lean.tar.zst"
+          curl -fsSL --retry 3 -o "$archive" https://github.com/leanprover/lean4/releases/download/v4.19.0/lean-4.19.0-linux.tar.zst
+          echo "6fe3ce97a58f44e2b3567d455b994eacec5bfe9ae7774f2a573444480ba813fe  $archive" | sha256sum -c -
+          tar --zstd -xf "$archive" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/lean-4.19.0-linux/bin/lean" -DwarningAsError=true --run formal/Capture.lean |
+            diff -u formal/capture.json -
+
   migration-integrity:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -58,7 +73,12 @@ jobs:
           TAPE_RECORDER_TEST_DATABASE: postgresql://ci:ci@127.0.0.1:5432/tape_workflow_test
         run: |
           psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command 'CREATE DATABASE tape_workflow_test'
+          test -n "$TAPE_RECORDER_TEST_DATABASE"
           npx vitest run tests/local-recorder-targets.integration.test.ts tests/upload-recording-import.integration.test.ts tests/recording-timeline-rebase.integration.test.ts
+      - name: Check empty database deployment
+        run: |
+          psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command 'CREATE DATABASE tape_empty_test'
+          DATABASE_URL=postgresql://ci:ci@127.0.0.1:5432/tape_empty_test npm run db:migrate
       - name: Check seeded migration upgrade and repeat deployment
         run: |
           psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command 'CREATE DATABASE tape_upgrade_test'
@@ -73,12 +93,20 @@ jobs:
             fi
             psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file "$migration"
           done
+      - name: Replay Lean import, capture failure and polling cases
+        env:
+          INTEL_TEST_DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/meeting_note
+        run: |
+          test -n "$INTEL_TEST_DATABASE_URL"
+          npx vitest run tests/local-recorder-upload-scope.integration.test.ts tests/local-recorder-policy.test.ts tests/meeting-auto-refresh.test.ts
       - name: Check Intel corpus and private history against PostgreSQL
         env:
           INTEL_TEST_DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/meeting_note
           SPEAKER_TEST_DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/meeting_note
           PERSON_TEST_DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/meeting_note
-        run: npx vitest run tests/intel-database.integration.test.ts tests/local-recorder-upload-scope.integration.test.ts tests/speaker-identity-database.integration.test.ts tests/person-pages-database.integration.test.ts tests/meeting-recovery-uploads.test.ts
+        run: |
+          test -n "$INTEL_TEST_DATABASE_URL"
+          npx vitest run tests/intel-database.integration.test.ts tests/speaker-identity-database.integration.test.ts tests/person-pages-database.integration.test.ts tests/meeting-recovery-uploads.test.ts
       - name: Check meeting creation and access isolation
         run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file tests/meeting-insert-rls.sql
       - uses: astral-sh/setup-uv@v8.3.2
@@ -94,7 +122,7 @@ jobs:
         env:
           TAPE_EXPLORATION: ${{ inputs.exploration && '1' || '0' }}
           TAPE_SHARING_TEST_DATABASE: postgresql://ci:ci@127.0.0.1:5432/meeting_note
-        run: npx vitest run tests/meeting-share-service.test.ts tests/share-recipient-suggestions.test.ts tests/meeting-series-sharing.integration.test.ts tests/meeting-lifecycle.integration.test.ts tests/recall-calendar-delivery.integration.test.ts
+        run: npx vitest run tests/meeting-live-indicator.test.tsx tests/meeting-share-service.test.ts tests/share-recipient-suggestions.test.ts tests/meeting-series-sharing.integration.test.ts tests/meeting-lifecycle.integration.test.ts tests/recall-calendar-delivery.integration.test.ts
       - name: Check desktop session lifetime migration
         run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file tests/local-recorder-session-lifetime.sql
       - name: Check company calendar consolidation

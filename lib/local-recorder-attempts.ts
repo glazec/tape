@@ -78,25 +78,7 @@ export async function requireUploadableAttemptOrFailLateStart(input: {
       const now = new Date();
       const errorMessage =
         "Recording start time does not match the claimed intent";
-      await db
-        .update(localRecordingAttempts)
-        .set({
-          attemptState: "failed",
-          errorMessage,
-          updatedAt: now,
-        })
-        .where(eq(localRecordingAttempts.id, attempt.id));
-      await db
-        .update(meetings)
-        .set({ status: "failed", updatedAt: now })
-        .where(
-          and(
-            eq(meetings.id, attempt.meetingId),
-            inArray(meetings.status, ["recording", "processing"]),
-        sql`not exists (select 1 from local_recording_attempts other where other.meeting_id = ${meetings.id} and other.id <> ${attempt.id}::uuid and other.attempt_state in ('started', 'sealed', 'uploading', 'uploaded', 'completed'))`,
-        sql`not exists (select 1 from recordings saved where saved.meeting_id = ${meetings.id})`,
-          ),
-        );
+      await failPendingRecordingAttempt(attempt, errorMessage, now);
       throw new LocalRecorderUploadError(errorMessage);
     }
 
@@ -104,6 +86,45 @@ export async function requireUploadableAttemptOrFailLateStart(input: {
   }
 
   return attempt;
+}
+
+// Failure belongs to this attempt even if its destination changed after the
+// read. Only the row that actually transitioned may fail its current meeting.
+export async function failPendingRecordingAttempt(
+  attempt: { id: string },
+  errorMessage: string | null,
+  now: Date,
+) {
+  const [failed] = await db
+    .update(localRecordingAttempts)
+    .set({
+      attemptState: "failed",
+      errorMessage: errorMessage?.slice(0, 500) ?? null,
+      updatedAt: now,
+    })
+    .where(and(
+      eq(localRecordingAttempts.id, attempt.id),
+      inArray(localRecordingAttempts.attemptState, ["started", "sealed", "uploading"]),
+    ))
+    .returning({ meetingId: localRecordingAttempts.meetingId });
+  if (!failed) return { failed: false, reason: "expired_or_missing" as const };
+
+  // Without this, a meeting whose recording failed client-side stays shown
+  // as "Recording" on the dashboard forever.
+  await db
+    .update(meetings)
+    .set({ status: "failed", updatedAt: now })
+    .where(
+      and(
+        eq(meetings.id, failed.meetingId),
+        inArray(meetings.status, ["recording", "processing"]),
+        sql`${meetings.botState} is distinct from 'recording'`,
+        sql`not exists (select 1 from local_recording_attempts other where other.meeting_id = ${meetings.id} and other.id <> ${attempt.id}::uuid and other.attempt_state in ('started', 'sealed', 'uploading', 'uploaded', 'completed'))`,
+        sql`not exists (select 1 from recordings saved where saved.meeting_id = ${meetings.id})`,
+      ),
+    );
+
+  return { failed: true };
 }
 
 export async function getRetryableLocalRecorderAttempt(input: {

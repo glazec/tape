@@ -32,7 +32,7 @@ vi.mock("@/lib/workspace", () => ({
 vi.mock("@/lib/meeting-composition", () => ({
   getMeetingCompositionForWorkspace: async (...args: unknown[]) => {
     const primary = await mocks.getMeeting(...args);
-    return primary ? { primary, parts: [primary], sources: [], parent: null } : null;
+    return primary ? { primary, parts: [primary, ...(primary.sources ?? [])], sources: [], parent: null } : null;
   },
   composeMeetingForFollowup: ({ primary }: { primary: unknown }) => primary,
 }));
@@ -59,7 +59,9 @@ vi.mock("@/components/app-shell", () => ({
   ),
 }));
 vi.mock("@/components/meeting-auto-refresh", () => ({
-  MeetingAutoRefresh: () => <span>auto refresh</span>,
+  MeetingAutoRefresh: (props: { liveRevision?: string; watchLiveRecordingUntil?: number; hasLiveActivity?: boolean }) => (
+    <span data-revision={props.liveRevision} data-watch={props.watchLiveRecordingUntil} data-live={props.hasLiveActivity}>auto refresh</span>
+  ),
 }));
 vi.mock("@/components/meeting-actions", () => ({
   MeetingActions: ({
@@ -87,9 +89,9 @@ vi.mock("@/components/meeting-entity-links", () => ({
   MeetingEntityLinks: () => <span>entity links</span>,
 }));
 vi.mock("@/components/meeting-header-metadata", () => ({
-  MeetingHeaderMetadata: (props: { platform: string; status: string }) => (
+  MeetingHeaderMetadata: (props: { platform: string; status: string; hideStatus?: boolean }) => (
     <span>
-      {props.platform}:{props.status}
+      {props.platform}:{props.hideStatus ? null : props.status}
     </span>
   ),
 }));
@@ -116,6 +118,7 @@ vi.mock("@/components/transcript-viewer", () => ({
     audioParts,
     audioUrl,
     meetingId,
+    meetingStatus,
     mobileAfterSpeakers,
     afterSpeakers,
     preferredTranslationLanguage,
@@ -125,13 +128,14 @@ vi.mock("@/components/transcript-viewer", () => ({
     audioParts?: Array<{ audioUrl: string }>;
     audioUrl?: string | null;
     meetingId: string | null;
+    meetingStatus: string;
     mobileAfterSpeakers?: React.ReactNode;
     afterSpeakers?: React.ReactNode;
     preferredTranslationLanguage: string;
     segments: Array<{ startMs: number }>;
     translationLanguage: string;
   }) => (
-    <div>
+    <div data-transcript-status={meetingStatus}>
       <span>
         transcript:{meetingId ?? "readonly"}:languages:{translationLanguage}:
         {preferredTranslationLanguage}:audio:{audioUrl ?? "none"}:starts:
@@ -149,6 +153,7 @@ vi.mock("@/components/transcript-viewer", () => ({
 import { findPeopleByEmail, isMeetingWorkspaceMember } from "@/lib/people";
 import MeetingPage from "@/app/meetings/[meetingId]/page";
 import { MeetingFollowup } from "@/components/meeting-followup";
+import { buildMeetingLiveRevision } from "@/lib/meeting-live-revision";
 import { getFollowupSourceHash } from "@/lib/meeting-followup-source";
 import { getTranscriptViewerRenderKey } from "@/lib/meeting-transcript-render-key";
 
@@ -651,6 +656,142 @@ describe("meeting page", () => {
     const shared = renderToStaticMarkup(await MeetingPage({ params: Promise.resolve({ meetingId: "meeting_1" }) }));
     expect(shared).toContain("send the deck");
     expect(shared).not.toContain("Regenerate");
+  });
+
+  it("shows live status indicators for cloud bot, local recording, and waiting room meetings", async () => {
+    mocks.getMeeting.mockResolvedValue(
+      meeting({
+        status: "recording",
+        botState: null,
+        hasRecallBot: true,
+        activeLocalRecorders: [],
+        audioUrl: null,
+        segments: [],
+        visualAssets: [],
+        transcriptJobStatus: null,
+      }),
+    );
+    const botRecordingHtml = renderToStaticMarkup(
+      await MeetingPage({
+        params: Promise.resolve({ meetingId: "meeting_1" }),
+      }),
+    );
+    expect(botRecordingHtml).toContain('data-live-meeting-state="recording"');
+    expect(botRecordingHtml).toContain('data-live-recording-source="bot"');
+    expect(botRecordingHtml).toContain("Bot recording");
+    expect(botRecordingHtml).toContain("tape-wave-bar");
+
+    mocks.getMeeting.mockResolvedValue(
+      meeting({
+        status: "scheduled",
+        botState: null,
+        hasRecallBot: false,
+        activeLocalRecorders: [
+          { userId: "user_2", name: "Alice Chen", email: "alice@acme.com" },
+        ],
+        audioUrl: null,
+        segments: [],
+        visualAssets: [],
+        transcriptJobStatus: null,
+      }),
+    );
+    const localRecordingHtml = renderToStaticMarkup(
+      await MeetingPage({
+        params: Promise.resolve({ meetingId: "meeting_1" }),
+      }),
+    );
+    expect(localRecordingHtml).toContain('data-live-meeting-state="recording"');
+    expect(localRecordingHtml).toContain('data-live-recording-source="local"');
+    expect(localRecordingHtml).toContain("Recording locally");
+    expect(localRecordingHtml).toContain("Alice");
+
+    mocks.getMeeting.mockResolvedValue(
+      meeting({
+        status: "scheduled",
+        botState: "waiting_room",
+        hasRecallBot: true,
+        activeLocalRecorders: [],
+        audioUrl: null,
+        segments: [],
+        visualAssets: [],
+        transcriptJobStatus: null,
+      }),
+    );
+    const waitingHtml = renderToStaticMarkup(
+      await MeetingPage({
+        params: Promise.resolve({ meetingId: "meeting_1" }),
+      }),
+    );
+    expect(waitingHtml).toContain('data-live-meeting-state="waiting_room"');
+    expect(waitingHtml).toContain("Bot in waiting room");
+    expect(waitingHtml).toContain("Admit bot");
+
+    mocks.getMeeting.mockResolvedValue(
+      meeting({
+        status: "ready",
+        botState: null,
+        hasRecallBot: false,
+        activeLocalRecorders: [],
+        transcriptJobStatus: "completed",
+      }),
+    );
+    const readyHtml = renderToStaticMarkup(
+      await MeetingPage({
+        params: Promise.resolve({ meetingId: "meeting_1" }),
+      }),
+    );
+    expect(readyHtml).not.toContain("data-live-meeting-state");
+  });
+
+  it("watches recent continuations and uses raw part state for polling while displaying local capture", async () => {
+    const updatedAt = new Date().toISOString();
+    const source = { ...meeting(), id: "source", updatedAt, status: "failed", segments: [],
+      activeLocalRecorders: [{ userId: "user", name: "Alice" }] };
+    const primary = { ...meeting(), id: "main", status: "ready", sources: [source] };
+    mocks.getMeeting.mockResolvedValue(primary);
+    const html = renderToStaticMarkup(await MeetingPage({ params: Promise.resolve({ meetingId: "main" }) }));
+    expect(html).toContain(`data-revision="${buildMeetingLiveRevision([primary, source])}"`);
+    expect(html).toContain(`data-watch="${Date.parse(updatedAt) + 6 * 60 * 60_000}"`);
+    expect(html).toContain('data-live="true"');
+    expect(html).toContain("Recording locally");
+    expect(html).not.toContain("This recording needs attention");
+  });
+
+  it.each(["joining", "in_call"])("does not show a recording transcript for a bot in %s", async (botState) => {
+    mocks.getMeeting.mockResolvedValue(meeting({ status: "recording", botState, hasRecallBot: true, segments: [] }));
+    const html = renderToStaticMarkup(await MeetingPage({ params: Promise.resolve({ meetingId: "main" }) }));
+    expect(html).toContain('data-transcript-status="scheduled"');
+    expect(html).not.toContain("Bot recording");
+  });
+
+  it("hides contradictory recovery banners and panels while a failed meeting is recording locally", async () => {
+    mocks.getMeeting.mockResolvedValue(
+      meeting({
+        status: "failed",
+        transcriptQuotaExhausted: true,
+        botState: null,
+        hasRecallBot: false,
+        activeLocalRecorders: [
+          { userId: "user_2", name: "Alice Chen", email: "alice@acme.com" },
+        ],
+        audioUrl: null,
+        segments: [],
+        visualAssets: [],
+        transcriptJobStatus: "failed",
+      }),
+    );
+    const html = renderToStaticMarkup(
+      await MeetingPage({
+        params: Promise.resolve({ meetingId: "meeting_1" }),
+      }),
+    );
+    expect(html).toContain('data-live-meeting-state="recording"');
+    expect(html).toContain("Recording locally");
+    expect(html).not.toContain("top up transcription credits");
+    expect(html).not.toContain("Google Meet:Failed");
+    expect(html).toContain('data-transcript-status="recording"');
+    expect(html).not.toContain("Add a recording or transcript below to recover this meeting.");
+    expect(html).not.toContain("recovery panel");
   });
 
   it("builds a render key from meeting and display status only", () => {

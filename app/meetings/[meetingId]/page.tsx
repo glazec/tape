@@ -18,6 +18,10 @@ import { MeetingActions } from "@/components/meeting-actions";
 import { canReplaceMeetingLink } from "@/lib/meeting-link-replacement-policy";
 import { MeetingEntityLinks } from "@/components/meeting-entity-links";
 import { MeetingHeaderMetadata } from "@/components/meeting-header-metadata";
+import {
+  getMeetingLiveState,
+  MeetingLiveIndicator,
+} from "@/components/meeting-live-indicator";
 import { MeetingNotes } from "@/components/meeting-notes";
 import { applyPreferredTranscriptLanguage } from "@/lib/preferred-transcript-language";
 import { getUserLanguage } from "@/lib/user-language";
@@ -41,6 +45,7 @@ import {
   isFollowupReady,
 } from "@/lib/meeting-followup-source";
 import { getMeetingDisplayStatus, needsMoreSpeakerLabels } from "@/lib/meeting-display-status";
+import { buildMeetingLiveRevision } from "@/lib/meeting-live-revision";
 import {
   isMeetingBotRecoveryEligible,
 } from "@/lib/meeting-bot-recovery-policy";
@@ -137,15 +142,23 @@ export default async function MeetingPage({
     meetingStatus: meeting.status,
     transcriptJobStatus: meeting.transcriptJobStatus,
   });
-  const displayStatus = isComposed
-    ? parts.some(part => part.status === "recording") ? "recording"
-      : hasActivePart ? "scheduled"
-      : parts.some(part => ["queued", "running"].includes(part.transcriptJobStatus ?? "") || part.status === "processing") ? "processing"
-      : parts.some(part => part.status === "failed") ? "failed"
-      : primaryDisplayStatus
+  const liveState = getMeetingLiveState(parts);
+  const liveRevision = buildMeetingLiveRevision(parts);
+  const displayStatus = liveState?.kind === "recording" ? "recording"
+    : liveState?.kind === "waiting_room" ? "waiting_room"
+    : liveState || hasActivePart ? "scheduled"
+    : !isComposed ? primaryDisplayStatus
+    : parts.some(part => ["queued", "running"].includes(part.transcriptJobStatus ?? "") || part.status === "processing") ? "processing"
+    : parts.some(part => part.status === "failed") ? "failed"
     : primaryDisplayStatus;
+  const displayParts = parts.map(part => {
+    const state = getMeetingLiveState([part]);
+    if (!state) return part;
+    const status: typeof part.status = state.kind === "recording" ? "recording" : "scheduled";
+    return { ...part, status };
+  });
   const recordingParts = meeting.recordingParts ?? [];
-  const silentPart = parts.find(part => part.silentJobId);
+  const silentPart = liveState === null && parts.find(part => part.silentJobId);
   const headerStatus = silentPart && displayStatus === "failed" ? "Transcription paused" :
     displayStatus === "scheduled" && composition.sources.some(source => source.kind === "continuation" && source.status === "scheduled")
       ? "Waiting to join"
@@ -165,7 +178,7 @@ export default async function MeetingPage({
                 ),
         }))
       : meeting.visualAssets;
-  const shouldOfferBotRecovery = !meeting.lastRecordingEndedAt && isMeetingBotRecoveryEligible({
+  const shouldOfferBotRecovery = liveState === null && !meeting.lastRecordingEndedAt && isMeetingBotRecoveryEligible({
     canManage,
     endedAt: meeting.endedAt,
     platform: meeting.platform,
@@ -176,21 +189,32 @@ export default async function MeetingPage({
   });
   // Keep the component mounted when its deadline passes so an open dialog can
   // explain expiry. The client hides its trigger and the API enforces the cutoff.
-  const shouldOfferRecordingResume = canManage && !composition.parent && !hasActivePart
+  const shouldOfferRecordingResume = liveState === null && canManage && !composition.parent && !hasActivePart
     && ["processing", "ready", "failed"].includes(meeting.status)
     && ["google_meet", "zoom"].includes(latestPart.platform)
     && Boolean(latestPart.lastRecordingEndedAt);
   const shouldOfferLocalRecorderGuidance =
+    liveState === null &&
     canManage &&
     meeting.platform === "microsoft_teams" &&
     displayStatus === "scheduled";
   const canAddMeetingSource =
-    primaryDisplayStatus === "failed" ||
-    primaryDisplayStatus === "missed" ||
-    (meeting.platform === "in_person" && displayStatus === "scheduled") ||
-    shouldOfferLocalRecorderGuidance;
+    liveState === null && (
+      primaryDisplayStatus === "failed" ||
+      primaryDisplayStatus === "missed" ||
+      (meeting.platform === "in_person" && displayStatus === "scheduled") ||
+      shouldOfferLocalRecorderGuidance
+    );
+  const latestActivityMs = Math.max(0, ...parts
+    .filter(part => part.status !== "cancelled")
+    .flatMap(part => [
+      part.startedAt, part.endedAt, part.updatedAt, part.lastRecordingEndedAt,
+      part.scheduledStartedAt, part.scheduledEndedAt,
+    ].map(value => Date.parse(value ?? "") || 0)));
+  const watchLiveRecordingUntil = latestActivityMs + 6 * 60 * 60_000;
   const shouldCenterMeetingSource =
     !isComposed && canManage &&
+    liveState === null &&
     (canAddMeetingSource || shouldOfferBotRecovery) &&
     meeting.segments.length === 0 && meeting.visualAssets.length === 0;
   const renderShareButton = (instanceId: string) =>
@@ -224,7 +248,7 @@ export default async function MeetingPage({
         key={`${workspace.userId}:${meetingId}`}
         meetingId={meetingId}
         userId={workspace.userId}
-        momentSources={(isComposed ? parts : [meeting]).map(source => ({
+        momentSources={displayParts.map(source => ({
           id: source.id,
           durationMs: source.durationMs,
           recordings: source.recordingParts ?? [],
@@ -262,7 +286,7 @@ export default async function MeetingPage({
     <>
       {isComposed ? <>
         <p className="mb-5 text-sm text-muted-foreground">{parts.length} recordings. Each part keeps its original audio and sharing.</p>
-        <MeetingComposedTranscripts meetings={parts} primaryMeetingId={meetingId} preferredTranslationLanguage={preferredLanguage} />
+        <MeetingComposedTranscripts meetings={displayParts} primaryMeetingId={meetingId} preferredTranslationLanguage={preferredLanguage} />
       </> : <TranscriptViewer
         audioParts={
           recordingParts.length > 1 ? recordingParts : undefined
@@ -270,7 +294,7 @@ export default async function MeetingPage({
         audioUrl={meeting.audioUrl}
         meetingStatus={displayStatus}
         key={getTranscriptViewerRenderKey({
-          displayStatus,
+          displayStatus: primaryDisplayStatus,
           meetingId,
         })}
         meetingId={canManage ? meetingId : null}
@@ -307,12 +331,16 @@ export default async function MeetingPage({
       <div className="flex w-full min-w-0 flex-col gap-10 has-[[data-persistent-player]]:pb-48">
         <section data-meeting-header className="flex min-w-0 flex-wrap items-start gap-x-6">
           <MeetingAutoRefresh
+            botState={meeting.botState}
+            hasLiveActivity={liveState !== null || hasActivePart}
+            liveRevision={liveRevision}
             meetingId={meeting.id}
             updatedAt={meeting.updatedAt}
             meetingStatus={meeting.status}
             segmentCount={meeting.segments.length}
             transcriptJobStatus={meeting.transcriptJobStatus}
             translationStatus={meeting.translationSummary.status}
+            watchLiveRecordingUntil={watchLiveRecordingUntil}
           />
           <div className="order-2 ml-auto flex flex-wrap items-center justify-end gap-1 pt-1">
             {shouldCenterMeetingSource
@@ -365,6 +393,7 @@ export default async function MeetingPage({
           <MeetingHeaderMetadata
             durationMs={isComposed ? parts.every(part => part.durationMs !== null) ? parts.reduce((sum, part) => sum + (part.durationMs ?? 0), 0) : null : meeting.durationMs}
             endedAt={meeting.endedAt}
+            hideStatus={liveState !== null}
             platform={formatPlatform(meeting.platform)}
             startedAt={meeting.startedAt}
             status={headerStatus}
@@ -373,11 +402,11 @@ export default async function MeetingPage({
           {silentPart ? (
             <SilentRecording key={silentPart.silentJobId} meetingId={silentPart.id}
               jobId={silentPart.canManage ? silentPart.silentJobId ?? undefined : undefined} />
-          ) : parts.some(part => part.transcriptQuotaExhausted) ? (
+          ) : liveState === null && parts.some(part => part.transcriptQuotaExhausted) ? (
             <p className="order-3 mt-2 basis-full text-sm text-muted-foreground">
               Ask an admin to top up transcription credits.
             </p>
-          ) : !isComposed && displayStatus === "failed" ? (
+          ) : liveState === null && !isComposed && displayStatus === "failed" ? (
             <p className="order-3 mt-2 basis-full text-sm text-muted-foreground" role="status">
               {canManage
                 ? "Add a recording or transcript below to recover this meeting."
@@ -464,6 +493,14 @@ export default async function MeetingPage({
               <MeetingViewTabs
                 initialView={initialView}
                 notes={notesContent}
+                trailing={
+                  liveState ? (
+                    <MeetingLiveIndicator
+                      currentUserId={workspace.userId}
+                      state={liveState}
+                    />
+                  ) : null
+                }
                 transcript={transcriptContent}
               />
             )}

@@ -35,10 +35,12 @@ function elementForHash(hash: string) {
 export function MeetingViewTabs({
   initialView = "notes",
   notes,
+  trailing,
   transcript,
 }: {
   initialView?: MeetingView;
   notes: ReactNode;
+  trailing?: ReactNode;
   transcript: ReactNode;
 }) {
   const [view, setView] = useState<MeetingView>(initialView);
@@ -95,9 +97,10 @@ export function MeetingViewTabs({
     <div className="[&:has(audio)_[data-view-panel=notes][data-state=active]]:pb-40">
       <MotionConfig reducedMotion="user">
       <LayoutGroup id={id}>
+      <div className="mb-8 flex flex-wrap items-center justify-between gap-3">
       <div
         aria-label="Meeting view"
-        className="mb-8 inline-flex items-center gap-0.5 rounded-full bg-muted/60 p-1"
+        className="inline-flex items-center gap-0.5 rounded-full bg-muted/60 p-1"
         role="tablist"
       >
         {views.map(({ id: viewId, label, icon: Icon }) => {
@@ -139,6 +142,8 @@ export function MeetingViewTabs({
             </button>
           );
         })}
+      </div>
+      {trailing}
       </div>
       </LayoutGroup>
       </MotionConfig>

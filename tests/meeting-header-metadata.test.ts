@@ -1,9 +1,13 @@
+import { createElement } from "react";
 import { describe, expect, it } from "vitest";
+import { renderToStaticMarkup } from "react-dom/server";
 
 import {
+  MeetingHeaderMetadata,
   formatMeetingHeaderDateTime,
   formatMeetingHeaderDuration,
 } from "@/components/meeting-header-metadata";
+import { sanitizeSharedRecorderName } from "@/lib/meeting-live-revision";
 
 describe("meeting header metadata", () => {
   it("uses a compact relative date for meetings today", () => {
@@ -64,5 +68,26 @@ describe("meeting header metadata", () => {
         status: "No recording",
       }),
     ).toBeNull();
+  });
+
+  it("omits both visible and sr-only status when hideStatus is true", () => {
+    const html = renderToStaticMarkup(
+      createElement(MeetingHeaderMetadata, {
+        durationMs: null,
+        endedAt: null,
+        hideStatus: true,
+        platform: "Google Meet",
+        startedAt: null,
+        status: "Failed",
+      }),
+    );
+    expect(html).not.toContain("Failed");
+    expect(html).toContain("Google Meet");
+  });
+
+  it("redacts emails stored in display names for shared viewers", () => {
+    expect(sanitizeSharedRecorderName("alice@acme.com")).toBeNull();
+    expect(sanitizeSharedRecorderName("Alice Chen")).toBe("Alice Chen");
+    expect(sanitizeSharedRecorderName("  ")).toBeNull();
   });
 });

@@ -18,6 +18,7 @@ import { reconcileMeetingSharingForMeeting } from "@/lib/meeting-share-rules";
 import { createRecallDesktopSdkUpload, getRecallApiBaseUrl } from "@/lib/vendors/recall";
 import type { WorkspaceContext } from "@/lib/workspace";
 import {
+  failPendingRecordingAttempt,
   getStartedLocalRecorderAttempt,
   hashLocalRecorderValue,
   recallSdkFallbackNotificationState,
@@ -484,13 +485,12 @@ export async function failLocalRecorderIntent(input: {
     input.fallbackIntentId,
   );
   const [attempt] = await db
-    .select({
-      id: localRecordingAttempts.id,
-      meetingId: localRecordingAttempts.meetingId,
-    })
+    .select({ id: localRecordingAttempts.id })
     .from(localRecordingAttempts)
+    .innerJoin(meetings, eq(meetings.id, localRecordingAttempts.meetingId))
     .where(
       and(
+        eq(meetings.teamId, input.workspace.teamId),
         eq(localRecordingAttempts.userId, input.workspace.userId),
         eq(localRecordingAttempts.deviceIdHash, deviceIdHash),
         eq(localRecordingAttempts.fallbackIntentIdHash, fallbackIntentIdHash),
@@ -503,30 +503,7 @@ export async function failLocalRecorderIntent(input: {
     return { failed: false, reason: "expired_or_missing" as const };
   }
 
-  await db
-    .update(localRecordingAttempts)
-    .set({
-      attemptState: "failed",
-      errorMessage: input.errorMessage?.slice(0, 500) ?? null,
-      updatedAt: input.now,
-    })
-    .where(eq(localRecordingAttempts.id, attempt.id));
-
-  // Without this, a meeting whose recording failed client-side stays shown
-  // as "Recording" on the dashboard forever.
-  await db
-    .update(meetings)
-    .set({ status: "failed", updatedAt: input.now })
-    .where(
-      and(
-        eq(meetings.id, attempt.meetingId),
-        inArray(meetings.status, ["recording", "processing"]),
-        sql`not exists (select 1 from local_recording_attempts other where other.meeting_id = ${meetings.id} and other.id <> ${attempt.id}::uuid and other.attempt_state in ('started', 'sealed', 'uploading', 'uploaded', 'completed'))`,
-        sql`not exists (select 1 from recordings saved where saved.meeting_id = ${meetings.id})`,
-      ),
-    );
-
-  return { failed: true };
+  return failPendingRecordingAttempt(attempt, input.errorMessage, input.now);
 }
 
 function getSdkUploadId(value: unknown) {

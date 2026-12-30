@@ -1,3 +1,4 @@
+import capture from "../formal/capture.json";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -8,6 +9,16 @@ import {
   isWithinLocalRecorderAutoClaimWindow,
   type LocalRecorderCandidate,
 } from "@/lib/local-recorder-policy";
+
+it.each(capture.uploads)("matches Lean upload eligibility for $phase, same=$same, start=$start", row => {
+  expect(canUploadLocalRecorderAttempt({
+    attemptState: row.phase,
+    intentMeetingId: "first",
+    meetingId: row.same ? "first" : "second",
+    intentExpiresAt: new Date(100_000),
+    recordingStartedAt: new Date(row.start * 1000),
+  })).toBe(row.allowed);
+});
 
 const baseMeeting: LocalRecorderCandidate = {
   hasPendingOrCompletedTranscriptJob: false,

@@ -400,7 +400,7 @@ export const meetings = pgTable(
     recallRecordingId: text("recall_recording_id"),
     // Where the bot is before it records, from Recall's status events.
     // Cleared once the bot records or leaves.
-    botState: text("bot_state").$type<"joining" | "waiting_room" | "in_call">(),
+    botState: text("bot_state").$type<"joining" | "waiting_room" | "in_call" | "recording">(),
     translationStatus: jobStatus("translation_status"),
     translationErrorMessage: text("translation_error_message"),
     translationStartedAt: timestamp("translation_started_at", {

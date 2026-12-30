@@ -12,7 +12,7 @@
     "eval:research": "node --env-file-if-exists=.env.local --import=tsx scripts/eval-research-coverage.ts",
     "dev": "next dev",
     "setup:check": "node --env-file-if-exists=.env.local scripts/check-deployment-env.mjs",
-    "db:migrate": "drizzle-kit migrate --config=drizzle.config.ts",
+    "db:migrate": "node scripts/migrate.mjs",
     "build": "next build",
     "vercel-build": "node scripts/vercel-build.mjs",
     "build:image-worker": "esbuild services/image-worker/server.ts --bundle --platform=node --target=node24 --format=esm --packages=external --outfile=dist/image-worker/server.mjs",

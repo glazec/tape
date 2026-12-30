@@ -1,3 +1,4 @@
+import capture from "../formal/capture.json";
 import { createHash, randomUUID } from "node:crypto";
 import type { SQL } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
@@ -71,7 +72,7 @@ describe.skipIf(!dsn)("recording target PostgreSQL transactions", () => {
       create table media_assets (id uuid primary key, meeting_id uuid references meetings(id), source text, type asset_type, bucket text, object_key text, mime_type text, file_size_bytes integer, recording_id uuid, timestamp_ms integer, captured_at timestamptz);
       create table local_recordings (id uuid primary key default gen_random_uuid(), local_recording_attempt_id uuid unique references local_recording_attempts(id), meeting_id uuid references meetings(id), is_primary boolean, owner_user_id uuid, client_recording_id text, recording_started_at timestamptz, recording_stopped_at timestamptz, computer_audio_asset_id uuid references media_assets(id), microphone_audio_asset_id uuid references media_assets(id), synthesized_audio_asset_id uuid references media_assets(id), manifest jsonb, synthesis_status text, updated_at timestamptz, unique(owner_user_id, client_recording_id));
       create unique index local_recordings_meeting_primary_unique on local_recordings(meeting_id) where is_primary = true;
-      create table recordings (id uuid primary key default gen_random_uuid(), meeting_id uuid references meetings(id), source text, external_id text, external_bot_id text, started_at timestamptz, ended_at timestamptz, duration_ms integer, updated_at timestamptz);
+      create table recordings (id uuid primary key default gen_random_uuid(), meeting_id uuid references meetings(id), source text, external_id text, external_bot_id text, created_at timestamptz default now(), started_at timestamptz, ended_at timestamptz, duration_ms integer, updated_at timestamptz);
       create unique index recordings_source_external_unique on recordings(source, external_id) where external_id is not null;
       create table transcript_jobs (id uuid primary key default gen_random_uuid(), meeting_id uuid references meetings(id), recording_id uuid references recordings(id), media_asset_id uuid references media_assets(id), provider text, provider_job_id text, status text, mode transcript_mode default 'replace', generation_id uuid, recording_offset_ms integer, created_at timestamptz default now(), updated_at timestamptz);
       create table transcript_segments (id uuid primary key default gen_random_uuid(), job_id uuid references transcript_jobs(id), start_ms integer, end_ms integer, text text, translated_text text);
@@ -353,19 +354,49 @@ describe.skipIf(!dsn)("recording target PostgreSQL transactions", () => {
     }
   }, 10000);
 
-  it.each([false, true])("retains capture chronology and media with reversed completion %s", async (reversed) => {
-    const complete = async (fallbackIntentId: string) => {
-      const tokenHash = createHash("sha256").update(fallbackIntentId).digest("base64url");
-      const [line] = await sql(`select id, meeting_id, attempt_state, expires_at, claimed_at from local_recording_attempts where fallback_intent_id_hash = '${tokenHash}'`);
-      const [id, meetingId, attemptState, expiresAt, claimedAt] = line.split("|");
-      const recordingStartedAt = new Date(claimedAt);
-      const rows = (data: unknown[]) => {
-        const chain = { from: () => chain, innerJoin: () => chain, where: () => chain, limit: async () => data };
-        return chain;
-      };
-      db.select.mockReturnValueOnce(rows([])).mockReturnValueOnce(rows([{ id, meetingId, attemptState, expiresAt: new Date(expiresAt) }]));
-      return completeLocalRecorderRecordingUpload({ ...input, fallbackIntentId, clientRecordingId: randomUUID(), manifest: {}, recordingStartedAt, recordingStoppedAt: new Date(recordingStartedAt.getTime() + 1000), assets: { computerAudioAssetId: randomUUID(), microphoneAudioAssetId: randomUUID(), synthesizedAudioAssetId: randomUUID(), screenshots: [{ assetId: randomUUID(), timestampMs: 250 }] } });
+  const complete = async (fallbackIntentId: string, observedTarget?: string) => {
+    const tokenHash = createHash("sha256").update(fallbackIntentId).digest("base64url");
+    const [line] = await sql(`select id, meeting_id, attempt_state, expires_at, claimed_at from local_recording_attempts where fallback_intent_id_hash = '${tokenHash}'`);
+    const [id, meetingId, attemptState, expiresAt, claimedAt] = line.split("|");
+    const recordingStartedAt = new Date(claimedAt);
+    const rows = (data: unknown[]) => {
+      const chain = { from: () => chain, innerJoin: () => chain, where: () => chain, limit: async () => data };
+      return chain;
     };
+    db.select.mockReturnValueOnce(rows([])).mockReturnValueOnce(rows([{ id, meetingId: observedTarget ?? meetingId, attemptState: observedTarget ? "started" : attemptState, expiresAt: new Date(expiresAt) }]));
+    return completeLocalRecorderRecordingUpload({ ...input, fallbackIntentId, clientRecordingId: randomUUID(), manifest: {}, recordingStartedAt, recordingStoppedAt: new Date(recordingStartedAt.getTime() + 1000), assets: { computerAudioAssetId: randomUUID(), microphoneAudioAssetId: randomUUID(), synthesizedAudioAssetId: randomUUID(), screenshots: [{ assetId: randomUUID(), timestampMs: 250 }] } });
+  };
+
+  it.each(capture.writes)("matches Lean destination and commit guards from $phase", async row => {
+    const { fallbackIntentId } = await setLocalRecorderRecordingTarget(input);
+    const reset = () => sql(`update local_recording_attempts set attempt_state='${row.phase}', meeting_id='${first}'`);
+    const read = () => sql("select attempt_state, meeting_id from local_recording_attempts");
+    await reset();
+    const moving = setLocalRecorderRecordingTarget({ ...input, fallbackIntentId, meetingId: second });
+    if (row.move) await expect(moving).resolves.toMatchObject({ meetingId: second });
+    else await expect(moving).rejects.toThrow("unavailable");
+    expect(await read()).toEqual([`${row.phase}|${row.move ? second : first}`]);
+
+    await reset();
+    const finishing = finishLocalRecorderRecordingTarget({ ...input, fallbackIntentId });
+    if (["failed", "notified"].includes(row.phase)) await expect(finishing).rejects.toThrow("unavailable");
+    else await expect(finishing).resolves.toMatchObject({ meetingId: first });
+    expect(await read()).toEqual([`${row.finish}|${first}`]);
+
+    // Simulate a pre-read of started. Only the transaction sees the current phase and target.
+    await reset();
+    await expect(complete(fallbackIntentId, second)).rejects.toThrow("no longer available");
+    expect(await read()).toEqual([`${row.staleCommit}|${first}`]);
+    expect(await sql("select count(*) from media_assets")).toEqual(["0"]);
+    const committing = complete(fallbackIntentId, first);
+    const accepted = row.phase !== row.commit;
+    if (accepted) await expect(committing).resolves.toMatchObject({ meetingId: first });
+    else await expect(committing).rejects.toThrow("no longer available");
+    expect(await read()).toEqual([`${row.commit}|${first}`]);
+    expect(await sql("select meeting_id from local_recordings")).toEqual(accepted ? [first] : []);
+  });
+
+  it.each([false, true])("retains capture chronology and media with reversed completion %s", async (reversed) => {
     const a = await setLocalRecorderRecordingTarget(input);
     await finishLocalRecorderRecordingTarget({ ...input, fallbackIntentId: a.fallbackIntentId });
     const b = await setLocalRecorderRecordingTarget({ ...input, now: new Date(input.now.getTime() + 1000) });
@@ -423,6 +454,21 @@ describe.skipIf(!dsn)("recording target PostgreSQL transactions", () => {
     expect(await resolveLocalRecorderSdkMeeting(started.fallbackIntentId)).toBe(second);
     await expect(setLocalRecorderRecordingTarget({ ...input, fallbackIntentId: started.fallbackIntentId })).rejects.toThrow("unavailable");
     expect(await sql("select attempt_state from local_recording_attempts")).toEqual(["sealed"]);
+  });
+
+  it.each(capture.sdk)("matches Lean SDK writes from $phase with fallback=$fallback", async row => {
+    const { fallbackIntentId } = await setLocalRecorderRecordingTarget(input);
+    const reset = () => sql(`update local_recording_attempts set attempt_state='${row.phase}',
+      notification_state='${row.fallback ? "recall_sdk_fallback" : "manual"}'`);
+    const phase = () => sql("select attempt_state from local_recording_attempts");
+    await reset();
+    await resolveLocalRecorderSdkMeeting(fallbackIntentId);
+    expect(await phase()).toEqual([row.seal]);
+    for (const result of ["completed", "failed"] as const) {
+      await reset();
+      await markLocalRecorderSdkIntentTerminal(fallbackIntentId, result);
+      expect(await phase()).toEqual([result === "completed" ? row.success : row.failure]);
+    }
   });
 
   it("reports monotonic SDK upload state only within the paired identity", async () => {

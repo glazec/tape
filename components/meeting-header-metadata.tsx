@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 type MeetingHeaderMetadataProps = {
   durationMs: number | null;
   endedAt: string | null;
+  hideStatus?: boolean;
   platform: string;
   startedAt: string | null;
   status: string;
@@ -15,6 +16,7 @@ type MeetingHeaderMetadataProps = {
 export function MeetingHeaderMetadata({
   durationMs,
   endedAt,
+  hideStatus = false,
   platform,
   startedAt,
   status,
@@ -31,7 +33,7 @@ export function MeetingHeaderMetadata({
     status,
   });
 
-  const showStatus = status !== "Ready" && status !== "Completed";
+  const showStatus = !hideStatus && status !== "Ready" && status !== "Completed";
 
   return (
     <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm text-muted-foreground tabular-nums">
@@ -43,7 +45,7 @@ export function MeetingHeaderMetadata({
           />
           {status}
         </span>
-      ) : (
+      ) : hideStatus ? null : (
         <span className="sr-only">{status}</span>
       )}
       {showStatus ? <MetadataPart>{platform}</MetadataPart> : <span>{platform}</span>}

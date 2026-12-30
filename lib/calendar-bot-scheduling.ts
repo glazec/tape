@@ -1,3 +1,4 @@
+import { reservesRecording } from "@/lib/local-recording-reservation";
 import { and, eq, inArray, isNull, not, sql } from "drizzle-orm";
 import { db } from "@/db/client";
 import { meetings } from "@/db/schema";
@@ -62,8 +63,7 @@ type CalendarBotRemoval = {
 // A failed transcription can also have recoverable media without a Recall ID.
 export const calendarRecordingWork = sql<boolean>`(
   exists (select 1 from local_recording_attempts a where a.meeting_id = meetings.id
-    and (a.attempt_state in ('sealed', 'uploading', 'uploaded', 'completed')
-      or (a.attempt_state = 'started' and a.expires_at > now())))
+    and (a.attempt_state = 'completed' or ${reservesRecording()}))
   or exists (select 1 from transcript_jobs j where j.meeting_id = meetings.id)
   or exists (select 1 from recordings r where r.meeting_id = meetings.id)
 )`;

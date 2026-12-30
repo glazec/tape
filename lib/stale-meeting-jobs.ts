@@ -1,3 +1,4 @@
+import { reservesRecording } from "@/lib/local-recording-reservation";
 import { sql } from "drizzle-orm";
 
 import { db } from "@/db/client";
@@ -10,6 +11,7 @@ export async function reconcileStaleMeetingJobs(
 ) {
   const now = input.now ?? new Date();
   const cutoff = new Date(now.getTime() - STALE_MEETING_JOB_TIMEOUT_MS);
+  const reserved = reservesRecording(sql`${now}::timestamptz`);
   const rows = await db.execute<{
     missed_scheduled_count: number;
     failed_processing_count: number;
@@ -34,7 +36,7 @@ export async function reconcileStaleMeetingJobs(
         and not exists (select 1 from transcript_jobs j where j.meeting_id = meeting.id)
         and not exists (
           select 1 from local_recording_attempts a where a.meeting_id = meeting.id
-            and a.attempt_state in ('started', 'sealed', 'uploading', 'uploaded', 'completed')
+            and (a.attempt_state in ('started', 'completed') or ${reserved})
         )
       returning meeting.id
     ),
@@ -63,6 +65,21 @@ export async function reconcileStaleMeetingJobs(
         )
       returning attempt.meeting_id
     ),
+    abandoned_seals as (
+      select m.id from meetings m
+      where m.status in ('processing', 'recording')
+        and m.updated_at < ${cutoff}
+        and m.recall_bot_id is null and m.recall_recording_id is null
+        and not exists (select 1 from recordings r where r.meeting_id = m.id)
+        and exists (
+          select 1 from local_recording_attempts a
+          where a.meeting_id = m.id and a.attempt_state = 'sealed'
+        )
+        and not exists (
+          select 1 from local_recording_attempts a
+          where a.meeting_id = m.id and (a.attempt_state in ('started', 'completed') or ${reserved})
+        )
+    ),
     failed_meetings as (
       update meetings as meeting
       set
@@ -72,6 +89,7 @@ export async function reconcileStaleMeetingJobs(
         and (
           meeting.id in (select meeting_id from stale_transcript_jobs)
           or meeting.id in (select meeting_id from stale_local_uploads)
+          or meeting.id in (select id from abandoned_seals)
           or (
             meeting.updated_at < ${cutoff}
             and (
@@ -106,13 +124,13 @@ export async function reconcileStaleMeetingJobs(
         status = 'failed',
         updated_at = ${now}
       where meeting.status = 'recording'
-        -- Only local-recorder recordings whose owning device has gone silent.
+        and meeting.bot_state is distinct from 'recording'
+        -- A sealed attempt has stopped. During capture, check device liveness.
         -- meetings.updated_at is not a liveness signal (nothing bumps it
         -- mid-capture), so a live long recording would be wrongly failed;
         -- the device polls monitoring ~every 60s, so a stale last_seen_at is
-        -- the real "app is gone" signal. Bot recordings have no attempt row
-        -- and are governed by Recall webhooks, so they are excluded here.
-        and exists (
+        -- the real "app is gone" signal. Confirmed bots use Recall webhooks.
+        and (meeting.id in (select id from abandoned_seals) or exists (
           select 1
           from local_recording_attempts as attempt
           join local_recorder_devices as device
@@ -121,7 +139,7 @@ export async function reconcileStaleMeetingJobs(
           where attempt.meeting_id = meeting.id
             and attempt.attempt_state in ('started', 'uploading')
             and device.last_seen_at < ${cutoff}
-        )
+        ))
       returning meeting.id
     )
     select
