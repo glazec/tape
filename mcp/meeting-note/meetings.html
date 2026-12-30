@@ -7,6 +7,7 @@
 * { box-sizing:border-box }
 body { margin:0; padding:16px; color:#251f1d; background:#fffefd; font:14px/1.65 system-ui,sans-serif; overflow-wrap:anywhere }
 button { padding:0; color:inherit; font:inherit; border:0; background:none; cursor:pointer }
+button[hidden] { display:none }
 button:hover { color:#b3392d }
 button:disabled { opacity:.45; cursor:default }
 header,nav,footer,.row,.heading,button { display:flex; align-items:center; gap:10px }
@@ -20,12 +21,15 @@ nav { margin-top:14px; gap:18px }
 nav button { padding:5px 0 9px; border-bottom:2px solid transparent; font-weight:550; color:#746c67 }
 nav [aria-pressed=true] { color:#251f1d; border-color:#eb5145 }
 .row,footer,section { border-top:1px solid #eeeae6; padding:14px 0 }
-.row label,.subject { flex:1; font-weight:550; cursor:pointer; text-align:left; min-width:0 }
+.row label,.subject { display:block; flex:1; font-weight:550; cursor:pointer; text-align:left; min-width:0 }
 small { display:block; font-weight:400 }
 input { margin:0; width:17px; height:17px; accent-color:#ca3e34; flex-shrink:0 }
-.time { font:12px monospace; color:#b3392d; gap:4px }
+.items { max-height:360px; overflow-y:auto }
+.summary { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden }
+.more { color:#ac352a; font-size:12px; min-height:32px }
+.time { min-height:44px; min-width:44px; font:12px monospace; color:#b3392d; gap:4px }
 svg { width:16px; height:16px; flex-shrink:0 }
-footer { justify-content:space-between; padding-bottom:0 }
+footer { position:sticky; bottom:0; background:#fffefd; justify-content:space-between; padding-bottom:0 }
 .primary { background:#282322; color:white; border-radius:10px; padding:9px 15px; font-size:13px; gap:6px }
 .primary:hover { background:#483e39; color:white }
 .quote { background:#f8f6f3; padding:11px 14px; border-radius:10px; margin:6px 0; white-space:pre-line }
@@ -40,7 +44,7 @@ aside:not(:empty) { margin-top:12px }
   nav { gap:12px }
   .row { gap:7px }
   section .heading { flex-wrap:wrap }
-  section .web { margin-left:auto }
+
 }
 </style>
 <body>
@@ -114,7 +118,7 @@ function fallback(text, message) {
     } catch { field.select(); event.target.textContent = '请手动复制' }
   }, 'link'))
 }
-function web(url, label = '在 Tape 打开') {
+function web(url, label) {
   return button(label, async () => {
     if (capabilities.openLinks) {
       try { await request('ui/open-link', {url}); return } catch {}
@@ -144,6 +148,7 @@ function overview(data) {
   mode.textContent = '跨会议检索'
   const answer = node('p', '', 'answer')
   main.replaceChildren(answer, node('small', '会议证据 · '+data.citations.length+' 场'))
+  if (!data.answer) answer.textContent = '证据不足，暂时无法得出结论。'
   const expand = data.citations.map(({meeting, evidence, web_url}, index) => {
     const section = node('section'), row = node('div', '', 'heading')
     const box = quotes(evidence, web_url)
@@ -154,7 +159,7 @@ function overview(data) {
     }
     show(index === 0)
     row.append(node('small', index+1+'　'+date(meeting)), toggle,
-      button(time(evidence[0].startMs), toggle.onclick, 'time', 'wave'), web(web_url))
+      button(time(evidence[0].startMs), toggle.onclick, 'time', 'wave'))
     const follow = button('查看这场会议的跟进 →', async () => {
       follow.disabled = true
       try {
@@ -162,7 +167,7 @@ function overview(data) {
         if (!result.structuredContent?.meeting) throw Error()
         if (follow.isConnected) render(result, data)
       } catch {
-        if (follow.isConnected) notice.textContent = '无法读取跟进，请检查访问权限或在 Tape 打开。'
+        if (follow.isConnected) notice.textContent = '无法读取跟进，请检查访问权限后重试。'
       } finally { follow.disabled = false }
     }, 'link')
     if (capabilities.serverTools) box.append(follow)
@@ -190,24 +195,25 @@ async function handoff(research, data, items, submit) {
   }, null, 2)
   const help = research ? '请复制到一个新对话中开始研究' : '请复制到对话中起草邮件'
   if (!capabilities.message?.text) return fallback(prompt, help)
-  submit.disabled = true
-  const checks = main.querySelectorAll('input')
-  checks.forEach(check => check.disabled = true)
+  const controls = main.querySelectorAll('input, nav button, .link, .primary')
+  controls.forEach(control => control.disabled = true)
+  submit.setAttribute('aria-busy', 'true')
+  notice.textContent = '正在提交…'
   try {
     await request('ui/message', {role:'user', content:[{type:'text', text:prompt}]})
     if (submit.isConnected) notice.textContent = research ? '已请求客户端新开研究对话，请在客户端确认。' : '已请求起草邮件，未发送邮件。'
   } catch {
     if (submit.isConnected) fallback(prompt, '未确认客户端是否收到请求。'+help)
   } finally {
-    checks.forEach(check => check.disabled = false)
-    submit.disabled = false
+    controls.forEach(control => control.disabled = false)
+    submit.removeAttribute('aria-busy')
   }
 }
 function followup(data, previous) {
   mode.textContent = '单场跟进'
   const {meeting, followup, web_url} = data
   const heading = node('div', '', 'heading')
-  heading.append(node('h2', meeting.title), web(web_url))
+  heading.append(node('h2', meeting.title))
   main.replaceChildren(heading, node('small', date(meeting)))
   if (previous) main.prepend(button('‹ 返回跨会议结论', () => { notice.replaceChildren(); overview(previous) }, 'link'))
   if (!followup) { main.append(node('p', '暂无可用的会后跟进，请在 Tape 查看会议记录。')); return }
@@ -230,6 +236,7 @@ function followup(data, previous) {
     const studying = index === 1
     const list = studying ? research : tasks
     if (!list.length) { panel.append(node('p', studying ? '暂无待研究问题' : '暂无待跟进行动')); return }
+    const rows = node('div', '', 'items')
     const footer = node('footer'), count = node('span')
     const chosen = () => list.filter(item => selected.has(item))
     const submit = button(studying ? '开始研究' : '起草跟进邮件',
@@ -248,7 +255,27 @@ function followup(data, previous) {
       check.onchange = () => { check.checked ? selected.add(item) : selected.delete(item); update() }
       const label = node('label', studying ? item.question : item.text)
       label.htmlFor = check.id
-      label.append(node('small', studying ? item.context : [item.person,item.timing].filter(Boolean).join(' · ')))
+      const body = node('div')
+      body.style.flex = '1'
+      body.style.minWidth = '0'
+      const context = node('small', studying ? item.context : [item.person,item.timing].filter(Boolean).join(' · '))
+      label.append(context)
+      body.append(label)
+      if (studying) {
+        context.className = 'summary'
+        const more = button('展开背景', () => {
+          const collapsed = context.classList.toggle('summary')
+          more.textContent = collapsed ? '展开背景' : '收起背景'
+          more.setAttribute('aria-expanded', !collapsed)
+        }, 'more')
+        more.setAttribute('aria-expanded', 'false')
+        body.append(more)
+        const observer = new ResizeObserver(() => {
+          if (!context.isConnected) observer.disconnect()
+          else if (context.classList.contains('summary')) more.hidden = context.scrollHeight <= context.clientHeight + 1
+        })
+        observer.observe(context)
+      }
       const box = quotes(item.evidence, web_url)
       box.hidden = true
       const toggle = button(time(item.evidence[0]?.startMs), () => {
@@ -256,11 +283,11 @@ function followup(data, previous) {
         toggle.setAttribute('aria-expanded', !box.hidden)
       }, 'time', 'wave')
       toggle.setAttribute('aria-expanded','false')
-      row.append(check, label, toggle)
-      panel.append(row, box)
+      row.append(check, body, toggle)
+      rows.append(row, box)
     }
     footer.append(count, submit)
-    panel.append(footer)
+    panel.append(rows, footer)
     update()
   }
   const names = ['待跟进 '+tasks.length,'待研究 '+research.length,'原话摘录']
