@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { startMeetingResearch } from "@/lib/capy-research";
 import { inngest } from "@/inngest/client";
 import { autoGenerateMeetingFollowup } from "@/lib/meeting-followup-generation";
 import { ProviderCreditExhaustedError } from "@/lib/provider-credit";
@@ -47,6 +48,10 @@ export const generateMeetingFollowupOnTranscript = inngest.createFunction(
           throw error;
         }
       });
+
+      if (process.env.CAPY_API_KEY && (outcome.status === "saved" || outcome.status === "already_current")) {
+        await step.run("start-meeting-research", () => startMeetingResearch(data.meetingId));
+      }
 
       if (!RETRYABLE.has(outcome.status)) {
         return { status: outcome.status };

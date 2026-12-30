@@ -418,3 +418,11 @@ Run the MCP Python unittest suite including `test_ongoing_audio.py` for signed a
 4. Through deployed MCP, time `list_meeting_todos` with `limit: 25` and `status: todo`. Separately time `execute_meeting_sql` using `select speaker, count(*) as segment_count from readable_transcript_segments where speaker is not null group by speaker order by segment_count desc` with `limit: 5`. Record the deployed revision, elapsed times and errors. The transcript query deliberately spans the full readable history.
 
 For silent recordings run `npx vitest run tests/recording-silence.test.ts tests/inngest-functions.test.ts tests/meeting-page.test.tsx`. Check that silent bot and desktop sources skip provider dispatch and only managers can start transcription manually. Run `tests/segment-write-policies.sql` against an isolated migrated database to verify transcript visibility and write restrictions.
+
+## Automatic research
+
+Run `npx vitest run tests/capy-research.test.ts tests/meeting-research.test.ts tests/meeting-followup-job.test.ts tests/meeting-followup-interactions.test.tsx`. These tests mock Capy. For live validation use synthetic meeting data and verify the selected project, private visibility, device placement, instructions and thread count after replay. Check the two sentence answer and full Markdown report in Tape after sync. Confirm that changing the transcript hides the old result.
+
+With a private research folder configured, verify the completed thread appears there with its original ID and remains unarchived. Repeat sync to check that no new thread is created. The folder tests cover shared folders and partial failures.
+
+Run `npx vitest run tests/meeting-research-email.test.ts` to check digest timing and exclusion of readers with revoked or partial access.

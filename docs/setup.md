@@ -667,3 +667,13 @@ Preferred name changes preserve canonical generated source hashes. Changing a pe
 ### On demand meeting transcription
 
 Set `GROQ_API_KEY` on the MCP service and a shared random `TAPE_AUDIO_SIGNING_SECRET` on web and MCP. Set `TAPE_AUDIO_WEBSOCKET_URL` on web to the MCP service's public `wss://` origin with path `/audio/recall/`. New Recall recording configurations then include mixed audio delivery. The single MCP replica uses its mounted volume for temporary audio and transcript caching. A cleanup task removes idle buffers after two hours, checking every ten minutes.
+
+## Optional Capy research
+
+On transcript completion the automatic followup job can start private research threads for one meeting owner. Set server variables `CAPY_API_KEY` (personal key belonging to the device owner with access to the selected project), `CAPY_AUTHOR_ID` (the owner's human Capy user ID), `CAPY_RESEARCH_OWNER_ID` (Tape user UUID), `CAPY_RESEARCH_PROJECT_ID`, `CAPY_DEVICE_ID` and `CAPY_RESEARCH_PROMPT` (trusted instructions prepended to every question). Capy rejects service keys for personal devices even when an author is specified. Leave the key unset to disable. Confirm private thread access and device permissions with a synthetic question before enabling.
+
+The first three distinct questions, their context and suggested evidence go to Capy. These fields can contain confidential information. The job requests a worktree on the specified device and retries with stable request IDs. Apply migration `0092_meeting_research` before deploying the UI. Register `sync-meeting-research` with `npm run inngest:sync`. Every minute it checks private threads and saves the initial answer and Markdown report in Tape. Readers with access to the same composed transcript can open reports. Later private replies stay in Capy. No export runs. Unlinked requests expire after 15 minutes and active research after 24 hours.
+
+Set `CAPY_RESEARCH_FOLDER_ID` to an existing private custom thread folder to file completed threads after the report is saved. Leave it blank to disable filing. Failed and incomplete research stays visible. The sync job retries unconfirmed moves separately and checks folder privacy before each batch. Filing preserves the thread and its notifications without archiving it.
+
+After the automatic questions reach a terminal status, the sync job sends a separate digest through the existing Resend configuration. The internal owner receives the message. Internal participants must have a team account, a permitted email domain and access to the same transcript. They receive blind copies. Only completed answers appear in email, with a link to the research section. Delivery retries use the same key for up to 23 hours.

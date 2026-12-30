@@ -2,7 +2,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   autoGenerateMeetingFollowup: vi.fn(),
+  startMeetingResearch: vi.fn(),
 }));
+vi.mock("@/lib/capy-research", () => mocks);
 vi.mock("@/lib/meeting-followup-generation", () => mocks);
 
 import { generateMeetingFollowupOnTranscript } from "@/inngest/meeting-followup";
@@ -20,7 +22,10 @@ function execute(data: Record<string, unknown>) {
   ).fn({ event: { data }, step: { run, sleep } });
 }
 
-afterEach(() => vi.clearAllMocks());
+afterEach(() => {
+  vi.clearAllMocks();
+  vi.unstubAllEnvs();
+});
 
 describe("automatic meeting followup", () => {
   it("generates once a finished transcript is ready", async () => {
@@ -33,12 +38,20 @@ describe("automatic meeting followup", () => {
     expect(sleep).not.toHaveBeenCalled();
   });
 
+  it.each(["saved", "already_current"])("starts configured research for %s followups", async status => {
+    vi.stubEnv("CAPY_API_KEY", "key");
+    mocks.autoGenerateMeetingFollowup.mockResolvedValue({ status });
+    await execute({ meetingId, sendCompletionEmail: true });
+    expect(mocks.startMeetingResearch).toHaveBeenCalledWith(meetingId);
+  });
+
   it("ignores translation requests that reuse the enrichment event", async () => {
     expect(await execute({ meetingId })).toEqual({
       status: "skipped",
       reason: "not_transcript_completion",
     });
     expect(mocks.autoGenerateMeetingFollowup).not.toHaveBeenCalled();
+    expect(mocks.startMeetingResearch).not.toHaveBeenCalled();
   });
 
   it("waits for the meeting to become ready before generating", async () => {

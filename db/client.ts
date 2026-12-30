@@ -184,3 +184,14 @@ function isObjectLike(value: unknown): value is object {
 function isBatchQuery(value: object) {
   return "_prepare" in value && typeof value._prepare === "function";
 }
+
+// Call only after checking access to the composed meeting and its current source.
+export async function readMeetingResearch(meetingId: string, sourceHash: string) {
+  const { rows } = await administrativeDb.execute<{
+    question: string; status: string; answer: string | null; report: string | null;
+  }>(sql`
+    select question, status, answer, report from app_private.meeting_research
+    where meeting_id = ${meetingId} and source_hash = ${sourceHash}
+  `);
+  return rows;
+}

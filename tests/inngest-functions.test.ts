@@ -200,6 +200,7 @@ describe("Inngest functions", () => {
         triggers: fn.opts.triggers,
       })),
     ).toEqual([
+      { id: "sync-meeting-research", triggers: [{ cron: "* * * * *" }] },
       { id: "generate-meeting-intel", triggers: [{ event: "meeting/enrich.transcript" }, { event: "meeting/intel.generate" }] },
       { id: "reconcile-meeting-intel", triggers: [{ cron: "17 * * * *" }] },
       { id: "run-intel-search", triggers: [{ event: "intel/search.requested" }] },

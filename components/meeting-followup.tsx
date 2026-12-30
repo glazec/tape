@@ -1,5 +1,6 @@
 "use client";
 
+import { MeetingResearch, useMeetingResearch } from "@/components/meeting-research";
 import { pollMeetingStatus } from "@/lib/poll-meeting-status";
 import { appLabelClassName } from "@/components/app-label";
 import { useEffect, useId, useRef, useState } from "react";
@@ -79,6 +80,7 @@ export function MeetingFollowup({
   const latestSpeakerEdit = Math.max(localSpeakerEditMs, lastSpeakerEditMs);
   const [retryCount, setRetryCount] = useState(0);
   const [result, setResult] = useState(initialResult);
+  const research = useMeetingResearch(meetingId, sourceHash, Boolean(result?.research?.length));
   const [connections, setConnections] = useState(initialResult?.connections ?? initialConnections);
   const [groupOverrides, setGroupOverrides] = useState<Record<string, { personId?: string | null; meetingSpeakerId?: string | null }>>({});
   const [speakerOverrides, setSpeakerOverrides] = useState<Record<string, string | null>>({});
@@ -520,7 +522,7 @@ export function MeetingFollowup({
               ) : null}
               {result.research?.length ? (
                 <div>
-                  <h3 className={SUBHEAD}>{t("Potential research", "待研究问题")}</h3>
+                  <h3 id="research" className={SUBHEAD}>{t("Potential research", "待研究问题")}</h3>
                   <ul role="list" className="max-w-[60ch] space-y-3 text-sm">
                     {result.research.map((item, index) => (
                       <li className="-mx-3 min-w-0 rounded-lg px-3 pt-2 pb-1 transition-colors hover:bg-muted/40" key={index}>
@@ -539,12 +541,14 @@ export function MeetingFollowup({
                             </span>
                             <span
                               id={`${headingId}-research-${index}`}
-                              className="block text-muted-foreground"
+                              className={research?.[index]?.answer ? "sr-only" : "block text-muted-foreground"}
                             >
                               {item.evidenceToCollect}
                             </span>
                           </span>
                         </button>
+                        <MeetingResearch question={item.question} chinese={chinese}
+                          item={research === null ? { status: "unavailable", answer: null, report: null } : research?.[index]} />
                         <div className="flex text-xs text-muted-foreground">{renderEvidence(item.evidence, true)}</div>
                       </li>
                     ))}

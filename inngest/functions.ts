@@ -886,7 +886,19 @@ const reconcileStaleJobs = inngest.createFunction(
   },
 );
 
+const syncResearch = inngest.createFunction(
+  { id: "sync-meeting-research", concurrency: { limit: 1 }, retries: 1, triggers: [{ cron: "* * * * *" }] },
+  async () => {
+    if (!process.env.CAPY_API_KEY) return;
+    const { syncMeetingResearch } = await import("@/lib/capy-research-results");
+    const { sendReadyResearchEmails } = await import("@/lib/meeting-research-email");
+    const results = await Promise.allSettled([syncMeetingResearch(), sendReadyResearchEmails()]);
+    for (const result of results) if (result.status === "rejected") throw result.reason;
+  },
+);
+
 export const functions = [
+  syncResearch,
   generateIntelOnTranscript,
   reconcileMeetingIntel,
   runIntelSearch,

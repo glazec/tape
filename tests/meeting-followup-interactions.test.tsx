@@ -7,7 +7,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { refresh } = vi.hoisted(() => ({ refresh: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh }) }));
@@ -57,6 +57,7 @@ const research = {
 const open = () => {
   expect(screen.getByRole("heading", { name: "From the transcript" })).toBeTruthy();
 };
+beforeEach(() => { vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json([null]))); });
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -514,4 +515,42 @@ it("localizes followup controls and relationship labels for Chinese readers", as
   fireEvent.click(screen.getAllByRole("button", { name: "查看 2:00 的原文" })[0]);
   expect(await screen.findByRole("link", { name: "查看逐字稿" })).toBeTruthy();
   expect(screen.queryByRole("heading", { name: "From the transcript" })).toBeNull();
+});
+
+it("shows two sentences and opens the saved research without leaving Tape", async () => {
+  const answer = "Savings were 20%. The trial covered only two sites.";
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json([
+    { status: "completed", answer, report: answer + "\n\n---\n\n## Trial data\n\n[Source](https://example.com/study)" },
+  ])));
+  render(<MeetingFollowup {...props} initialResult={{ ...result, research: [research] }} />);
+  expect(await screen.findByText(answer)).toBeTruthy();
+  expect(screen.getByText("Completed")).toBeTruthy();
+  expect(screen.queryByText("Trial data")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "View full report" }));
+  expect(await screen.findByText("Trial data")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Source" }).getAttribute("href")).toBe("https://example.com/study");
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+});
+
+it("refreshes active research and shows the Chinese report control when ready", async () => {
+  vi.useFakeTimers();
+  try {
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(Response.json([{ status: "working" }]))
+      .mockResolvedValueOnce(Response.json([{ status: "completed", answer: "增长了 25%。基数为 80 万。", report: "报告正文" }]));
+    vi.stubGlobal("fetch", fetcher);
+    await act(async () => {
+      render(<MeetingFollowup {...props} preferredLanguage="zh-CN" initialResult={{ ...result, research: [research] }} />);
+    });
+    expect(screen.getByText("研究中")).toBeTruthy();
+    expect(screen.queryByText("查看全文")).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    expect(screen.getByText("已完成")).toBeTruthy();
+    expect(screen.getByText("增长了 25%。基数为 80 万。")).toBeTruthy();
+    expect(screen.getByText("查看全文")).toBeTruthy();
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
 });
