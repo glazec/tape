@@ -1139,6 +1139,46 @@ describe("vendor webhook normalization", () => {
     expect(() => normalizeRecallWebhook(payload("realtime_endpoint.done", "done", 1))).toThrow();
   });
 
+  it("processes signed realtime endpoint statuses with an empty subcode as absent", async () => {
+    const payload = {
+      event: "realtime_endpoint.done",
+      data: {
+        data: { code: "done", sub_code: "" },
+        bot: { id: "bot_123" },
+        recording: { id: "recording_123" },
+        realtime_endpoint: { id: "endpoint_123" },
+      },
+    };
+    expect((await postRecallWebhook(payload, false)).status).toBe(401);
+    expect(recordVendorWebhookEvent).not.toHaveBeenCalled();
+    const response = await postRecallWebhook(payload);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      received: true, event: { eventType: payload.event, code: "done", subCode: null },
+    });
+    expect(recordVendorWebhookEvent).toHaveBeenCalledWith(expect.objectContaining({
+      payload, idempotencyKey: "msg_test",
+    }));
+    expect(applyRecallMeetingEvent).not.toHaveBeenCalled();
+    expect(markVendorWebhookEventProcessed).toHaveBeenCalledExactlyOnceWith({
+      provider: "recall", idempotencyKey: "msg_test",
+    });
+  });
+
+  it.each([
+    ["realtime_endpoint.", "done", ""],
+    ["realtime_endpoint.done", "", ""],
+    ["realtime_endpoint.done", "done", 0],
+    ["recording.done", "done", ""],
+  ])("rejects malformed status %s (%j, %j)", async (event, code, sub_code) => {
+    const response = await postRecallWebhook({
+      event, data: { bot: { id: "bot_123" }, data: { code, sub_code } },
+    });
+    expect(response.status).toBe(400);
+    expect(recordVendorWebhookEvent).not.toHaveBeenCalled();
+    expect(applyRecallMeetingEvent).not.toHaveBeenCalled();
+  });
+
   it("diagnoses signed Recall schema failures without logging event values or identifiers", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     try {
