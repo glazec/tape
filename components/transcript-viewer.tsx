@@ -1,5 +1,7 @@
 "use client";
 
+import { captureAmplitudeClientEvent } from "@/lib/amplitude/client";
+import type { ImageEntry } from "@/lib/telemetry/meeting-images";
 import { SectionSubheading } from "@/components/section-subheading";
 import type { MeetingDisplayStatus } from "@/lib/meeting-display-status";
 import {
@@ -393,6 +395,17 @@ export function TranscriptViewer({
   const [lightboxAssetIndex, setLightboxAssetIndex] = useState<number | null>(
     null,
   );
+  const [imageEntry, setImageEntry] = useState<ImageEntry>("inline");
+  const [visitId] = useState(() => crypto.randomUUID?.());
+  const reportedImages = useRef(false);
+  useEffect(() => {
+    if (visualAssets.length === 0 || reportedImages.current) return;
+    reportedImages.current = true;
+    captureAmplitudeClientEvent("tape_images_available", {
+      visit_id: visitId,
+      image_count: visualAssets.length,
+    });
+  }, [visitId, visualAssets.length]);
   const [showAllSpeakers, setShowAllSpeakers] = useState(false);
   const [isGalleryOverviewOpen, setIsGalleryOverviewOpen] = useState(false);
   const [returnToGalleryOverview, setReturnToGalleryOverview] =
@@ -422,10 +435,20 @@ export function TranscriptViewer({
   }
 
 
+  function openOverview() {
+    captureAmplitudeClientEvent("tape_image_overview_opened", { visit_id: visitId, image_count: visualAssets.length });
+    setIsGalleryOverviewOpen(true);
+  }
+
+  function openImage(index: number, entry: ImageEntry) {
+    setImageEntry(entry);
+    setLightboxAssetIndex(index);
+  }
+
   function openAssetFromGalleryOverview(assetIndex: number) {
     setIsGalleryOverviewOpen(false);
     setReturnToGalleryOverview(true);
-    setLightboxAssetIndex(assetIndex);
+    openImage(assetIndex, "overview");
   }
 
   function closeVisualLightbox() {
@@ -481,7 +504,7 @@ export function TranscriptViewer({
                 aria-label={`Open image from ${formatVisualAssetTimestamp(asset)}`}
                 className="h-16 overflow-hidden rounded-md border bg-muted outline-none transition-opacity hover:opacity-85 focus-visible:ring-3 focus-visible:ring-ring/50"
                 key={asset.id}
-                onClick={() => setLightboxAssetIndex(assetIndex)}
+                onClick={() => openImage(assetIndex, "inline")}
                 type="button"
               >
                 {/* eslint-disable-next-line @next/next/no-img-element -- protected image routes need browser auth cookies */}
@@ -499,8 +522,9 @@ export function TranscriptViewer({
               aria-label={`Open ${assetIndexes.length - INLINE_VISUAL_ASSET_LIMIT} more images from this moment`}
               className="flex h-16 min-w-16 items-center justify-center rounded-md border bg-muted/50 px-3 text-xs font-medium text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
               onClick={() =>
-                setLightboxAssetIndex(
+                openImage(
                   assetIndexes[INLINE_VISUAL_ASSET_LIMIT] ?? assetIndexes[0],
+                  "inline_more",
                 )
               }
               type="button"
@@ -1037,7 +1061,7 @@ export function TranscriptViewer({
         {displaySegments.length === 0 ? (
           <>
             <MeetingVisualTimeline
-              onOpenGallery={() => setIsGalleryOverviewOpen(true)}
+              onOpenGallery={openOverview}
               visualAssets={visualAssets}
             />
             <p className="py-8 text-sm text-muted-foreground" role="status">
@@ -1130,7 +1154,7 @@ export function TranscriptViewer({
               )
             ) : null}
             <MeetingVisualTimeline
-              onOpenGallery={() => setIsGalleryOverviewOpen(true)}
+              onOpenGallery={openOverview}
               visualAssets={visualAssets}
             />
             <div className="mb-5">
@@ -1532,7 +1556,11 @@ export function TranscriptViewer({
         <MeetingVisualLightbox
           assetIndex={lightboxAssetIndex}
           onClose={closeVisualLightbox}
-          onNavigate={setLightboxAssetIndex}
+          entry={imageEntry}
+          visitId={visitId}
+          onNavigate={(index) => {
+            if (index !== lightboxAssetIndex) openImage(index, "navigation");
+          }}
           onShowInTranscript={showAssetInTranscript}
           visualAssets={visualAssets}
         />

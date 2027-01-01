@@ -1,3 +1,5 @@
+import { captureAmplitudeClientEvent } from "@/lib/amplitude/client";
+import { trackImageView, type ImageEntry } from "@/lib/telemetry/meeting-images";
 import { appLabelClassName } from "@/components/app-label";
 import { useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Images, LoaderCircle, X } from "kubai-icons-react/line";
@@ -215,12 +217,16 @@ export function MeetingVisualGalleryOverview({
 
 export function MeetingVisualLightbox({
   assetIndex,
+  entry = "inline",
+  visitId,
   onClose,
   onNavigate,
   onShowInTranscript,
   visualAssets,
 }: {
   assetIndex: number;
+  entry?: ImageEntry;
+  visitId?: string;
   onClose: () => void;
   onNavigate: (assetIndex: number) => void;
   onShowInTranscript: (asset: MeetingVisualAsset) => void;
@@ -230,11 +236,18 @@ export function MeetingVisualLightbox({
   const hasPrevious = assetIndex > 0;
   const hasNext = assetIndex < visualAssets.length - 1;
   const closeButtonRef = useRef<HTMLButtonElement>(null);
-  const [loadedAssetId, setLoadedAssetId] = useState<string | null>(null);
-  const [failedAssetId, setFailedAssetId] = useState<string | null>(null);
-  const isAssetLoading =
-    loadedAssetId !== asset?.id && failedAssetId !== asset?.id;
-  const didAssetFail = failedAssetId === asset?.id;
+  // A newly mounted image must load again even when navigating A → B → A.
+  const [image, setImage] = useState({ id: asset?.id, status: "loading" });
+  if (image.id !== asset?.id) {
+    setImage({ id: asset?.id, status: "loading" });
+  }
+  const isAssetLoading = image.status === "loading";
+  const didAssetFail = image.status === "failed";
+
+  useEffect(() => {
+    if (image.status !== "loaded") return;
+    return trackImageView(entry, assetIndex + 1, visitId);
+  }, [image.id, image.status, assetIndex, entry, visitId]);
 
   useEffect(() => {
     const previousFocus = document.activeElement as HTMLElement | null;
@@ -298,7 +311,10 @@ export function MeetingVisualLightbox({
           <div className="flex items-center gap-2">
             {asset.timestampMs !== null ? (
               <Button
-                onClick={() => onShowInTranscript(asset)}
+                onClick={() => {
+                  captureAmplitudeClientEvent("tape_image_to_transcript", { entry, position: assetIndex + 1, visit_id: visitId });
+                  onShowInTranscript(asset);
+                }}
                 size="sm"
                 type="button"
                 variant="outline"
@@ -331,10 +347,12 @@ export function MeetingVisualLightbox({
               isAssetLoading || didAssetFail ? "opacity-0" : "opacity-100",
             )}
             key={asset.id}
-            onError={() => setFailedAssetId(asset.id)}
+            onError={() => {
+              setImage({ id: asset.id, status: "failed" });
+              captureAmplitudeClientEvent("tape_image_load_failed", { entry, position: assetIndex + 1, visit_id: visitId });
+            }}
             onLoad={() => {
-              setLoadedAssetId(asset.id);
-              setFailedAssetId(null);
+              setImage({ id: asset.id, status: "loaded" });
             }}
             src={asset.url}
           />
