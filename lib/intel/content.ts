@@ -73,13 +73,13 @@ export async function resolveIntelContent(text: string): Promise<{ text: string;
       }
     } catch (error) { if (error instanceof IntelInputError) throw error; /* A failed extraction can use the X fallback below. */ }
   }
-  if (tweetId && process.env.TWITTERAPI_IO_API_KEY) {
+  if (tweetId && process.env.XDATAAPI_API_KEY) {
     try {
-      const value = await jsonRequest(`https://api.twitterapi.io/twitter/tweets?tweet_ids=${tweetId}`, { headers: { "X-API-Key": process.env.TWITTERAPI_IO_API_KEY } });
-      const tweet = z.object({ tweets: z.array(z.object({ id: z.string(), text: z.string(), author: z.object({ userName: z.string() }).optional(), createdAt: z.string().optional() })) }).parse(value).tweets.find(t => t.id === tweetId);
-      if (tweet?.text.trim()) {
+      const value = await jsonRequest(`https://api.xdataapi.io/v1/tweets/${tweetId}`, { headers: { "x-api-key": process.env.XDATAAPI_API_KEY } });
+      const tweet = z.object({ data: z.object({ id: z.string(), text: z.string(), author: z.object({ handle: z.string() }).optional(), created_at: z.string().optional() }) }).parse(value).data;
+      if (tweet.id === tweetId && tweet.text.trim()) {
         if (tweet.text.length > 20000) throw new IntelInputError("This post is too long to read in full. Paste an excerpt of up to 20,000 characters to search that excerpt.");
-        return withPage(`${tweet.author?.userName ?? "Author unavailable"}\n${tweet.createdAt ?? ""}\n${tweet.text}`);
+        return withPage(`${tweet.author?.handle ?? "Author unavailable"}\n${tweet.created_at ?? ""}\n${tweet.text}`);
       }
     } catch (error) { if (error instanceof IntelInputError) throw error; /* Never match against a URL when its content could not be read. */ }
   }
